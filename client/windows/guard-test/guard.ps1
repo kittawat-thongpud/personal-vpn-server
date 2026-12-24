@@ -7,6 +7,11 @@ dotnet publish "$PSScriptRoot/../app/PersonalVpn.csproj" -o $out --no-self-conta
 if ($LASTEXITCODE) { throw 'Service fixture build failed' }
 dotnet publish "$PSScriptRoot/guard-test.csproj" -o $out --no-self-contained -r win-x64 -p:PeregrineLab=true -p:SingBoxHash=$hash
 if ($LASTEXITCODE) { throw 'Guard fixture build failed' }
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'Missing hosted MSVC toolchain' }
+& "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch amd64 -HostArch amd64
+& cl.exe /nologo /O2 /TC "$PSScriptRoot\first_socket.c" "/Fo$out\first_socket.obj" "/Fe$out\first_socket.exe" ws2_32.lib
+if ($LASTEXITCODE) { throw 'Native first-socket fixture build failed' }
 $zone = '.pvn-' + [Guid]::NewGuid().ToString('N') + '.test'
 $rule = Add-DnsClientNrptRule -Namespace $zone -NameServers '127.0.0.53' -PassThru
 $labAddress = $null

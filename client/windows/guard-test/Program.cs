@@ -46,6 +46,8 @@ if (args is ["launch", var helper, .. var childArgs])
 {
     if(Path.GetFileName(helper)=="instant.exe")
         File.Copy(Environment.ProcessPath!,helper);
+    if(Path.GetFileName(helper)=="native-new.exe")
+        File.Copy(Path.Combine(Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!,"first_socket.exe"),helper);
     var startInfo=new System.Diagnostics.ProcessStartInfo(helper) { UseShellExecute=false };
     foreach(var arg in childArgs) startInfo.ArgumentList.Add(arg);
     using var launched=System.Diagnostics.Process.Start(startInfo)!;

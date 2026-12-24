@@ -523,6 +523,8 @@ try:
         return result.stdout.strip()
     family("TunnelOnly","sink")
     sink.check(True)
+    subprocess.run([root/"first_socket.exe"],check=True,timeout=6)
+    sink.check(True)
     command("families")
     admission=wait_state(["Verifying"])
     if admission["Locks"]!=2:
@@ -550,6 +552,10 @@ try:
     sink.check(False)
     inventory(44)
     print("P3-16 running launcher, immediate child protected",flush=True)
+    family("TunnelOnly","sink",image="native-new.exe")
+    sink.check(False)
+    inventory(52)
+    print("P3-16 native first socket protected",flush=True)
 finally:
     try:
         if connected:

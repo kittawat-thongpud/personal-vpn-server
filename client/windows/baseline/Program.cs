@@ -35,6 +35,35 @@ foreach (string name in args)
         Console.WriteLine("PASS refuse unsafe switch before teardown");
         continue;
     }
+    if(name=="RecoveryVectors")
+    {
+        var cases=new System.Collections.Generic.HashSet<string>();
+        long now=0;
+        RecoveryDecision fsm=new(()=>now,()=>0);
+        foreach(var line in System.IO.File.ReadLines("client/android/app/src/test/resources/recovery-cases.txt"))
+        {
+            if(line.StartsWith('#')) continue;
+            var v=line.Split(' ');
+            if(cases.Add(v[0])) fsm=new(()=>now,()=>0);
+            now=long.Parse(v[1]); long epoch=long.Parse(v[3]);
+            var link=Enum.Parse<Underlay>(v[4]);
+            switch(v[2])
+            {
+                case "start": case "retry": fsm.Start(epoch,link,v[2]=="retry");break;
+                case "observe": fsm.Observe(epoch,link);break;
+                case "probe": fsm.Probe(epoch,link,v[5]=="-"?null:Enum.Parse<ReasonCode>(v[5]));break;
+                case "payload": fsm.Payload(epoch);break;
+                case "cancel": fsm.Cancel();break;
+                default: throw new Exception(line);
+            }
+            var d=fsm.Current;
+            if(d.State.ToString()!=v[6] || d.Retry!=int.Parse(v[7]) || (d.Due?.ToString()??"-")!=v[8]
+               || fsm.ShouldProbe(fsm.Epoch)!=(v[9]=="yes")) throw new Exception(line+" produced "+d);
+        }
+        if(cases.Count!=6) throw new Exception("Missing recovery vectors");
+        foreach(var id in cases) Console.WriteLine("PASS "+id);
+        continue;
+    }
     if(name=="FamilyIdentity")
     {
         var tree=new AppFamilyMatcher();

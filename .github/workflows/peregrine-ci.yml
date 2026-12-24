@@ -353,7 +353,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Existing Windows regression · RecoveryNetworkPolicy
-        run: dotnet run --project client/windows/baseline -- RecoveryNetworkPolicy
+        run: dotnet run --project client/windows/baseline -- RecoveryNetworkPolicy RecoveryVectors
 
   p3-failure-live:
     needs: p1-baseline

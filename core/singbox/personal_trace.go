@@ -18,6 +18,7 @@ type probeTrace struct {
  mu sync.Mutex
  starts map[spec.ProbeStage]time.Time
  values map[spec.ProbeStage]int64
+ status int
  last spec.ProbeStage
 }
 func newProbeTrace()*probeTrace{
@@ -57,6 +58,6 @@ func(t *probeTrace)attach(ctx context.Context)context.Context{
 func(t *probeTrace)snapshot()string{
  t.mu.Lock();defer t.mu.Unlock()
  for stage,at:=range t.starts{t.values[stage]=time.Since(at).Milliseconds()}
- b,_:=json.Marshal(map[string]any{"stages_ms":t.values,"failed_stage":t.last})
+ b,_:=json.Marshal(map[string]any{"stages_ms":t.values,"failed_stage":t.last,"http_status":t.status})
  return string(b)
 }

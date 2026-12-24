@@ -152,13 +152,14 @@ func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificat
  response, err := client.Do(request)
  if err != nil { return "", err }
  defer response.Body.Close()
+ trace.mu.Lock(); trace.status=response.StatusCode; trace.mu.Unlock()
  trace.begin("body")
  body, err := io.ReadAll(io.LimitReader(response.Body, spec.PROBE_BODY_BYTES+1))
  if err != nil { return "", err }
- trace.end("body")
  value := strings.TrimSpace(string(body))
  if response.StatusCode != 200 { return "",fmt.Errorf("health HTTP status %d",response.StatusCode) }
  if len(body)>spec.PROBE_BODY_BYTES || net.ParseIP(value) == nil { return "",errorsHealthResponse }
+ trace.end("body")
  return value, nil
 }
 var errorsHealthResponse = fmt.Errorf("health response invalid")

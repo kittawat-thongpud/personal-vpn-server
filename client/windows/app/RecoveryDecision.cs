@@ -1,0 +1,75 @@
+using System;
+using static PersonalVpn.PeregrineSpec;
+
+namespace PersonalVpn;
+
+internal enum Underlay { NoLink, Offline, Portal, Unknown, Validated }
+internal sealed record Decision(VpnState State,ReasonCode? Reason=null,int Retry=0,long? Due=null);
+
+// Single writer, monotonic times. A generation is one underlay + core pair.
+// The UI, diagnostics and retries consume this decision, never latency samples.
+internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
+{
+    internal Decision Current { get; private set; } = new(VpnState.Disconnected);
+    internal long Epoch { get; private set; }
+    private long? lastRx;
+    private bool confirmed;
+    private int retries, soft;
+    private bool fresh => confirmed && lastRx is long last && clock()-last>=0 && clock()-last<PASSIVE_VETO_WINDOW_MS;
+    private bool dormant => Current.State is VpnState.Paused or VpnState.ActionRequired;
+    private Decision Set(VpnState state,ReasonCode? reason=null,int? after=null) =>
+        Current=new(state,reason,retries,after is int ms ? clock()+ms : null);
+    private void Reset() { retries=soft=0; confirmed=false; lastRx=null; }
+    internal Decision Start(long epoch,Underlay link,bool user=false)
+    {
+        if(!user && (epoch<=Epoch || Current.State==VpnState.ActionRequired || Current.Reason==ReasonCode.UserCancelled)) return Current;
+        if(user || Current.Reason==ReasonCode.RetryExhausted) Reset();
+        Epoch=epoch; confirmed=false; lastRx=null;
+        return Link(link);
+    }
+    internal Decision Cancel() { Reset(); return Set(VpnState.Paused,ReasonCode.UserCancelled); }
+    private Decision Link(Underlay link) => link switch {
+        Underlay.NoLink=>Set(VpnState.WaitingForNetwork,ReasonCode.LinkDown),
+        Underlay.Portal=>Set(VpnState.CaptivePortal,ReasonCode.SignInRequired),
+        Underlay.Offline=>Set(VpnState.WaitingForInternet,ReasonCode.WanUnavailable),
+        _=>Set(VpnState.Verifying)
+    };
+    internal Decision Observe(long epoch,Underlay link)
+    {
+        if(epoch!=Epoch || dormant) return Current;
+        if(link==Underlay.NoLink) { confirmed=false; lastRx=null; return Link(link); }
+        if(fresh || Current.State==VpnState.Connected) return Current;
+        if(link is Underlay.Offline or Underlay.Portal ||
+           Current.State is VpnState.WaitingForInternet or VpnState.WaitingForNetwork or VpnState.CaptivePortal)
+            return Link(link);
+        return Current;
+    }
+    internal void Payload(long epoch)
+    {
+        if(epoch==Epoch && confirmed && !dormant) lastRx=clock();
+    }
+    internal bool ShouldProbe(long epoch) => epoch==Epoch && !fresh &&
+        Current.State is VpnState.Connected or VpnState.Verifying or VpnState.Degraded or VpnState.Reconnecting &&
+        (Current.Due==null || Current.Due<=clock());
+    internal Decision Probe(long epoch,Underlay link,ReasonCode? failure)
+    {
+        if(epoch!=Epoch || dormant) return Current;
+        if(failure is ReasonCode.AuthRejected or ReasonCode.PinRejected or ReasonCode.Revoked or ReasonCode.ConfigInvalid
+            or ReasonCode.ServerIpRequired or ReasonCode.PolicyUnavailable)
+        {
+            Reset();return Set(VpnState.ActionRequired,failure);
+        }
+        if(link==Underlay.NoLink) return Observe(epoch,link);
+        if(failure==null || (fresh && failure!=ReasonCode.CaptureMismatch))
+        {
+            retries=soft=0; confirmed=true;
+            return Set(VpnState.Connected);
+        }
+        if(failure==ReasonCode.CaptureMismatch) { confirmed=false; lastRx=null; }
+        if(link is Underlay.Offline or Underlay.Portal) return Link(link);
+        if(soft<SOFT_VERIFY_ROUNDS) { soft++; return Set(VpnState.Degraded,failure,BACKOFF_BASE_MS); }
+        if(retries>=RETRY_CAP) return Set(VpnState.Paused,ReasonCode.RetryExhausted);
+        int ms=Math.Min(BACKOFF_MAX_MS,(BACKOFF_BASE_MS<<retries++)*(100+Math.Clamp(jitter(),-JITTER_PERCENT,JITTER_PERCENT))/100);
+        return Set(VpnState.Reconnecting,failure,ms);
+    }
+}
