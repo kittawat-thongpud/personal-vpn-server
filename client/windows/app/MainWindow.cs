@@ -316,6 +316,11 @@ public sealed partial class MainWindow : Window
     private TextBlock? stageLine;
     private static string PreviewCause(string state) => state switch
     {
+        "WaitingForNetwork" => "No physical network available",
+        "CaptivePortal" => "Sign in to Wi-Fi",
+        "ProxyConflict" => "System proxy changed outside Personal VPN",
+        "Disconnecting" => "Removing the tunnel",
+        "Error" => "Cannot verify service protection",
         "WaitingForInternet" => "Network connected, waiting for Internet",
         "Reconnecting" => "Server check failed · retry in 10s",
         "Degraded" => "Last check failed · outbound TLS",

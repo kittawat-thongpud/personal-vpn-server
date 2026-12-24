@@ -493,13 +493,28 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: binaries
+        # Every gate must execute the pinned native suite on its own SHA.
+        if: ${{ !contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage') }}
+        with:
+          path: ${{ runner.temp }}/win-x64/cores
+          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Qualify shared single core on Windows x64
+        run: ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
       - name: P4 WPF layout, contrast, native shell and bounded Inspector
         run: |
           $ErrorActionPreference = 'Stop'
           if ((Get-Content client/windows/app/app.manifest -Raw) -notmatch 'PerMonitorV2') { throw 'Missing monitor awareness' }
-          dotnet build client/windows/app -c Release -p:PeregrineLab=true
+          $out = Join-Path $env:RUNNER_TEMP 'win-x64'
+          $hash = (Get-FileHash "$out/cores/sing-box.exe" -Algorithm SHA256).Hash
+          dotnet publish client/windows/app -c Release -r win-x64 --no-self-contained -p:PeregrineLab=true -p:SingBoxHash=$hash -o "$out"
           if ($LASTEXITCODE) { throw 'WPF compile failed' }
-          $p = Start-Process client/windows/app/bin/Release/net10.0-windows/PersonalVPN.exe -ArgumentList '--peregrine-ui --output win-ui' -PassThru
+          $p = Start-Process "$out/PersonalVPN.exe" -WorkingDirectory "$PWD" -ArgumentList '--peregrine-ui --output win-ui' -PassThru
           if (-not $p.WaitForExit(120000)) { throw 'WPF test timeout' }
           Get-Content win-ui/results.txt
           if ($p.ExitCode) { throw "WPF test exit $($p.ExitCode)" }
