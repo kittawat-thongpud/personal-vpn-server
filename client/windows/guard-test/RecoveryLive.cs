@@ -62,6 +62,10 @@ internal static class RecoveryLive
         using var listener=new TcpListener(IPAddress.Loopback,18600);
         listener.Start();
         var server=Serve(listener,end.Token);
+        using var tls=new TcpListener(IPAddress.Loopback,18601);
+        using var portal=new TcpListener(IPAddress.Loopback,18602);
+        tls.Start();
+        portal.Start();
         var p=new ServerProfile { Name="Recovery-Faults",
             Hysteria="""{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
         var settings=new Settings { CaptureMode="TUN",Profiles=[p],SelectedId=p.Id,AllowIpv6Dns=true };
@@ -103,6 +107,43 @@ internal static class RecoveryLive
                 if(ui.DisplayedStatus!=expected || elapsed>=PeregrineSpec.OS_EVENT_UI_LIMIT_MS || checks!=0)
                     throw new InvalidOperationException("Unexpected UI delay or gateway traffic");
             }
+            if(tls.Pending() || portal.Pending()) throw new InvalidOperationException("Unrequested diagnosis");
+            var beforeDiagnosis=await Command("status");
+            using(var expiry=new CancellationTokenSource(TimeSpan.FromSeconds(7)))
+            {
+                await Command("diagnose");
+                using(var handshake=await tls.AcceptTcpClientAsync(expiry.Token))
+                {
+                    byte[] first=new byte[1];
+                    await handshake.GetStream().ReadExactlyAsync(first,expiry.Token);
+                    if(first[0]!=22) throw new InvalidDataException("Missing TLS hello");
+                    // Drop the unauthenticated peer. There must be no HTTP fallback here.
+                }
+                using(var client=await portal.AcceptTcpClientAsync(expiry.Token))
+                {
+                    var stream=client.GetStream();
+                    using var request=new StreamReader(stream);
+                    if(await request.ReadLineAsync(expiry.Token)!="HEAD / HTTP/1.1") throw new InvalidDataException();
+                    while(await request.ReadLineAsync(expiry.Token) is {Length:>0}) { }
+                    await stream.WriteAsync("HTTP/1.1 302 Found
+Location: http://127.0.0.1:18602/login
+Content-Length: 0
+Connection: close
+
+"u8.ToArray(),expiry.Token);
+                }
+                SessionReply observed;
+                do {
+                    await Task.Delay(75,expiry.Token);
+                    observed=await Command("status");
+                } while(observed.Diagnosis=="Checking");
+                if(observed.Diagnosis?.Contains("scope=physical_path error=")!=true ||
+                    !observed.Diagnosis.Contains("scope=captive_portal http_status=302") ||
+                    observed.Locks!=1 || observed.State!="CaptivePortal" || observed.Retries!=0 ||
+                    observed.Generation!=beforeDiagnosis.Generation || checks!=0 || tls.Pending() || portal.Pending())
+                    throw new InvalidOperationException("Unexpected diagnosis effects "+observed);
+            }
+            Console.WriteLine("P3-12 one explicit TLS + HTTP pair, redirect refused, no retry or policy change");
             await Command("lab-up");
             var live=await Until("Connected");
             if(checks!=1) throw new InvalidOperationException("Expected exactly one successful recovery");
@@ -135,6 +176,7 @@ internal static class RecoveryLive
                 await Task.Delay(180);
             }
             await Task.Delay(3000);
+            if(tls.Pending() || portal.Pending()) throw new InvalidDataException("Consent was reused");
             if(checks!=8 || (await Command("status")).State!="Paused") throw new InvalidOperationException("F4 background retry");
             Console.WriteLine("F4 single soft check, retries 1..5, then dormant under protection");
             await Command("disconnect");

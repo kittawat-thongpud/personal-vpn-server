@@ -204,6 +204,14 @@ public sealed class Backend : IAsyncDisposable
         if(result!="Checking") Log.Add("INFO","backend.diagnose.result","trigger=explicit_user "+result);
     }
     private string? lastMode, previousHealth;
+    private string? lastPhase;
+    internal static string? HealthStage(string scope,string? failed,int status)
+    {
+        if(scope is not ("outbound" or "capture")) return null;
+        if(failed is "dns" or "dial" or "tls" or "ttfb" or "body") return scope+" · "+failed;
+        if(status is >= 300 and <= 599) return scope+" · HTTP "+status;
+        return null;
+    }
     private long previousSignal;
     private int lastPrefixes;
     private Settings? active;
@@ -238,6 +246,7 @@ public sealed class Backend : IAsyncDisposable
         if(reply.HealthTrace!=null && reply.HealthTrace!=previousHealth)
         {
             previousHealth=reply.HealthTrace;
+            lastPhase=null;
             using var trace=JsonDocument.Parse(previousHealth);
             foreach(string part in new[]{"outbound","capture"})
             {
@@ -245,6 +254,7 @@ public sealed class Backend : IAsyncDisposable
                 var failed=value.TryGetProperty("failed_stage",out var stage)?stage.GetString():"";
                 if(!Enum.TryParse<ProbeStage>(failed,out _)) failed=string.IsNullOrEmpty(failed)?"none":"connectivity_unknown";
                 int status=value.TryGetProperty("http_status",out var code)?code.GetInt32():0;
+                lastPhase=HealthStage(part,failed,status);
                 var observed=new JsonObject();
                 if(value.TryGetProperty("stages_ms",out var times))
                     foreach(var timing in times.EnumerateObject())
@@ -266,10 +276,21 @@ public sealed class Backend : IAsyncDisposable
         if (reply.State=="Connected" && active is { SystemProxy:true, CaptureMode:"Proxy" })
             proxy ??= new SystemProxyLease(active.HttpPort,Log);
         string state = proxy is { IsCurrent:false } ? "Proxy conflict" : reply.State;
-        if (state!=State || reply.Reason!=Detail)
+        string message=state switch {
+            "CaptivePortal"=>"Sign in to Wi-Fi",
+            "WaitingForNetwork"=>"No physical network available",
+            "WaitingForInternet"=>"Network connected, waiting for Internet",
+            "Paused" when reply.Reason=="UserCancelled"=>"Cancelled · protection retained",
+            "Paused" when reply.Reason=="RetryExhausted"=>"Retry limit reached · protection retained",
+            "Degraded" or "Reconnecting" when reply.Reason=="CaptureMismatch"=>"Capture and VPN exit addresses differ",
+            "Degraded" or "Reconnecting" when lastPhase!=null=>"Last check failed · "+lastPhase,
+            "Degraded" or "Reconnecting"=>"VPN check failed · cause unknown",
+            _=>reply.Reason
+        };
+        if (state!=State || message!=Detail)
             Log.Add("INFO","state."+state.ToLowerInvariant(),$"generation={reply.Generation} locks={reply.Locks} {reply.Reason}");
         State=state;
-        Detail=reply.Reason;
+        Detail=message;
         ExitIp=reply.ExitIp.Length==0 ? "—" : reply.ExitIp;
         CaptureStatus = active?.CaptureMode=="TUN" ? $"TUN · {reply.Locks} locked apps" : "System proxy";
         Traffic.Update(reply.Sent,reply.Received);
@@ -349,7 +370,7 @@ public sealed class Backend : IAsyncDisposable
             }
             if (Running && request.Configuration!=null)
                 Log.Add("INFO","backend.inspector.policy",$"strengthened locks={reply.Locks} generation={reply.Generation}");
-            if (!Running) { generation=0; Traffic.Reset(); }
+            if (!Running) { generation=0; previousHealth=null; lastPhase=null; Traffic.Reset(); }
             monitor?.Cancel(); monitor?.Dispose();
             session=id; active=next;
             monitor=new CancellationTokenSource();

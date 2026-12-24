@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RecoveryDecisionTest {
+    @Test fun stageEvidenceIsBounded() {
+        assertEquals("outbound · ttfb",BackendFailures.stage("outbound","ttfb",0))
+        assertEquals("capture · HTTP 503",BackendFailures.stage("capture","",503))
+        assertEquals(null,BackendFailures.stage("capture","endpoint_dns",0))
+        assertEquals(null,BackendFailures.stage("outbound","untrusted",0))
+    }
     @Test fun sharedScenarios() {
         val cases=mutableSetOf<String>()
         var now=0L

@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             Put(center, new Viewbox { Child = connect, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
                 MaxHeight = compact ? 140 : 184, Margin = compact ? new Thickness(0,2,0,3) : new Thickness(0,4,0,5) }, 1);
         }
-        detail = Text(backend.Detail, 11 * homeTextScale, "#9BAECD"); detail.Visibility = compact && !enlarged ? Visibility.Collapsed : Visibility.Visible; detail.TextAlignment = TextAlignment.Center; Put(center, detail, 2);
+        detail = Text(backend.Detail, 11 * homeTextScale, "#9BAECD"); detail.Name = "CauseText"; detail.TextAlignment = TextAlignment.Center; Put(center, detail, 2);
         exit = Text("Exit IP: —", 13, "#59DCB8"); if (compact) exit.Margin = new Thickness(0,2,0,2); exit.TextAlignment = TextAlignment.Center; Put(center, exit, 3);
         releaseProtection=AsyncAction("Disconnect",ReleaseProtection);
         releaseProtection.Name="ReleaseProtection";
@@ -87,7 +87,12 @@ public sealed partial class MainWindow
         diagnose=AsyncAction("Diagnose",ConfirmDiagnosis);
         diagnose.Visibility=Visibility.Collapsed;
         diagnose.HorizontalAlignment=HorizontalAlignment.Center;
-        Put(center,diagnose,3);
+        signIn=Action("Sign in to Wi-Fi",()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:network-wifi") { UseShellExecute=true }));
+        signIn.Visibility=Visibility.Collapsed;
+        var checks=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center };
+        checks.Children.Add(signIn);
+        checks.Children.Add(diagnose);
+        Put(center,checks,3);
         draftNotice = Text("", 11 * homeTextScale, "#F1C77A"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.TextAlignment = TextAlignment.Center; Put(center, draftNotice, 4); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);

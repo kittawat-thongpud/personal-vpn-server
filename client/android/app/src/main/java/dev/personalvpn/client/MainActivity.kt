@@ -337,7 +337,7 @@ class MainActivity : ComponentActivity() {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 TextButton(onClick={TunnelService.command(context,TunnelService.DISCONNECT)},modifier=Modifier.heightIn(min=48.dp)) { Text("Disconnect") }
             } else Text("Exit IP: ${state.exitIp}",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
-            Text(if(connectionAction(state,dirty)==ConnectionAction.Apply) "Settings changed · reconnect to apply" else state.detail.ifBlank { "Android TUN" },style=MaterialTheme.typography.labelMedium,maxLines=if (compact) Int.MAX_VALUE else 2,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(connectionAction(state,dirty)==ConnectionAction.Apply) "Settings changed · reconnect to apply" else state.detail.ifBlank { "Android TUN" },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(state.active && state.status in setOf("Degraded","WaitingForInternet","CaptivePortal","Reconnecting","Paused")) Diagnose()
             if(state.detail.startsWith("Always-on"))OutlinedButton(onClick=managedSettings,modifier=Modifier.heightIn(min=48.dp)) { Text("Open Android VPN settings") }
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF30465F))) {

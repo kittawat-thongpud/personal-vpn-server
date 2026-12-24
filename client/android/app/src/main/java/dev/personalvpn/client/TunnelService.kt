@@ -498,8 +498,10 @@ class TunnelService : VpnService() {
             }
             var result: String? = null
             var lastFailure: Exception = IOException("HTTPS health failed")
+            var evidence:String?=null
             for (target in healthTargets()) {
                 checkEpoch(epoch)
+                evidence=null
                 val probeStarted = SystemClock.elapsedRealtime()
                 var phase = "outbound"
                 try {
@@ -507,8 +509,8 @@ class TunnelService : VpnService() {
                     val certificate = Repository.instrumentedCertificate.orEmpty()
                     val report = !connected || degradedAt != 0L
                     val verified = if (report) measurePhase(epoch, attempt, "outbound_https") {
-                        probe(current,epoch,"outbound") { current.verifyAt(target.address, certificate) }
-                    } else probe(current,epoch,"outbound") { current.verifyAt(target.address, certificate) }
+                        probe(current,epoch,"outbound",{ evidence=it }) { current.verifyAt(target.address, certificate) }
+                    } else probe(current,epoch,"outbound",{ evidence=it }) { current.verifyAt(target.address, certificate) }
                     checkEpoch(epoch)
                     if (Repository.instrumentedDiagnostics) Repository.log("INFO", "fixture.outbound_verified", verified)
                     phase = "capture"
@@ -516,8 +518,8 @@ class TunnelService : VpnService() {
                     // after establish. A local FD alone is not proof of routing.
                     val vpn=requireCapture(epoch,command)
                     val captured = if (report) measurePhase(epoch, attempt, "captured_https") {
-                        probe(current,epoch,"capture") { current.verifyCapturedAt(target.address, certificate) }
-                    } else probe(current,epoch,"capture") { current.verifyCapturedAt(target.address, certificate) }
+                        probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(target.address, certificate) }
+                    } else probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(target.address, certificate) }
                     checkEpoch(epoch)
                     if(requireCapture(epoch,command)!=vpn) throw IOException("Capture changed")
                     phase = "exit_comparison"
@@ -529,6 +531,8 @@ class TunnelService : VpnService() {
                 catch (error: Exception) {
                     currentCoroutineContext().ensureActive();checkEpoch(epoch)
                     lastFailure = error
+                    if(phase=="exit_comparison") evidence="capture · exit mismatch"
+                    else if(BackendFailures.reason(error)=="dns") evidence="$phase · dns"
                     val reason = BackendFailures.reason(error)
                     val elapsed = SystemClock.elapsedRealtime() - probeStarted
                     Repository.log("WARN", "health.target_failed",
@@ -593,7 +597,7 @@ class TunnelService : VpnService() {
                 synchronized(control) {
                     checkEpoch(epoch)
                     degradedAt = SystemClock.elapsedRealtime()
-                    update("Degraded", true, false, "HTTPS verification retry; capture and core retained")
+                    update("Degraded", true, false, "Retrying VPN check · "+(evidence ?: "cause unknown"))
                     Repository.log("WARN", "health.degraded",
                         "generation=${epoch.generation}; failed_rounds=1/2; next_check=${PeregrineSpec.BACKOFF_BASE_MS}ms; core retained.")
                 }
@@ -601,7 +605,7 @@ class TunnelService : VpnService() {
             delay(if(result==null) PeregrineSpec.BACKOFF_BASE_MS.toLong() else PeregrineSpec.PASSIVE_VETO_WINDOW_MS.toLong()/2)
         }
     }
-    private suspend fun probe(current: Core, epoch:NetworkEpoch, phase:String, request: () -> String): String = supervisorScope {
+    private suspend fun probe(current: Core, epoch:NetworkEpoch, phase:String, reportStage:(String?)->Unit, request: () -> String): String = supervisorScope {
         val pending = async(Dispatchers.IO) { request() }
         try { withTimeout(PeregrineSpec.HEALTH_TIMEOUT_MS.toLong()) { pending.await() } }
         catch (timeout: TimeoutCancellationException) { throw IOException("HTTPS probe timeout", timeout) }
@@ -616,6 +620,7 @@ class TunnelService : VpnService() {
                 }
                 val failed=trace.optString("failed_stage").takeIf { stage -> ProbeStage.values().any { it.name==stage } }
                     ?: if(trace.optInt("http_status")==200) "none" else "connectivity_unknown"
+                reportStage(BackendFailures.stage(phase,failed,trace.optInt("http_status")))
                 Repository.log("INFO","health.trace","probe_scope=$phase generation="+epoch.generation+
                     " endpoint_dns=skipped stages_ms=$observed failed_stage=$failed http_status="+trace.optInt("http_status"))
             }

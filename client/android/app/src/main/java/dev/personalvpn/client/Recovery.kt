@@ -125,6 +125,12 @@ internal class HealthFailures(private val limit: Int = 2) {
 }
 
 internal object BackendFailures {
+    fun stage(phase:String, failed:String?, http:Int):String? = when {
+        phase!="outbound" && phase!="capture" -> null
+        failed in setOf("dns","dial","tls","ttfb","body") -> "$phase · $failed"
+        http in 300..599 -> "$phase · HTTP $http"
+        else -> null
+    }
     fun reason(error: Throwable): String {
         val text = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.take(8)
             .joinToString(" ") { it.message.orEmpty().take(2048) }.lowercase()

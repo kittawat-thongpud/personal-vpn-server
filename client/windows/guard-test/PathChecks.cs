@@ -8,6 +8,11 @@ internal static class PathChecks
 {
     internal static void Run()
     {
+        if(Backend.HealthStage("outbound","ttfb",0)!="outbound · ttfb" ||
+           Backend.HealthStage("capture","",503)!="capture · HTTP 503" ||
+           Backend.HealthStage("capture","endpoint_dns",0)!=null ||
+           Backend.HealthStage("outbound","untrusted",0)!=null)
+            throw new InvalidDataException("Probe stage classification");
         var fixture=new ServerProfile { Hysteria="""{"server":"192.0.2.1:443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
         var config=new Settings { CaptureMode="TUN", Profiles=[fixture],SelectedId=fixture.Id,Sites=new() { Mode="Tunnel" } };
         var policy=config.Sites;

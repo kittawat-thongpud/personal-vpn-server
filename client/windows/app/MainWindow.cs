@@ -50,7 +50,7 @@ public sealed partial class MainWindow : Window
     private readonly bool previewOnly;
     private (ConnectionAction Action, string State)? previewConnection;
     private TextBlock? status, detail, exit, captureDetail;
-    private Button? releaseProtection, diagnose;
+    private Button? releaseProtection, diagnose, signIn;
     private Button? connect;
     private TextBox? logText;
     private string lastLogText = "";
@@ -208,7 +208,7 @@ public sealed partial class MainWindow : Window
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
         CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
         proxyChoice = tunChoice = null;
-        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = null; logText = null; lastLogText = "";
+        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
         homeNav.Background = Color(target is "Home" or "Profiles" ? "#244C68" : "#18263A"); settingsNav.Background = Color(target is not ("Home" or "Profiles") ? "#244C68" : "#18263A");
         uploadRate = downloadRate = uploadTotal = downloadTotal = trafficStatus = null; trafficChart = null;
@@ -319,7 +319,12 @@ public sealed partial class MainWindow : Window
             status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state;
             status.Foreground = Color(action is ConnectionAction.Cancel or ConnectionAction.Stopping ? "#AFD5FF" : state == "Connected" ? "#57DCB5" : "#D7E4F8");
         }
-        if (detail != null) detail.Text = backend.Detail;
+        if (detail != null)
+        {
+            detail.Text = backend.Detail;
+            detail.Visibility=string.IsNullOrWhiteSpace(backend.Detail) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if(signIn!=null) signIn.Visibility=state=="CaptivePortal" ? Visibility.Visible : Visibility.Collapsed;
         if (status != null) status.ToolTip = backend.Detail;
         bool checkPath=state is "Degraded" or "WaitingForInternet" or "CaptivePortal" or "Reconnecting";
         if(diagnose!=null)
