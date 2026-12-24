@@ -212,6 +212,22 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Existing Windows regression · NetworkRecoveryPolicy
         run: dotnet run --project client/windows/baseline -- NetworkRecoveryPolicy ProxySafety
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: binaries
+        with:
+          path: ${{ runner.temp }}/win-x64/cores
+          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Qualify shared single core on Windows x64
+        run: ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/win-x64/cores
+          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
       - name: P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks
         run: ./client/windows/guard-test/guard.ps1
 
@@ -235,11 +251,18 @@ jobs:
           dotnet build client/windows/app -r win-x86
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build client/windows/app -r win-x64
-      - name: Qualify shared single core on Windows amd64
-        run: ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
-      - name: Qualify shared single core on Windows 386
-        if: ${{ !cancelled() }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: binaries
+        with:
+          path: ${{ runner.temp }}/win-x86/cores
+          key: peregrine-native-x86-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Qualify shared single core on Windows x86
         run: ./client/windows/package.ps1 -Architecture x86 -Output "$env:RUNNER_TEMP/win-x86"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/win-x86/cores
+          key: peregrine-native-x86-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
 
   p2-android-runtime:
     needs: [p1-baseline, p1-android-abi]

@@ -78,7 +78,7 @@ The 17 future-phase roles are regression checks only. Windows uses real builds, 
 | [p4-upgrade-package](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585614) | success | Baseline only |
 | [p4-windows-ui](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585605) | success | Baseline only |
 
-## Phase 2 • 1.0.0-dev.2 • NO-GO
+## Phase 2 • 1.0.0-dev.2 • historical NO-GO
 
 The owner authorized continuous work through Gate 4 subject to the two-fix stop rule. No deployment, main or legacy changes, public release or version promotion. Phase 1 notes above describe the original scope. Updated decisions follow.
 
@@ -104,3 +104,9 @@ The step “P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP lock
 - The failing job is final even if the parallel Windows build finishes successfully. Only the ledger was updated after the stop.
 
 Code paths under review include core/singbox, spec, scripts/ci/scope.py, client/android/build-native.sh, client/windows/{app,baseline,guard-test,build-tun-core.ps1,package.ps1} and .github/workflows. The new core package and the old desktop backend are not interoperable yet. Do not install this development snapshot. SessionChannel is a draft transport and ACL, not an integrated service.
+
+## Phase 2 resumed • Option A • PENDING_CI_VERIFICATION
+
+Owner decision after e595229. TunnelOnly requires TUN. The UI, imported configuration, service and running session must reject Proxy with a lock in either policy generation. While Proxy is selected the lock action is unavailable. The prior Proxy concurrency requirement in P2-15 is superseded by this rejection contract. No kernel callout or injection.
+
+The LocalSystem PersonalVpnService owns the Wintun LUID and WFP session independently of the core. Before Connecting, block locked executable egress outside that LUID, confine the DNS Client service to 172.28.255.2 on Wintun, deny non-TUN 53/853 except the verified core, and flush the resolver cache. Keep the same filters through all recoveries, crash, Cancel and Paused. Flush on teardown and release only on explicit Disconnect. No shared svchost-wide block. Require zero physical A/AAAA, TCP and UDP deliveries with positive controls. Planned policy_direct traffic must continue. Unplanned recovery from core death must complete within policy_direct_recovery_ms, including a successful transfer. Distinguish OS routing from policy_direct in evidence. No Gate 2 GO until all 24 jobs succeed for one SHA.

@@ -28,7 +28,7 @@ object PeregrineSpec {
     const val GUARD_ENDPOINT = "ip_literal_only"
     const val GUARD_PHYSICAL_PROBE = "explicit_user"
     const val GUARD_PLANNED = "Cancel,Paused,Reconnect,PolicyChange"
-    const val GUARD_PROXY_DNS = "require_attribution_before_egress_or_refuse_switch"
+    const val GUARD_PROXY_DNS = "tunnelonly_requires_tun_service_dns_containment"
     const val HEALTH_TIMEOUT_MS = 9000
     const val HYSTERIA_ID = 10002
     const val HYSTERIA_SOCKS_PORT = 10809

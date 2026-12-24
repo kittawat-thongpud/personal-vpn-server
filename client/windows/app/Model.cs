@@ -91,14 +91,22 @@ public sealed class Settings
 
 public static class Policy
 {
+    public const string TunnelRequired = "TunnelOnly requires TUN mode for OS-level DNS and leak protection. Switch to TUN before enabling it.";
+    public static bool RequiresTun(Settings? settings)
+    {
+        static bool HasLock(TunnelPolicy? policy) => policy != null &&
+            (policy.Mode == "TunnelOnly" || policy.Entries.Any(x => x.Action == "TunnelOnly"));
+        return settings != null && (HasLock(settings.Apps) || HasLock(settings.Sites));
+    }
+    public static string[] Actions(string capture) => capture == "TUN"
+        ? new[] { "Tunnel", "TunnelOnly", "Bypass", "Block" }
+        : new[] { "Tunnel", "Bypass", "Block" };
     // A per-executable socket block is insufficient proof of DNS isolation.
     // Check both generations before modifying any running capture or HKCU.
     public static void EnsureProxySafety(string mode, Settings requested, Settings? active)
     {
-        static bool Locked(Settings? value) => value != null && (value.Apps.Mode == "TunnelOnly"
-            || value.Apps.Entries.Any(x => x.Action == "TunnelOnly"));
-        if (mode == "Proxy" && (Locked(requested) || Locked(active)))
-            throw new InvalidOperationException("Proxy unavailable. Windows DNS requests cannot be attributed to a locked app. Keep TUN active.");
+        if (mode == "Proxy" && (RequiresTun(requested) || RequiresTun(active)))
+            throw new InvalidOperationException(TunnelRequired);
     }
     public static readonly string[] Modes = { "Disabled", "Tunnel", "Bypass", "Block" };
     public static void Validate(CategoryRule rule, bool domains)
@@ -146,7 +154,7 @@ public static class Policy
         rules.Add(new JsonObject { ["type"] = "field", ["network"] = "tcp,udp", ["outboundTag"] = settings.Traffic == "Global" ? "tunnel" : "direct" });
         return rules;
     }
-    public static string Tag(string action) => action switch { "Tunnel" => "tunnel", "Bypass" => "direct", "Block" => "block", _ => throw new InvalidOperationException("Invalid tunnel action.") };
+    public static string Tag(string action) => action switch { "Tunnel" or "TunnelOnly" => "tunnel", "Bypass" => "direct", "Block" => "block", _ => throw new InvalidOperationException("Invalid tunnel action.") };
     public static IEnumerable<TunnelException> SiteEntries(TunnelPolicy policy) => policy.Entries.Where(x => x.Action == "Block").Concat(policy.Entries.Where(x => x.Action != "Block"));
     public static void ValidateTunnel(TunnelPolicy policy, bool apps)
     {
@@ -213,6 +221,7 @@ public static class Store
     }
     public static void Save(Settings settings)
     {
+        Policy.EnsureProxySafety(settings.CaptureMode, settings, null);
         SecureDirectory(Root);
         string path = Path.Combine(Root, "settings.dpapi"), pending = path + ".new";
         File.WriteAllBytes(pending, Protect(JsonSerializer.SerializeToUtf8Bytes(settings), true));

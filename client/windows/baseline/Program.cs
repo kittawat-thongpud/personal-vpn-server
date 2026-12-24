@@ -21,6 +21,17 @@ foreach (string name in args)
             throw new Exception("Lost a lock on proxy transition");
         }
         if (locked.CaptureMode != "TUN") throw new Exception("Existing mode mutated");
+        if (Array.IndexOf(Policy.Actions("Proxy"), "TunnelOnly") >= 0 ||
+            Array.IndexOf(Policy.Actions("TUN"), "TunnelOnly") < 0) throw new Exception("Lock selector mismatch");
+        var sites = new Settings { Sites = new TunnelPolicy { Mode = "Tunnel" } };
+        sites.Sites.Entries.Add(new TunnelException { Kind="Domain", Value="example.test", Action="TunnelOnly" });
+        foreach (var candidate in new[] { sites, locked })
+        {
+            candidate.CaptureMode = "Proxy";
+            try { candidate.Validate(); }
+            catch (InvalidOperationException e) when (e.Message == Policy.TunnelRequired) { continue; }
+            throw new Exception("Lock in Proxy configuration");
+        }
         Console.WriteLine("PASS refuse unsafe switch before teardown");
         continue;
     }

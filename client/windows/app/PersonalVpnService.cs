@@ -1,0 +1,267 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+
+namespace PersonalVpn;
+
+// Only SCM starts the privileged owner. The pipe never accepts executable
+// names to run, file contents to install or arbitrary native configuration.
+internal sealed class PersonalVpnService
+{
+    internal const string Key = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters";
+    private readonly object gate = new();
+    private readonly ulong luid;
+    private readonly SecurityIdentifier owner;
+    private PhysicalGuard? protection;
+    private Guid session;
+    private Settings? settings;
+    private string state = "Disconnected", reason = "", exit = "";
+    private long generation, sent, received;
+    private int attempts, locked;
+    private bool paused, ready;
+    private CancellationTokenSource? lifetime;
+    private Task? worker;
+    private Process? child;
+    private string? bypass;
+    internal PersonalVpnService(ulong luid)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!identity.IsSystem) throw new UnauthorizedAccessException();
+        this.luid = luid;
+        owner = new SecurityIdentifier(Registry.GetValue(Key,"OwnerSid", null) as string ??
+            throw new InvalidOperationException("Missing session owner"));
+    }
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass);
+
+    internal async Task Listen(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            NamedPipeServerStream? listener = null;
+            try
+            {
+                listener = SessionChannel.Open(owner);
+                await listener.WaitForConnectionAsync(stop);
+                _ = Handle(listener,stop);
+                listener = null;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            catch (IOException) { await Task.Delay(PeregrineSpec.SERVICE_POLL_MS,stop); }
+            finally { listener?.Dispose(); }
+        }
+    }
+    private async Task Handle(NamedPipeServerStream pipe, CancellationToken stop)
+    {
+        using (pipe)
+        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop))
+        {
+            deadline.CancelAfter(PeregrineSpec.PIPE_TIMEOUT_MS);
+            try
+            {
+                var request = await SessionChannel.Read<SessionRequest>(pipe,deadline.Token);
+                SessionReply result;
+                try
+                {
+                    request.Validate();
+                    deadline.Token.ThrowIfCancellationRequested();
+                    result = Dispatch(request);
+                }
+                catch (Exception e)
+                {
+                    lock (gate) result = Snapshot() with { Reason = e.Message == Policy.TunnelRequired ?
+                        Policy.TunnelRequired : "Request rejected" };
+                }
+                await SessionChannel.Write(pipe,result,deadline.Token);
+            }
+            catch (Exception) { /* Framing, EOF and timeouts never change a session. */ }
+        }
+    }
+    private SessionReply Dispatch(SessionRequest request)
+    {
+        lock (gate)
+        {
+            if (request.Operation == "status") return Snapshot();
+            if (request.Configuration is { } next)
+            {
+                Policy.EnsureProxySafety(next.CaptureMode,next,settings);
+                if (settings != null) throw new InvalidOperationException("Disconnect required");
+                settings = next;
+                session = request.Session;
+                attempts = 0; paused = ready = false;
+                sent = received = 0; exit = ""; bypass = null;
+                state = "Preparing"; reason = "Installing protection";
+                lifetime = new CancellationTokenSource();
+                worker = Task.Run(() => Supervise(next,lifetime.Token));
+                return Snapshot();
+            }
+            if (request.Session != session || settings == null || state == "Disconnecting")
+                throw new InvalidOperationException("Stale session");
+            switch (request.Operation)
+            {
+                case "disconnect":
+                    state = "Disconnecting";
+                    _ = Disconnect();
+                    break;
+                case "cancel":
+                    paused = true;
+                    if (settings.CaptureMode != "TUN" || protection != null) state = "Paused";
+                    reason = "UserCancelled";
+                    Send("cancel");
+                    break;
+                case "retry":
+                    if (state != "Paused" && state != "Degraded" && state != "ActionRequired") break;
+                    if (!ready) throw new InvalidOperationException("Core unavailable");
+                    paused = false; attempts = 0; exit = "";
+                    state = "Verifying";
+                    Send("verify");
+                    break;
+            }
+            return Snapshot();
+        }
+    }
+    private void Send(string command)
+    {
+        try { if (child is { HasExited:false } p) p.StandardInput.WriteLine(command); }
+        catch (Exception e) when (e is IOException or InvalidOperationException) { }
+    }
+
+    private async Task Supervise(Settings config, CancellationToken stop)
+    {
+        try
+        {
+            var json = PeregrinePlan.Build(config).ToJsonString();
+            if (Encoding.UTF8.GetByteCount(json) >= PeregrineSpec.CORE_MAX_COMMAND_BYTES) throw new InvalidDataException();
+            if (config.CaptureMode == "TUN")
+            {
+                var paths = config.Apps.Entries.Where(e => e.Action == "TunnelOnly").Select(e => e.Value).ToArray();
+                var guard = new PhysicalGuard(paths,luid,stop);
+                lock (gate) { protection = guard; locked = paths.Length; }
+                PhysicalGuard.FlushDns();
+            }
+            using var job = new ProcessJob();
+            while (!stop.IsCancellationRequested)
+            {
+                lock (gate)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    generation++; ready = false; bypass = null;
+                    state = paused ? "Paused" : attempts == 0 ? "Connecting" : "Reconnecting";
+                    reason = paused ? "UserCancelled" : "";
+                }
+                using var process = new Process { StartInfo = new ProcessStartInfo(CoreIntegrity.Verify("sing-box.exe")) {
+                    WorkingDirectory = Path.Combine(AppContext.BaseDirectory,"cores"),
+                    UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+                    RedirectStandardError = true, CreateNoWindow = true, StandardInputEncoding = new UTF8Encoding(false)
+                }};
+                if (!process.Start()) throw new InvalidOperationException();
+                job.Add(process);
+                process.ErrorDataReceived += (_,line) => {
+#if PEREGRINE_LAB
+                    if (line.Data != null) File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"lab-errors.txt"), line.Data + Environment.NewLine);
+#endif
+                };
+                process.BeginErrorReadLine();
+                try
+                {
+                    await process.StandardInput.WriteLineAsync(json.AsMemory(),stop);
+                    lock (gate) child = process;
+                    using var boot = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                    boot.CancelAfter(PeregrineSpec.CORE_BOOT_TIMEOUT_MS);
+                    while (await process.StandardOutput.ReadLineAsync(boot.Token) is { } line)
+                    {
+                        if (!line.StartsWith('{')) continue;
+                        using var message = JsonDocument.Parse(line);
+                        var data = message.RootElement;
+                        lock (gate)
+                        {
+                            stop.ThrowIfCancellationRequested();
+                            switch (data.GetProperty("event").GetString())
+                            {
+                                case "ready":
+                                    boot.CancelAfter(Timeout.Infinite);
+                                    ready = true;
+                                    if (config.Apps.Entries.Any(e=>e.Action=="Bypass") && config.Apps.Mode!="Disabled")
+                                        bypass = nameof(BypassMode.policy_direct);
+                                    if (!paused)
+                                    {
+                                        state = "Verifying";
+#if !PEREGRINE_LAB
+                                        Send("verify");
+#endif
+                                    }
+                                    break;
+                                case "probe" when !paused:
+                                    bool valid = data.GetProperty("ok").GetBoolean();
+                                    exit = valid ? data.GetProperty("exit").GetString() ?? "" : "";
+                                    state = valid ? "Connected" : "Degraded";
+                                    reason = valid ? "" : "ProbeUnavailable";
+                                    if (valid) attempts = 0;
+                                    break;
+                                case "stats":
+                                    sent = data.GetProperty("tx").GetInt64();
+                                    received = data.GetProperty("rx").GetInt64();
+                                    break;
+                            }
+                        }
+                    }
+                }
+                catch (Exception e) when (e is OperationCanceledException or IOException) { }
+                finally
+                {
+                    lock (gate) { Send("stop"); child = null; ready = false; bypass = null; exit = ""; }
+                    if (!process.HasExited && !process.WaitForExit(PeregrineSpec.CORE_CLOSE_MS)) { process.Kill(true); await process.WaitForExitAsync(); }
+                }
+                stop.ThrowIfCancellationRequested();
+                lock (gate)
+                {
+                    if (++attempts > PeregrineSpec.RETRY_CAP) throw new InvalidOperationException("RetryExhausted");
+                    state = paused ? "Paused" : "Reconnecting";
+                    reason = "Core exited " + process.ExitCode;
+                }
+#if PEREGRINE_LAB
+                // Widen the crash gap to exercise both address families. This
+                // delay counts against the same recovery deadline.
+                await Task.Delay(PeregrineSpec.PIPE_TIMEOUT_MS, stop);
+#else
+                await Task.Delay(PeregrineSpec.CORE_CRASH_BACKOFF_MS, stop);
+#endif
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            lock (gate)
+            {
+                if (stop.IsCancellationRequested) return;
+                state = "ActionRequired"; reason = e.GetType().Name + " " + e.HResult;
+#if PEREGRINE_LAB
+                reason = e.ToString();
+#endif
+            }
+        }
+    }
+
+    internal async Task Disconnect()
+    {
+        try
+        {
+            lifetime?.Cancel();
+            if (worker != null) await worker;
+            lock (gate)
+            {
+                if (protection != null) { PhysicalGuard.FlushDns(); protection.Dispose(); protection = null; }
+                lifetime?.Dispose(); lifetime = null; worker = null; settings = null; session = Guid.Empty;
+                state = "Disconnected"; locked = 0; reason = ""; exit = ""; bypass = null;
+            }
+        }
+        catch { lock (gate) { state = "ActionRequired"; reason = "Cleanup incomplete"; } }
+    }
+}

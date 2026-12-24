@@ -4,12 +4,15 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Net;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace PersonalVpn;
 
 // One dynamic WFP session per service-owned policy generation. Its lifetime
 // is independent of the data plane. Install the replacement before releasing
-// any previous generation. A zero LUID denies every path, including loopback.
+// any previous generation.
 internal sealed class PhysicalGuard : IDisposable
 {
     private nint engine;
@@ -19,6 +22,11 @@ internal sealed class PhysicalGuard : IDisposable
     private static readonly Guid NextHop = new("93ae8f5b-7f6f-4719-98c8-14e97429ef04");
     private static readonly Guid V4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
     private static readonly Guid V6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");
+    private static readonly Guid RemotePort = new("c35a604d-d22b-4e1a-91b4-68f674ee674b");
+    private static readonly Guid RemoteIp = new("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
+    private static readonly Guid User = new("af043a0a-b34d-4f86-979c-c90371af6e66");
+    internal const string Resolver = "172.28.255.2";
+    private const uint UInt16Type = 2, UInt32Type = 3, Descriptor = 14;
     private const uint Dynamic = 1, Block = 0x1001, ByteBlob = 12, UInt64Type = 4, NotEqual = 10;
     public int Count { get; private set; }
 
@@ -37,6 +45,8 @@ internal sealed class PhysicalGuard : IDisposable
             Check(FwpmTransactionBegin0(engine, 0));
             var sub = new Sublayer { key = Guid.NewGuid(), name = name, weight = ushort.MaxValue };
             Check(FwpmSubLayerAdd0(engine, ref sub, 0));
+            if (allowedLuid == 0) throw new InvalidOperationException("Wintun identity required");
+            AddDns(sub, allowedLuid);
             foreach (string path in executables)
             {
                 if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
@@ -51,13 +61,7 @@ internal sealed class PhysicalGuard : IDisposable
                     foreach (Guid identity in new[] { App, OriginalApp })
                     foreach (Guid layer in new[] { V4, V6 })
                     {
-                        if (allowedLuid == 0) Add(layer, sub, identity, blob, Guid.Empty, 0);
-                        else
-                        {
-                            // Two filters implement local != tun OR nextHop != tun.
-                            Add(layer, sub, identity, blob, Interface, allowedLuid);
-                            Add(layer, sub, identity, blob, NextHop, allowedLuid);
-                        }
+                        OnOtherInterfaces(layer, sub, allowedLuid, Match(identity, ByteBlob, blob));
                     }
                 }
                 finally { FwpmFreeMemory0(ref blob); }
@@ -69,29 +73,79 @@ internal sealed class PhysicalGuard : IDisposable
         finally { Marshal.FreeHGlobal(name); }
     }
 
-    private void Add(Guid layer, Sublayer sub, Guid identity, nint app, Guid nic, ulong luid)
+    private static Condition Match(Guid key, uint type, nint data, uint match = 0) =>
+        new() { key = key, match = match, value = new Value { type = type, data = data } };
+
+    private void AddDns(Sublayer sub, ulong luid)
     {
-        var conditions = new Condition[2];
-        conditions[0] = new Condition { key = identity, value = new Value { type = ByteBlob, data = app } };
-        var pin = GCHandle.Alloc(conditions, GCHandleType.Pinned);
+        // Match the service SID in the ALE token, never every svchost.exe.
+        // The self-relative DACL grants only FWP_ACTRL_MATCH_FILTER.
+        var sid = (SecurityIdentifier)new NTAccount(@"NT SERVICE\Dnscache").Translate(typeof(SecurityIdentifier));
+        var descriptor = new RawSecurityDescriptor($"D:(A;;CC;;;{sid.Value})");
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        nint pointer = Marshal.AllocHGlobal(Marshal.SizeOf<Blob>());
+        nint core = 0;
+        try
+        {
+            Marshal.StructureToPtr(new Blob { size = (uint)bytes.Length, data = pin.AddrOfPinnedObject() }, pointer, false);
+            var service = Match(User, Descriptor, pointer);
+            uint ip = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(IPAddress.Parse(Resolver).GetAddressBytes());
+            Add(V4, sub, service, Match(RemoteIp, UInt32Type, unchecked((nint)ip), NotEqual));
+            OnOtherInterfaces(V4, sub, luid, service);
+            Add(V6, sub, service);
+            Check(FwpmGetAppIdFromFileName0(CoreIntegrity.Verify("sing-box.exe"), out core));
+            foreach (Guid layer in new[] { V4, V6 })
+                foreach (int port in new[] { 53, 853 })
+                    OnOtherInterfaces(layer, sub, luid, Match(RemotePort, UInt16Type, port), Match(App, ByteBlob, core, NotEqual));
+        }
+        finally
+        {
+            if (core != 0) FwpmFreeMemory0(ref core);
+            pin.Free();
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    private void OnOtherInterfaces(Guid layer, Sublayer sub, ulong luid, params Condition[] conditions)
+    {
         nint value = Marshal.AllocHGlobal(sizeof(long));
         try
         {
             Marshal.WriteInt64(value, unchecked((long)luid));
-            conditions[1] = new Condition { key = nic, match = NotEqual, value = new Value { type = UInt64Type, data = value } };
+            // Either mismatched interface must deny a weak-host route.
+            foreach (var key in new[] { Interface, NextHop })
+                Add(layer, sub, [..conditions, Match(key, UInt64Type, value, NotEqual)]);
+        }
+        finally { Marshal.FreeHGlobal(value); }
+    }
+    private void Add(Guid layer, Sublayer sub, params Condition[] conditions)
+    {
+        var pin = GCHandle.Alloc(conditions, GCHandleType.Pinned);
+        try
+        {
             var filter = new Filter {
                 key = Guid.NewGuid(), name = sub.name, layer = layer, sublayer = sub.key,
-                conditionCount = luid == 0 ? 1u : 2u, conditions = pin.AddrOfPinnedObject(), action = Block
+                conditionCount = (uint)conditions.Length, conditions = pin.AddrOfPinnedObject(), action = Block
             };
             Check(FwpmFilterAdd0(engine, ref filter, 0, out _));
             Count++;
         }
-        finally { Marshal.FreeHGlobal(value); pin.Free(); }
+        finally { pin.Free(); }
+    }
+
+    [DllImport("dnsapi.dll", SetLastError = true)]
+    private static extern bool DnsFlushResolverCache();
+    internal static void FlushDns()
+    {
+        if (!DnsFlushResolverCache()) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
     public void Dispose()
     {
-        var handle = Interlocked.Exchange(ref engine, 0);
-        if (handle != 0) Check(FwpmEngineClose0(handle));
+        if (engine == 0) return;
+        Check(FwpmEngineClose0(engine));
+        engine = 0;
     }
 
     // fwpmtypes.h, default Windows packing. FWP_VALUE0 stores 64-bit values

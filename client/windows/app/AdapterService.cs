@@ -6,13 +6,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32;
+using System.Security.Principal;
 
 namespace PersonalVpn;
 
 // Device lifetime is independent of every GUI / protocol / capture session.
 public static class AdapterService
 {
-    public const string ServiceName = "PersonalVPNAdapter";
+    public const string ServiceName = "PersonalVpnService";
     public const string AdapterName = "PersonalVPN";
     internal static int BootstrapAttempts { get; private set; }
     internal static string? BootstrapRecovery { get; private set; }
@@ -54,9 +55,14 @@ public static class AdapterService
         try
         {
             adapter = OpenOrCreate();
-            while (!stop.WaitOne(5000))
-                if (!WintunAdapter.Exists(adapter.AdapterId)) { adapter.Dispose(); adapter = OpenOrCreate(); }
+            using var stopping = new CancellationTokenSource();
+            var host = new PersonalVpnService(adapter.Luid);
+            var pipe = host.Listen(stopping.Token);
+            stop.WaitOne();
             SetStatus(3);
+            stopping.Cancel();
+            try { pipe.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+            host.Disconnect().GetAwaiter().GetResult();
             adapter.Dispose(); adapter = null; SetStatus(1);
         }
         catch { adapter?.Dispose(); SetStatus(1, 31); }
@@ -85,7 +91,7 @@ public static class AdapterService
             }
             else
             {
-                string? previous = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVPNAdapter", "ImagePath", null) as string;
+                string? previous = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVpnService", "ImagePath", null) as string;
                 if (!string.Equals(previous, path, StringComparison.OrdinalIgnoreCase))
                 {
                     foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
@@ -95,6 +101,9 @@ public static class AdapterService
                 }
                 if (!ChangeServiceConfig(service, 0xffffffff, 2, 0xffffffff, path, null, IntPtr.Zero, null, null, null, null)) throw new Win32Exception();
             }
+            using var installer = WindowsIdentity.GetCurrent();
+            if (!installer.IsSystem)
+                Registry.SetValue(PersonalVpnService.Key, "OwnerSid", installer.User!.Value);
             Start(service);
             try { using var adapter = WaitReady(service); return adapter.DriverVersion; }
             catch (AdapterReadinessException error) when (QueryServiceStatus(service, out var status) && status.State == 1)
@@ -163,7 +172,7 @@ public static class AdapterService
     }
     public static void Uninstall()
     {
-        string? path = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVPNAdapter", "ImagePath", null) as string;
+        string? path = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVpnService", "ImagePath", null) as string;
         if (!string.Equals(path, "\"" + Environment.ProcessPath + "\" --adapter-service", StringComparison.OrdinalIgnoreCase)) return; // An older uninstaller must not stop a newer installation.
         IntPtr manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) throw new Win32Exception();

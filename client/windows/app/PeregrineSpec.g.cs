@@ -29,7 +29,7 @@ public static class PeregrineSpec
     public const string GUARD_ENDPOINT = "ip_literal_only";
     public const string GUARD_PHYSICAL_PROBE = "explicit_user";
     public const string GUARD_PLANNED = "Cancel,Paused,Reconnect,PolicyChange";
-    public const string GUARD_PROXY_DNS = "require_attribution_before_egress_or_refuse_switch";
+    public const string GUARD_PROXY_DNS = "tunnelonly_requires_tun_service_dns_containment";
     public const int HEALTH_TIMEOUT_MS = 9000;
     public const int HYSTERIA_ID = 10002;
     public const int HYSTERIA_SOCKS_PORT = 10809;

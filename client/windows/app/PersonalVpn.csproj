@@ -19,4 +19,11 @@
     <EmbeddedResource Include="Assets/personal-vpn.ico" LogicalName="PersonalVpn.TrayIcon.ico"/>
     <EmbeddedResource Include="../../android/app/src/test/resources/site-tunnel-v1.json" LogicalName="PersonalVpn.SiteTunnelV1.json"/>
   </ItemGroup>
+  <PropertyGroup Condition="'$(PeregrineLab)' == 'true'">
+    <DefineConstants>$(DefineConstants);PEREGRINE_LAB</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PeregrineLab)' == 'true'">
+    <Compile Include="../guard-test/LabNetwork.cs"/>
+    <InternalsVisibleTo Include="guard-test"/>
+  </ItemGroup>
 </Project>

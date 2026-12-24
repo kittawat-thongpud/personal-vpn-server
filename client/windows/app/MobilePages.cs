@@ -207,7 +207,8 @@ public sealed partial class MainWindow
         if (!apps) { panel.Children.Add(Text("Group name (optional)", 13)); panel.Children.Add(name); panel.Children.Add(Text("Targets", 13)); }
         var value = new TextBox { Name="ExceptionTargets", Text = previous?.Value ?? selected ?? "", MaxLength = apps ? 1024 : SiteTargets.InputLimit, AcceptsReturn = !apps, MinHeight = apps ? 0 : 100, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; panel.Children.Add(value);
         panel.Children.Add(Text(apps ? "Full .exe path. Child processes need their own entry." : "Separate targets with commas or new lines. Domain includes subdomains. IP supports IPv4, IPv6, CIDR and trailing wildcards such as 2.2.2.*.", 11, "#9BAECD")); panel.Children.Add(Text("Action", 13));
-        var action = Combo(new[] { "Tunnel", "Bypass", "Block" }, previous?.Action ?? "Tunnel", _ => { }); panel.Children.Add(action);
+        var action = Combo(Policy.Actions(settings.CaptureMode), previous?.Action ?? "Tunnel", _ => { }); panel.Children.Add(action);
+        if (settings.CaptureMode == "Proxy") panel.Children.Add(Text(Policy.TunnelRequired, 11, "#B8C9DF"));
         var error = Text("", 12, "#F29C9F"); panel.Children.Add(error);
         panel.Children.Add(Action("Save exception", () =>
         {
@@ -215,6 +216,7 @@ public sealed partial class MainWindow
             {
                 var next = new TunnelException { Kind = (string)kind.SelectedItem, Name = apps ? "" : name.Text.Trim(), Value = apps ? value.Text.Trim() : SiteTargets.Clean((string)kind.SelectedItem, value.Text), Action = (string)action.SelectedItem };
                 var entries = policy.Entries.ToList(); if (previous == null) entries.Add(next); else entries[entries.IndexOf(previous)] = next;
+                if (next.Action == "TunnelOnly" && settings.CaptureMode != "TUN") throw new InvalidOperationException(Policy.TunnelRequired);
                 Policy.ValidateTunnel(new TunnelPolicy { Mode = policy.Mode, Entries = entries }, apps);
                 policy.Entries = entries;
                 Changed(!apps || settings.CaptureMode == "TUN"); CloseSheet(); Navigate(apps ? "AppTunnel" : "SiteTunnel");

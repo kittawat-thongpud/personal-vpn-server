@@ -12,6 +12,10 @@ public sealed partial class MainWindow
         if (proxyChoice == null || tunChoice == null) return;
         proxyChoice.IsEnabled = tunChoice.IsEnabled = PrimaryConnectionAction() is not (ConnectionAction.Cancel or ConnectionAction.Stopping) && !quitInProgress;
         proxyChoice.IsChecked = settings.CaptureMode == "Proxy"; tunChoice.IsChecked = settings.CaptureMode == "TUN";
+        bool locked = Policy.RequiresTun(settings) || Policy.RequiresTun(backend.Active);
+        proxyChoice.IsEnabled &= !locked;
+        ToolTipService.SetShowOnDisabled(proxyChoice, true);
+        proxyChoice.ToolTip = locked ? Policy.TunnelRequired : "Windows HTTP / HTTPS proxy capture";
     }
     private UIElement CaptureSelector()
     {
@@ -21,7 +25,7 @@ public sealed partial class MainWindow
         {
             var choice = new RadioButton { Content = mode, GroupName = "CaptureMode", Name = "Capture" + mode,
                 IsChecked = settings.CaptureMode == mode, IsEnabled = !connectBusy,
-                ToolTip = mode == "Proxy" ? "Windows HTTP / HTTPS proxy capture" : "Whole-device TCP / UDP capture · Administrator" };
+                ToolTip = mode == "Proxy" ? "Windows HTTP / HTTPS proxy capture" : "Whole-device TCP / UDP capture · Windows service" };
             System.Windows.Automation.AutomationProperties.SetName(choice, mode + " capture mode");
             if (mode == "Proxy") proxyChoice = choice; else tunChoice = choice;
             choice.Click += (_, _) => RequestCaptureMode(mode);
@@ -39,7 +43,7 @@ public sealed partial class MainWindow
         Put(body, Text("Switch to " + requested + "?", 21), 0);
         var message = Stack();
         message.Children.Add(Text(requested == "TUN" ? "TUN captures apps and services and applies executable rules before site rules." : "Proxy captures apps that follow Windows HTTP / HTTPS proxy settings. App Tunnel will be disabled.", 13, "#B8C9DF"));
-        if (available && requested == "TUN") message.Children.Add(Text("Administrator access required. Reconnect can interrupt flows; a machine-wide kill switch is not included.", 12, "#F1C77A"));
+        if (available && requested == "TUN") message.Children.Add(Text("Windows DNS will use the VPN adapter. TunnelOnly rules stay locked until you disconnect.", 12, "#F1C77A"));
         if (!available) message.Children.Add(Text(CaptureCapabilities.TunNotice, 12, "#F1C77A"));
         else if (backend.Running) message.Children.Add(Text("Your Personal VPN connection will restart after confirmation.", 12, "#F1C77A"));
         Put(body, message, 1);

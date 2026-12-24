@@ -34,6 +34,15 @@ public sealed class WintunAdapter : IDisposable
         adapter = openExisting ? Marshal.GetDelegateForFunctionPointer<Open>(NativeLibrary.GetExport(library, "WintunOpenAdapter"))(name) : create(name, "PersonalVPN", ref id);
         if (adapter == IntPtr.Zero) { int code = Marshal.GetLastWin32Error(); NativeLibrary.Free(library); library = IntPtr.Zero; throw new Win32Exception(code, "Could not create Personal VPN adapter."); }
     }
+    internal ulong Luid
+    {
+        get
+        {
+            ulong luid = 0;
+            Marshal.GetDelegateForFunctionPointer<GetLuid>(NativeLibrary.GetExport(library, "WintunGetAdapterLUID"))(adapter, ref luid);
+            return luid != 0 ? luid : throw new InvalidOperationException("Missing Wintun LUID");
+        }
+    }
     public Guid AdapterId
     {
         get

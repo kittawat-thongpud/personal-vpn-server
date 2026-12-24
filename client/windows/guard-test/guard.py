@@ -3,6 +3,9 @@ Only the runner's random .test namespace is sent to the local responder.
 """
 import os
 import ctypes
+import uuid
+import json
+from underlay import Sink
 from pathlib import Path
 import shutil
 import socket
@@ -67,32 +70,109 @@ def query(binary,label):
     result = subprocess.run([binary,label+zone+".",*(str(s.getsockname()[1]) for s in listeners)],
                             text=True, capture_output=True, timeout=35, check=True)
     time.sleep(.12)
-    seen = [t for n,t in observed[before:] if n == label]
+    seen = [t for n,t in observed[before:] if n == label.split(".")[0]]
     print(binary.name, label, result.stdout.strip().replace("\n"," / "), "resolver packets", seen, flush=True)
     return seen, result.stdout
 def positive(label, binary=exe):
     seen, out = query(binary,label)
     if set(seen) != {1,28} or out.count("accepted") != 2 or out.count("answers=1") != 2:
         raise RuntimeError("Positive controls require working A/AAAA and TCP4/6")
-positive("before",locked)
-with subprocess.Popen([exe,"guard",locked],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as p:
-    try:
-        ready = p.stdout.readline().strip()
-        print(ready, flush=True)
-        if ready != "ready filters=4":
-            raise RuntimeError("Missing ALE filters")
-        positive("control")
-        cached, _ = query(locked,"control")
-        seen, out = query(locked,"miss")
-        positive("other")
-    finally:
-        if p.poll() is None:
-            p.communicate(input="disconnect\n",timeout=5)
-    if p.returncode:
-        raise RuntimeError("Guard did not release normally")
+session = str(uuid.uuid4())
+service = int(sys.argv[4])
+budget = int(sys.argv[5])
+def command(verb):
+    raw = subprocess.check_output([exe,"command",verb,session],text=True,timeout=8)
+    state = json.loads(raw)
+    if state["State"]=="ActionRequired" or state["Reason"]=="Request rejected":
+        raise RuntimeError(state)
+    return state
+
+def wait_state(states, limit=20):
+    deadline = time.monotonic()+limit
+    while True:
+        result = command("status")
+        if result["State"] in states:
+            print("service",result,flush=True)
+            return result
+        if time.monotonic()>deadline:
+            raise RuntimeError(result)
+        time.sleep(.1)
+
+def core_pid():
+    pid = int(subprocess.check_output(["powershell.exe","-NoProfile","-Command",
+        "(Get-CimInstance Win32_Process -Filter \"Name='sing-box.exe' AND ParentProcessId="+str(service)+"\").ProcessId"],text=True).strip())
+    print("service-owned core PID",pid, flush=True)
+    return pid
+
+echo = socket.create_server(("127.0.0.1",0))
+def accept():
+    while True:
+        conn,_ = echo.accept()
+        with conn:
+            if conn.recv(1)==b"*":
+                conn.sendall(b"+")
+threading.Thread(target=accept,daemon=True).start()
+def transfer():
+    reply = subprocess.check_output([exe,"transfer","198.18.0.2",str(echo.getsockname()[1])],timeout=5,text=True)
+    if reply.strip()!="receipt":
+        raise RuntimeError("Missing policy_direct response")
+
+def direct(label):
+    subprocess.run([locked,"sink"],check=True,timeout=6)
+    seen, out = query(locked,label)
+    if "accepted" in out or out.count("AccessDenied") != 2:
+        raise RuntimeError("P2-11 direct connections not denied on both families")
+    if seen or "answers=1" in out:
+        raise RuntimeError("P2-15 resolver reached outside Wintun")
+    sink.check(False)
+
+sink = Sink(root)
+connected = False
+try:
+    positive("before",locked)
+    subprocess.run([locked,"sink"],check=True,timeout=6)
+    sink.check(True)
+    print("starting guarded TUN",flush=True)
+    print(command("connect"),flush=True)
+    connected = True
+    initial = wait_state(["Verifying"])
+    if initial["Locks"] != 1 or initial["Bypass"] != "policy_direct":
+        raise RuntimeError("Missing effective guard or bypass")
+    original = core_pid()
+    direct("before")  # warm before activation, must have been flushed
+    direct("miss")
+    positive("control.via")
+    cached, warm = query(locked,"control.via")
+    if cached or warm.count("answers=1")!=2 or warm.count("AccessDenied")!=2:
+        raise RuntimeError("Unexpected cached result or unlocked socket")
+    transfer()
+    start = time.perf_counter()
+    subprocess.run(["taskkill.exe","/PID",str(original),"/F"],check=True)
+    wait_state(["Reconnecting"],limit=2)
+    def crash_probe():
+        direct("crash")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as pool:
+        during = pool.submit(crash_probe)
+        restart = wait_state(["Verifying"],limit=budget/1000)
+        transfer()
+        elapsed = int((time.perf_counter()-start)*1000)
+        print("policy_direct restored ms",elapsed,"budget",budget,flush=True)
+        if elapsed > budget or restart["Generation"] <= initial["Generation"] or restart["Locks"] != 1 or core_pid()==original:
+            raise RuntimeError("P2-12 recovery failed")
+        during.result()
+    direct("restart")
+    print(command("cancel"),flush=True)
+    paused = wait_state(["Paused"])
+    if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
+        raise RuntimeError("Cancel released protection")
+    direct("pause")
+    transfer()
+    positive("pausedcontrol.via")
+finally:
+    if connected:
+        command("disconnect")
+        wait_state(["Disconnected"])
+    sink.close()
 positive("after",locked)
-if "accepted" in out or out.count("AccessDenied") != 2:
-    raise RuntimeError("P2-11 direct connections not denied on both families")
-if seen or cached or "answers=1" in out:
-    raise RuntimeError("P2-15 Dnscache egress without caller attribution. Keep previous TUN and refuse Proxy.")
-print("PASS scoped GetAddrInfo and TCP tests")
+print("PASS service, scoped GetAddrInfo, TCP/UDP, core loss and explicit disconnect")

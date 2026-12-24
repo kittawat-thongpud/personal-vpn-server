@@ -18,6 +18,7 @@ public sealed partial class MainWindow
             return SiteTunnelProfile.Import(stream);
         });
         if (quitInProgress) return;
+        Policy.EnsureProxySafety(settings.CaptureMode, new Settings { Sites = policy }, backend.Active);
         var summary = $"{policy.Entries.Count} site groups · {ModeName(policy.Mode)}\n\nReplace the current Site Tunnel rules?";
         if (MessageBox.Show(this, summary, "Import Site Tunnel", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var updated = settings.Snapshot();

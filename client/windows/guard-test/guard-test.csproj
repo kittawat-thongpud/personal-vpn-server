@@ -3,10 +3,11 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../app/PhysicalGuard.cs"/>
-    <Compile Include="../app/PeregrineSpec.g.cs"/>
+    <Compile Remove="LabNetwork.cs"/>
+    <ProjectReference Include="../app/PersonalVpn.csproj" />
   </ItemGroup>
 </Project>

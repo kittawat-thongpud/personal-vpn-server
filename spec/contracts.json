@@ -90,7 +90,7 @@
     "crash_budget": "policy_direct_recovery_ms",
     "physical_probe": "explicit_user",
     "endpoint": "ip_literal_only",
-    "proxy_dns": "require_attribution_before_egress_or_refuse_switch",
+    "proxy_dns": "tunnelonly_requires_tun_service_dns_containment",
     "child_processes": "creation_events_with_snapshot_repair",
     "crash_budget_approved": "policy_direct_recovery_ms"
   },

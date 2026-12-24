@@ -1,4 +1,7 @@
 using System.Net;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using PersonalVpn;
@@ -7,11 +10,47 @@ if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
     Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
     throw new InvalidOperationException("Disposable hosted VM required");
 
-if (args is ["guard", var path])
+if (args is ["command", var op, var session])
 {
-    using var guard = new PhysicalGuard([Path.GetFullPath(path)], 0, CancellationToken.None);
-    Console.WriteLine($"ready filters={guard.Count}");
-    if (Console.ReadLine() != "disconnect") throw new InvalidOperationException("Control lost");
+    Settings? settings = null;
+    if (op == "connect")
+    {
+        var p = new ServerProfile { Hysteria = """{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
+        settings = new Settings { CaptureMode="TUN", SelectedId=p.Id, Profiles=[p], AllowIpv6Dns=true };
+        settings.Apps.Mode="Tunnel";
+        settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"locked.exe"), Action="TunnelOnly" });
+        settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Environment.ProcessPath!, Action="Bypass" });
+    }
+    var reply = await SessionChannel.Call(new SessionRequest(op, Guid.Parse(session),settings),CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(reply));
+    return;
+}
+if (args is ["sink"])
+{
+    foreach (var host in new[]{"198.51.100.42","2001:db8:1::42"})
+    foreach (int port in new[]{53,853,443,6550})
+    {
+        var remote = new IPEndPoint(IPAddress.Parse(host),port);
+        using var udp = new Socket(remote.AddressFamily,SocketType.Dgram,ProtocolType.Udp);
+        using var tcp = new Socket(remote.AddressFamily,SocketType.Stream,ProtocolType.Tcp);
+        tcp.Blocking = false;
+        try { udp.SendTo(new byte[]{1,2,3},remote); }
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.AccessDenied) { }
+        try { tcp.Connect(remote); }
+        catch (SocketException e) when (e.SocketErrorCode is SocketError.WouldBlock or SocketError.AccessDenied) { }
+        Thread.Sleep(15);
+    }
+    return;
+}
+if (args is ["transfer", var destination, var destPort])
+{
+    using var client = new TcpClient();
+    await client.ConnectAsync(IPAddress.Parse(destination), int.Parse(destPort)).WaitAsync(TimeSpan.FromSeconds(2));
+    await client.GetStream().WriteAsync(new byte[] {42});
+    var value = new byte[1];
+    await client.GetStream().ReadExactlyAsync(value).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+    if (value[0]!=43) throw new InvalidDataException("Wrong reply");
+    Console.WriteLine("receipt");
     return;
 }
 if (args is not [var name, var v4, var v6] || !name.EndsWith(".test."))
