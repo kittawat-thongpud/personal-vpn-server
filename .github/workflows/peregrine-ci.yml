@@ -174,6 +174,21 @@ jobs:
         run: PEREGRINE_VERIFY=1 bash client/android/build-app.sh
       - name: Verify each ELF
         run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Build isolated non-debuggable release without key material
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        working-directory: client/android
+        run: PEREGRINE_UNSIGNED=1 "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:assembleRelease
+      - name: Sign only the verified branch candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        env:
+          STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: bash scripts/ci/android-sign.sh
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        with:
+          path: android-stage
+          key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
       - name: Stage isolated Android test inputs for this run
         if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-leak-cancel')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -328,8 +343,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --name "emulator-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir client/android
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        with:
+          path: android-stage
+          key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
+          fail-on-cache-miss: true
+      - name: Prepare exact signed upgrade candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        run: |
+          (cd android-stage && sha256sum -c SHA256SUMS-android.txt)
+          version=$(cat client/VERSION)
+          mkdir -p client/android/app/build/outputs/apk/release
+          cp "android-stage/PersonalVPN-Android-$version.apk" client/android/app/build/outputs/apk/release/app-release.apk
+          echo "CLIENT_VERSION=$version" >> "$GITHUB_ENV"
       - name: P2 Android service, TUN ownership and cancellation
         timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash client/android/test-emulator.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -83,6 +83,15 @@ def select(event, branch, version, subject, paths):
                    not ("windows" in role and path.startswith("client/android/")) and
                    not ("android" in role and path.startswith("client/windows/")) for path in paths):
                 selected.add(role)
+    if subject.startswith("reforge(p4):"):
+        if any(p.startswith(("client/windows/","scripts/ci/windows")) for p in paths):
+            selected.update(("p2-platform-unit","p2-windows-runtime","p4-windows-ui"))
+        if any(p.startswith(("client/android/","scripts/ci/android")) for p in paths):
+            selected.update(("p2-android-runtime","p2-leak-cancel","p4-android-ui"))
+        if "qualify upgrade" in subject:
+            selected.update(("p2-android-runtime","p2-leak-cancel","p4-upgrade-package"))
+        if any(p.startswith(("spec/","scripts/ci/validate")) for p in paths):
+            selected.add("p4-token-surface")
     if selected & {"p2-android-runtime","p2-leak-cancel","p3-android-uid","p4-android-ui","p4-click-cancel"}:
         selected.add("p1-android-abi")
     return selected

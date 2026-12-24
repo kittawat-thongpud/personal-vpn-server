@@ -37,7 +37,7 @@ android {
         }
     }
     buildTypes {
-        release { signingConfig = signingConfigs.getByName("release"); isMinifyEnabled = false; isDebuggable = false }
+        release { signingConfig = if (System.getenv("PEREGRINE_UNSIGNED")=="1") null else signingConfigs.getByName("release"); isMinifyEnabled = false; isDebuggable = false }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

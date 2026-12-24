@@ -64,6 +64,11 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
 case "${CLIENT_VERSION:-}" in
+  1.0.0|1.0.0-dev.*)
+    baseline_version=0.9.8
+    baseline_sha256=3b14c0859ea637ad681ae83b57749d91c51f1abee23325cc4d9725b4b3c63bb4
+    target_version_code=$(PYTHONPATH="$project/../release" python3 -c 'import publish,sys;print(publish.version_code(sys.argv[1]))' "$CLIENT_VERSION")
+    ;;
   0.9.7)
     baseline_version=0.9.6
     baseline_sha256=a7b0b9538a287a25adfe048057329e8820629026e474333c2e17713af46b1e9d
@@ -84,13 +89,23 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
   adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   installed_before="$(adb shell dumpsys package "$package" | awk '/firstInstallTime=/{print; exit}')"
   test -n "$installed_before"
+  if [[ $baseline_version == 0.9.8 ]]; then
+    adb shell dumpsys package "$package" | grep -F 'versionCode=90800 '
+    python3 "$project/../../scripts/ci/android-upgrade.py" seed
+    if adb install -r "$project/app/build/outputs/apk/debug/app-debug.apk" > "$RUNNER_TEMP/denied" 2>&1; then
+      echo "Wrong signing key replaced the installed application" >&2
+      exit 1
+    fi
+    grep -F INSTALL_FAILED_UPDATE_INCOMPATIBLE "$RUNNER_TEMP/denied"
+  fi
   adb install -r "$project/app/build/outputs/apk/release/app-release.apk"
   package_after="$(adb shell dumpsys package "$package")"
   grep -F "versionCode=$target_version_code " <<< "$package_after"
   grep -F "versionName=$CLIENT_VERSION" <<< "$package_after"
   grep -F "$installed_before" <<< "$package_after"
   grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' <<< "$package_after"
-  adb shell am start -W -n "$package/.MainActivity" | grep -F 'Status: ok'
+  adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+  if [[ $baseline_version == 0.9.8 ]]; then python3 "$project/../../scripts/ci/android-upgrade.py" verify; fi
   adb shell pidof "$package"
   echo "Signed Android $baseline_version → $CLIENT_VERSION upgrade retained install identity and notification permission"
   adb uninstall "$package"
