@@ -282,6 +282,22 @@ class TunnelInstrumentedTest {
             checkPath("policy_direct",false,true,true)
             val captured=captureName()
             val applied=Repository.state.value.appliedConfig
+            val stopped=Repository.logs.value.count { it.code=="core.stopped" }
+            Repository.instrumentedSlowHealth=true
+            try {
+                TunnelService.command(context,TunnelService.RECONNECT)
+                waitFor("Reconnect reached live health request",15) { slowRequests()>0 }
+                checkPath("reconnecting",false,true,true)
+                TunnelService.command(context,TunnelService.CANCEL)
+                waitFor("Retain policy_direct on cancel",3) { Repository.state.value.status=="Paused" }
+                checkPath("paused",false,true,true)
+            } finally { Repository.instrumentedSlowHealth=false }
+            TunnelService.command(context,TunnelService.RECONNECT)
+            waitFor("Resume after retained pause",30) { Repository.state.value.status=="Connected" }
+            checkPath("resumed",false,true,true)
+            assertEquals(captured,captureName())
+            assertEquals(stopped,Repository.logs.value.count { it.code=="core.stopped" })
+            assertTrue(Repository.logs.value.count { it.code=="core.reused" }>=2)
             Repository.instrumentedRejectHandover=true
             try {
                 Repository.save(safe)

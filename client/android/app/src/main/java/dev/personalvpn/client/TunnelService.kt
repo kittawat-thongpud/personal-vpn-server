@@ -39,6 +39,10 @@ class TunnelService : VpnService() {
     private var ticker: Job? = null
     private var cycle: Job? = null
     @Volatile private var core: Core? = null
+    // Read and written only by the lifecycle owner. A repeated Connect may
+    // reuse transport state only on the path that actually started it.
+    private var corePath: String? = null
+    private var coreConfig: String? = null
     @Volatile private var tun: ParcelFileDescriptor? = null
     @Volatile private var appRulesEnabled = false
     @Volatile private var ownerNotices = OwnerNotices()
@@ -104,7 +108,12 @@ class TunnelService : VpnService() {
             ownerNotices = OwnerNotices()
             while (currentCoroutineContext().isActive && desired && !destroyed) { try {
                 try { EngineConfig.validate(config) } catch (_: Exception) { throw SessionBlocked("configuration") }
-                if (core != null && Repository.state.value.appliedConfig != config.fingerprint()) closeCore()
+                val reuse = core != null && coreConfig == config.fingerprint() &&
+                    corePath != null && corePath == networkEpoch.physical?.choice?.path &&
+                    choices(config).filter { it.mode==BypassMode.os_excluded }
+                        .associate { it.target to it.uid } == previouslyExcluded
+                if (!reuse) closeCore()
+                else if (core?.setPaused(true) != true) closeCore()
                 try { prepareCapture(config) }
                 catch (error: Exception) {
                     Repository.log("ERROR","capture.prepare_failed",error.javaClass.simpleName)
@@ -112,7 +121,10 @@ class TunnelService : VpnService() {
                     awaitCancellation()
                 }
                 currentCoroutineContext().ensureActive()
-                if (core?.setPaused(false) == false) closeCore()
+                if (core != null) {
+                    if (core?.setPaused(false) != true) closeCore()
+                    else Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
+                }
                 superviseRecovery({ desired && !destroyed && ownsSession && command == commandGeneration.get() }, { runSession(config, command) }, { attempt, error ->
                     Repository.log("ERROR", "worker.restarting", "Attempt $attempt; reason=${Repository.cause(error)}; capture retained.")
                     update("Reconnecting", true, true, "Recovery worker restarting")
@@ -129,11 +141,16 @@ class TunnelService : VpnService() {
                 Repository.log("WARN", "backend.authentication_wait", "${blocked.category}; retry in 30s or after a network change; capture retained.")
                 update("Error", tun != null, false, "${blocked.category}: check profile/clock; retry in 30s or after network change.")
                 awaitNetworkChange(wake, 30000) { networkEpoch.generation != failedGeneration }
-            } finally { withContext(NonCancellable) { if (!pauseRequested) closeCore() } }
+            } finally { withContext(NonCancellable) { finishWorker(command) } }
             }
         } }
         if (ticker?.isActive != true) ticker = scope.launch { streamTraffic() }
         return START_STICKY
+    }
+    private fun finishWorker(command: Long) {
+        // A new explicit command takes ownership under the same lifecycle
+        // mutex. Disconnect and destroy release everything under that mutex.
+        if (!desired || destroyed || !ownsSession || commandGeneration.get()==command) closeCore()
     }
     private fun pauseTunnel() {
         val config = activeConfig ?: return
@@ -149,8 +166,11 @@ class TunnelService : VpnService() {
                     appRulesEnabled = config.apps.mode != Action.Disabled
                     if (tun == null) prepareCapture(config)
                     val host = config.selectedProfile().endpoint(config.protocol)
-                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,networkEpoch.physical?.links?.dns.orEmpty())
+                    val link = networkEpoch.physical
+                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty())
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
+                    corePath = link?.choice?.path
+                    coreConfig = config.fingerprint()
                     mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
                 }
                 check(tun != null && core?.setPaused(true)==true)
@@ -236,7 +256,7 @@ class TunnelService : VpnService() {
     private suspend fun runSession(config: Config, command: Long) {
         var attempt = 0
         var previousGeneration = -1L
-        var appliedPath: String? = if (core != null) networkEpoch.physical?.choice?.path else null
+        var appliedPath: String? = corePath
         try {
             while (currentCoroutineContext().isActive && desired) {
                 val epoch = networkEpoch
@@ -271,6 +291,8 @@ class TunnelService : VpnService() {
                                     Personalvpn.check(content)
                                     checkEpoch(epoch)
                                     core = Personalvpn.start(noBackupFilesDir.absolutePath, content, platform)
+                                    corePath = physical.choice.path
+                                    coreConfig = config.fingerprint()
                                 }
                                 currentCoroutineContext().ensureActive(); checkEpoch(epoch)
                                 appliedPath = physical.choice.path
@@ -315,7 +337,7 @@ class TunnelService : VpnService() {
                         "generation=${latest.generation}; previous_generation=${epoch.generation}; reason=$wakeReason; elapsed_ms=${SystemClock.elapsedRealtime() - retryStarted}; stage=$phase.")
                 }
             }
-        } finally { withContext(NonCancellable) { if (!pauseRequested) closeCore() } }
+        } finally { withContext(NonCancellable) { finishWorker(command) } }
     }
     private data class HealthTarget(val label: String, val address: String)
     private fun healthTargets(): List<HealthTarget> = if (Repository.instrumentedCertificate != null) listOf(
@@ -477,7 +499,7 @@ class TunnelService : VpnService() {
         }
     }
     private fun closeCore() {
-        val previous = core; core = null
+        val previous = core; core = null; corePath = null; coreConfig = null
         if (previous != null) {
             var closed = false
             try {
@@ -576,6 +598,7 @@ class TunnelService : VpnService() {
             }
             // establish switches the OS to the replacement before the old FD
             // is closed. A failed builder never commits the pending generation.
+            if (old != null && core != null) closeCore()
             tun = next
             previouslyExcluded = outside
             applyUnderlying(networkEpoch)
