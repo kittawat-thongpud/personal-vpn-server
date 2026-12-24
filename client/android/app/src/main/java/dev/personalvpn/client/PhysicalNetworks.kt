@@ -6,7 +6,20 @@ import java.net.InetAddress
 internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int)
 internal data class PhysicalNetwork(val network: Network, val capabilities: NetworkCapabilities,
     val links: PhysicalLink, val choice: NetworkChoice)
-internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null)
+internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null) {
+    fun signal(failed:Boolean=false):Underlay {
+        val item=physical ?: return Underlay.NoLink
+        val caps=item.capabilities
+        return when {
+            item.choice.suspended -> Underlay.NoLink
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> Underlay.Portal
+            item.choice.validated -> Underlay.Validated
+            failed && (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_PARTIAL_CONNECTIVITY) ||
+                item.links.routes.none { it.startsWith("0.0.0.0/0") || it.startsWith("::/0") }) -> Underlay.Offline
+            else -> Underlay.Unknown
+        }
+    }
+}
 
 // Callback-provided snapshots avoid racing repeated synchronous CM queries.
 internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> Unit) : ConnectivityManager.NetworkCallback() {

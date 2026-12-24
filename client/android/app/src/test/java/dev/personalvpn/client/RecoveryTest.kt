@@ -161,6 +161,7 @@ class RecoveryTest {
         assertFalse(service.isActive)
     }
     @Test fun nativeFailureIsCategorizedWithoutCredentials() {
+        assertEquals("dns",BackendFailures.reason(Exception("outer",java.net.UnknownHostException("example.test"))))
         val secret = "private-profile-credential"
         assertEquals("reality_authentication", BackendFailures.reason(Exception("Get https://$secret/: reality verification failed")))
         assertEquals("connection_closed", BackendFailures.reason(Exception("Get https://$secret/: EOF")))

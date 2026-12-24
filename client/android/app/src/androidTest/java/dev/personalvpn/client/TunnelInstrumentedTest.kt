@@ -161,6 +161,10 @@ class TunnelInstrumentedTest {
             println("Android benchmark=$sample n=20 capture=$expectCapture endpoint=$expected success=20/20 median_us="+
                 (us[9]+us[10])/2+" p95_us="+us[18])
         }
+        if(!result!!.getBoolean("success")) {
+            val r=checkNotNull(result)
+            println("Companion delivery failed captured="+r.optBoolean("captured")+" status="+r.optInt("status")+" error="+r.optString("error")+" VPN="+Repository.state.value.status)
+        }
         return result!!.getBoolean("success")
     }
     @Suppress("DEPRECATION")

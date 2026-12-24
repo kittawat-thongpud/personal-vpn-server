@@ -26,12 +26,14 @@ internal suspend fun superviseRecovery(desired: () -> Boolean, run: suspend () -
         } catch (cancel: CancellationException) {
             currentCoroutineContext().ensureActive()
             if (!desired()) return
+            if (failures>=PeregrineSpec.RETRY_CAP) throw SessionBlocked("worker_unavailable")
             failures++; failed(failures, IllegalStateException("Recovery worker cancelled unexpectedly", cancel)); wait(failures)
         }
         catch (blocked: SessionBlocked) { throw blocked }
         catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (!desired()) return
+            if (failures>=PeregrineSpec.RETRY_CAP) throw SessionBlocked("worker_unavailable")
             failures++; failed(failures, error); wait(failures)
         }
     }
@@ -127,6 +129,7 @@ internal object BackendFailures {
         // Only return fixed categories. Native messages may contain URLs,
         // authentication material or user destinations and are never copied.
         return when {
+            generateSequence(error) { it.cause }.take(8).any { it is java.net.UnknownHostException } -> "dns"
             "captured exit differs" in text -> "exit_mismatch"
             "health http status" in text -> "http_status"
             "health response invalid" in text -> "health_response"
