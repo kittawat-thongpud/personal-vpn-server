@@ -54,6 +54,7 @@ public sealed partial class MainWindow
         if (PrimaryConnectionAction() is ConnectionAction.Cancel or ConnectionAction.Stopping || quitInProgress || requested == settings.CaptureMode) { RefreshCaptureChoices(); return; }
         try
         {
+            Policy.EnsureProxySafety(requested, settings, backend.Active);
             var dialog = CaptureConfirmation(requested);
             if (dialog.ShowDialog() != true) return;
             CaptureCapabilities.EnsureAvailable(requested);

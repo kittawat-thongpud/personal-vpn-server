@@ -7,6 +7,23 @@ using PersonalVpn;
 var suite = typeof(PeregrineSpec).Assembly.GetType("PersonalVpn.Tests", true)!;
 foreach (string name in args)
 {
+    if (name == "ProxySafety")
+    {
+        var locked = new Settings { CaptureMode = "TUN" };
+        locked.Apps.Entries.Add(new TunnelException { Kind="App", Value=@"C:\Apps\a.exe", Action="TunnelOnly" });
+        var empty = new Settings();
+        Policy.EnsureProxySafety("TUN", locked, locked);
+        Policy.EnsureProxySafety("Proxy", empty, null);
+        foreach (var (configured,active) in new[] { (locked,empty), (empty,locked), (locked,locked) })
+        {
+            try { Policy.EnsureProxySafety("Proxy",configured,active); }
+            catch (InvalidOperationException) { continue; }
+            throw new Exception("Lost a lock on proxy transition");
+        }
+        if (locked.CaptureMode != "TUN") throw new Exception("Existing mode mutated");
+        Console.WriteLine("PASS refuse unsafe switch before teardown");
+        continue;
+    }
     if (name == "AppPaths")
     {
         var policy = new TunnelPolicy { Mode="Tunnel" };

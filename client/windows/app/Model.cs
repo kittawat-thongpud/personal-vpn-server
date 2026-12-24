@@ -69,6 +69,7 @@ public sealed class Settings
         ?? throw new InvalidOperationException("Import and select a server profile first.");
     public void Validate()
     {
+        Policy.EnsureProxySafety(CaptureMode, this, null);
         _ = Selected;
         CaptureCapabilities.EnsureAvailable(CaptureMode);
         if (CaptureMode == "TUN" && ChainReality) throw new InvalidOperationException("Disable the existing upstream proxy before connecting TUN to avoid recursive capture.");
@@ -90,6 +91,15 @@ public sealed class Settings
 
 public static class Policy
 {
+    // A per-executable socket block is insufficient proof of DNS isolation.
+    // Check both generations before modifying any running capture or HKCU.
+    public static void EnsureProxySafety(string mode, Settings requested, Settings? active)
+    {
+        static bool Locked(Settings? value) => value != null && (value.Apps.Mode == "TunnelOnly"
+            || value.Apps.Entries.Any(x => x.Action == "TunnelOnly"));
+        if (mode == "Proxy" && (Locked(requested) || Locked(active)))
+            throw new InvalidOperationException("Proxy unavailable. Windows DNS requests cannot be attributed to a locked app. Keep TUN active.");
+    }
     public static readonly string[] Modes = { "Disabled", "Tunnel", "Bypass", "Block" };
     public static void Validate(CategoryRule rule, bool domains)
     {
@@ -184,7 +194,10 @@ public static class Store
     {
         Directory.CreateDirectory(folder);
         var sid = WindowsIdentity.GetCurrent().User!;
-        var acl = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
+        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("The storage directory must be local and cannot be a junction.");
+        // Build a fresh DACL. Protecting an old ACL only removes inherited ACEs.
+        var acl = new DirectorySecurity();
         acl.SetAccessRuleProtection(true, false);
         foreach (var identity in new[] { sid, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
             acl.AddAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl,

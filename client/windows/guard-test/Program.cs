@@ -16,6 +16,7 @@ if (args is ["guard", var path])
 }
 if (args is not [var name, var v4, var v6] || !name.EndsWith(".test."))
     throw new ArgumentException("Missing isolated test endpoints");
+Console.WriteLine($"caller PID={Environment.ProcessId}");
 foreach (var (ip, port) in new[] { (IPAddress.Loopback,v4), (IPAddress.IPv6Loopback,v6) })
 {
     using var tcp = new TcpClient(ip.AddressFamily);

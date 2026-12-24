@@ -12,8 +12,10 @@ try {
         $labAddress = New-NetIPAddress -IPAddress '2001:db8::65' -PrefixLength 64 -InterfaceIndex $loop -PolicyStore ActiveStore
     }
     Start-Sleep -Seconds 2
-    Get-Service Dnscache | Select-Object Name,Status
-    python -u "$PSScriptRoot/guard.py" $zone $out
+    $resolver = Get-CimInstance Win32_Service -Filter "Name='Dnscache'"
+    if ($resolver.State -ne 'Running' -or !$resolver.ProcessId) { throw 'DNS client service required' }
+    Write-Host "Dnscache PID=$($resolver.ProcessId)"
+    python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
     if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }

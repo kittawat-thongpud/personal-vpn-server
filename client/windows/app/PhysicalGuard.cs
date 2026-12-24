@@ -14,6 +14,7 @@ internal sealed class PhysicalGuard : IDisposable
 {
     private nint engine;
     private static readonly Guid App = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
+    private static readonly Guid OriginalApp = new("0e6cd086-e1fb-4212-842f-8a9f993fb3f6");
     private static readonly Guid Interface = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
     private static readonly Guid NextHop = new("93ae8f5b-7f6f-4719-98c8-14e97429ef04");
     private static readonly Guid V4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
@@ -45,14 +46,17 @@ internal sealed class PhysicalGuard : IDisposable
                 Check(FwpmGetAppIdFromFileName0(path, out var blob));
                 try
                 {
+                    // Separate filters are required for OR. Cover both the actual
+                    // socket owner and flows carrying an original ALE identity.
+                    foreach (Guid identity in new[] { App, OriginalApp })
                     foreach (Guid layer in new[] { V4, V6 })
                     {
-                        if (allowedLuid == 0) Add(layer, sub, blob, Guid.Empty, 0);
+                        if (allowedLuid == 0) Add(layer, sub, identity, blob, Guid.Empty, 0);
                         else
                         {
                             // Two filters implement local != tun OR nextHop != tun.
-                            Add(layer, sub, blob, Interface, allowedLuid);
-                            Add(layer, sub, blob, NextHop, allowedLuid);
+                            Add(layer, sub, identity, blob, Interface, allowedLuid);
+                            Add(layer, sub, identity, blob, NextHop, allowedLuid);
                         }
                     }
                 }
@@ -65,10 +69,10 @@ internal sealed class PhysicalGuard : IDisposable
         finally { Marshal.FreeHGlobal(name); }
     }
 
-    private void Add(Guid layer, Sublayer sub, nint app, Guid nic, ulong luid)
+    private void Add(Guid layer, Sublayer sub, Guid identity, nint app, Guid nic, ulong luid)
     {
         var conditions = new Condition[2];
-        conditions[0] = new Condition { key = App, value = new Value { type = ByteBlob, data = app } };
+        conditions[0] = new Condition { key = identity, value = new Value { type = ByteBlob, data = app } };
         var pin = GCHandle.Alloc(conditions, GCHandleType.Pinned);
         nint value = Marshal.AllocHGlobal(sizeof(long));
         try

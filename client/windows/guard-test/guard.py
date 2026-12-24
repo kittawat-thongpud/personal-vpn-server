@@ -2,6 +2,7 @@
 Only the runner's random .test namespace is sent to the local responder.
 """
 import os
+import ctypes
 from pathlib import Path
 import shutil
 import socket
@@ -21,6 +22,27 @@ shutil.copyfile(exe, locked)
 dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 dns.bind(("127.0.0.53", 53))
 observed = []
+dnscache_pid = int(sys.argv[3])
+
+def report_sender(addr, label, qtype):
+    # Query while the client is still waiting for the response. This trace
+    # is evidence only. Never rely on a post-send PID lookup to enforce policy.
+    size = ctypes.c_ulong()
+    query = ctypes.windll.iphlpapi.GetExtendedUdpTable
+    query(None, ctypes.byref(size), False, socket.AF_INET, 1, 0)
+    size.value += 4096
+    rows = ctypes.create_string_buffer(size.value)
+    if query(rows, ctypes.byref(size), False, socket.AF_INET, 1, 0) != 0:
+        print("UDP ownership unknown",flush=True)
+        return
+    senders = set()
+    for i in range(struct.unpack_from("<I",rows)[0]):
+        ip,port,pid = struct.unpack_from("<4sII",rows,4+i*12)
+        if socket.ntohs(port & 0xffff) == addr[1] and socket.inet_ntoa(ip) in (addr[0],"0.0.0.0"):
+            senders.add(pid)
+    print("query",label,qtype,"UDP owner PIDs",sorted(senders),
+          "Dnscache owner",senders=={dnscache_pid},flush=True)
+
 def respond():
     while True:
         data, addr = dns.recvfrom(4096)
@@ -34,6 +56,7 @@ def respond():
         if not name.endswith(zone) or qtype not in (1,28):
             continue
         observed.append((name.split(".")[0],qtype))
+        report_sender(addr, name.split(".")[0], qtype)
         ip = socket.inet_pton(socket.AF_INET,"192.0.2.66") if qtype==1 else socket.inet_pton(socket.AF_INET6,"2001:db8::66")
         dns.sendto(data[:2] + bytes.fromhex("81800001000100000000") + data[12:p+5]
                    + bytes.fromhex("c00c") + struct.pack("!HHIH", qtype, 1, 60, len(ip)) + ip, addr)
@@ -56,11 +79,12 @@ with subprocess.Popen([exe,"guard",locked],stdin=subprocess.PIPE,stdout=subproce
     try:
         ready = p.stdout.readline().strip()
         print(ready, flush=True)
-        if ready != "ready filters=2":
+        if ready != "ready filters=4":
             raise RuntimeError("Missing ALE filters")
         positive("control")
         cached, _ = query(locked,"control")
         seen, out = query(locked,"miss")
+        positive("other")
     finally:
         if p.poll() is None:
             p.communicate(input="disconnect\n",timeout=5)

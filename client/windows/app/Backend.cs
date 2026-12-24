@@ -277,6 +277,7 @@ public sealed class Backend : IAsyncDisposable
         try
         {
             cancellation.ThrowIfCancellationRequested();
+            Policy.EnsureProxySafety(settings.CaptureMode, settings, Active);
             await StopInternal();
             cancellation.ThrowIfCancellationRequested();
             // A failed prior worker must recover before a new owner launches.
