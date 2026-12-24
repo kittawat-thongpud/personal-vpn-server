@@ -125,23 +125,18 @@ internal static class RecoveryLive
                     using var request=new StreamReader(stream);
                     if(await request.ReadLineAsync(expiry.Token)!="HEAD / HTTP/1.1") throw new InvalidDataException();
                     while(await request.ReadLineAsync(expiry.Token) is {Length:>0}) { }
-                    await stream.WriteAsync("HTTP/1.1 302 Found
-Location: http://127.0.0.1:18602/login
-Content-Length: 0
-Connection: close
-
-"u8.ToArray(),expiry.Token);
+                    await stream.WriteAsync("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:18602/login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(),expiry.Token);
                 }
-                SessionReply observed;
+                SessionReply diagnosticResult;
                 do {
                     await Task.Delay(75,expiry.Token);
-                    observed=await Command("status");
-                } while(observed.Diagnosis=="Checking");
-                if(observed.Diagnosis?.Contains("scope=physical_path error=")!=true ||
-                    !observed.Diagnosis.Contains("scope=captive_portal http_status=302") ||
-                    observed.Locks!=1 || observed.State!="CaptivePortal" || observed.Retries!=0 ||
-                    observed.Generation!=beforeDiagnosis.Generation || checks!=0 || tls.Pending() || portal.Pending())
-                    throw new InvalidOperationException("Unexpected diagnosis effects "+observed);
+                    diagnosticResult=await Command("status");
+                } while(diagnosticResult.Diagnosis=="Checking");
+                if(diagnosticResult.Diagnosis?.Contains("scope=physical_path error=")!=true ||
+                    !diagnosticResult.Diagnosis.Contains("scope=captive_portal http_status=302") ||
+                    diagnosticResult.Locks!=1 || diagnosticResult.State!="CaptivePortal" || diagnosticResult.Retries!=0 ||
+                    diagnosticResult.Generation!=beforeDiagnosis.Generation || checks!=0 || tls.Pending() || portal.Pending())
+                    throw new InvalidOperationException("Unexpected diagnosis effects "+diagnosticResult);
             }
             Console.WriteLine("P3-12 one explicit TLS + HTTP pair, redirect refused, no retry or policy change");
             await Command("lab-up");
