@@ -77,6 +77,8 @@ public sealed class Settings
         if (Protocol != "Hysteria 2" && Protocol != "REALITY") throw new InvalidOperationException("Select a supported protocol.");
         if (Protocol == "Hysteria 2" && Selected.Hysteria == null) throw new InvalidOperationException("This profile has no Hysteria credentials.");
         if (Protocol == "REALITY" && Selected.Xray == null) throw new InvalidOperationException("This profile has no REALITY credentials.");
+        bool reality = Protocol == "REALITY";
+        ProfileReader.Read(JsonNode.Parse((reality ? Selected.Xray : Selected.Hysteria)!)!.AsObject(), reality);
         if (ChainReality && (UpstreamPort is < 1 or > 65535 || UpstreamPort == HttpPort || UpstreamPort == SocksPort))
             throw new InvalidOperationException("The upstream proxy port must be different from our listener ports.");
         Policy.Validate(Websites, true);
@@ -213,27 +215,10 @@ public static class Store
             if (new FileInfo(path).Length > 65536) throw new InvalidDataException("Profile exceeds 64 KiB.");
             string json = File.ReadAllText(path);
             var doc = JsonNode.Parse(json) ?? throw new InvalidDataException("Invalid JSON profile.");
-            if (name == "xray.json")
-            {
-                var outbound = doc["outbounds"]?.AsArray().FirstOrDefault(x => (string?)x?["protocol"] == "vless")?.DeepClone()
-                    ?? throw new InvalidDataException("Expected a VLESS export.");
-                if ((string?)outbound["streamSettings"]?["security"] != "reality" || !new[] { "tcp", "raw" }.Contains((string?)outbound["streamSettings"]?["network"]))
-                    throw new InvalidDataException("Only TCP VLESS / REALITY exports are supported.");
-                _ = Guid.Parse(outbound["settings"]!["vnext"]![0]!["users"]![0]!["id"]!.GetValue<string>());
-                // Import connection material only; do not accept routing, file logging, arbitrary dialers or listeners.
-                outbound["streamSettings"]!.AsObject().Remove("sockopt");
-                profile.Xray = new JsonObject { ["outbounds"] = new JsonArray(outbound) }.ToJsonString();
-            }
-            else
-            {
-                string pin = (string?)doc["tls"]?["pinSHA256"] ?? "";
-                if (!Regex.IsMatch(pin.Replace(":", ""), "^[a-fA-F0-9]{64}$") || string.IsNullOrWhiteSpace((string?)doc["auth"]) || string.IsNullOrWhiteSpace((string?)doc["server"]))
-                    throw new InvalidDataException("Hysteria needs server, credentials and a SHA-256 certificate pin.");
-                var safe = new JsonObject();
-                foreach (string field in new[] { "server", "auth", "obfs" }) if (doc[field] != null) safe[field] = doc[field]!.DeepClone();
-                safe["tls"] = new JsonObject { ["sni"] = (string?)doc["tls"]?["sni"] ?? "", ["insecure"] = true, ["pinSHA256"] = pin };
-                profile.Hysteria = safe.ToJsonString();
-            }
+            bool reality = name == "xray.json";
+            var safe = ProfileReader.Read(doc.AsObject(), reality).ToJsonString();
+            if (reality) profile.Xray = safe;
+            else profile.Hysteria = safe;
         }
         if (profile.Xray == null && profile.Hysteria == null) throw new InvalidDataException("Select the folder containing the exported xray.json / hysteria.json.");
         profile.Name = "Japan · " + profile.Endpoint;

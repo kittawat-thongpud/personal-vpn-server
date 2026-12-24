@@ -91,7 +91,7 @@ internal sealed class ServerLatency : IDisposable
                 long? elapsed = null; string reason = "TCP connected";
                 try
                 {
-                    var addresses = IPAddress.TryParse(target.Host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(target.Host, deadline.Token);
+                    var addresses = IPAddress.TryParse(target.Host, out var literal) ? new[] { literal } : Array.Empty<IPAddress>();
                     var address = addresses.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork) ?? throw new SocketException();
                     uint best = TunSupport.BestInterfaceIndex(address);
                     var nic = links.FirstOrDefault(x => x.GetIPProperties().GetIPv4Properties().Index == best) ?? links.FirstOrDefault() ?? throw new SocketException();

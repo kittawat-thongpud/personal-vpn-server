@@ -1,17 +1,7 @@
 package dev.personalvpn.client
 
 import android.net.*
-import android.os.CancellationSignal
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.UnknownHostException
-import java.net.SocketTimeoutException
-import java.util.concurrent.Executor
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int)
 internal data class PhysicalNetwork(val network: Network, val capabilities: NetworkCapabilities,
@@ -46,21 +36,8 @@ internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> 
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 internal suspend fun resolveEndpoint(network: Network, host: String): InetAddress {
-    if (InetAddresses.isNumericAddress(host)) return InetAddresses.parseNumericAddress(host)
-    return try { withTimeout(6000) {
-        suspendCancellableCoroutine { continuation ->
-            val signal = CancellationSignal()
-            continuation.invokeOnCancellation { signal.cancel() }
-            DnsResolver.getInstance().query(network, host, DnsResolver.FLAG_EMPTY, Executor { it.run() }, signal,
-                object : DnsResolver.Callback<List<InetAddress>> {
-                    override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
-                        if (!continuation.isActive) return
-                        val selected = answer.firstOrNull { it is Inet4Address } ?: answer.firstOrNull()
-                        if (rcode == 0 && selected != null) continuation.resume(selected) else continuation.resumeWithException(UnknownHostException("Endpoint DNS failed"))
-                    }
-                    override fun onError(error: DnsResolver.DnsException) { if (continuation.isActive) continuation.resumeWithException(UnknownHostException("Endpoint DNS failed")) }
-                })
-        }
-    } } catch (_: TimeoutCancellationException) { throw SocketTimeoutException("Endpoint DNS timeout") }
+    require(numeric(host) != null) { "ActionRequired · ServerIpRequired" }
+    return InetAddresses.parseNumericAddress(host)
 }

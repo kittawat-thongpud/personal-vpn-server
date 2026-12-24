@@ -27,13 +27,11 @@ public static class TunSupport
         if (settings.Protocol == "REALITY") return JsonNode.Parse(settings.Selected.Xray!)!["outbounds"]![0]!["settings"]!["vnext"]![0]!["address"]!.GetValue<string>();
         return new Uri("tcp://" + JsonNode.Parse(settings.Selected.Hysteria!)!["server"]!.GetValue<string>()).Host.Trim('[', ']');
     }
-    public static async Task<IPAddress[]> Resolve(Settings settings, CancellationToken token)
+    public static Task<IPAddress[]> Resolve(Settings settings, CancellationToken token)
     {
         string host = EndpointHost(settings);
-        if (IPAddress.TryParse(host, out var ip)) return new[] { ip };
-        var addresses = await Dns.GetHostAddressesAsync(host, token);
-        if (addresses.Length == 0) throw new InvalidOperationException("No VPN server addresses resolved.");
-        return addresses.OrderBy(x => x.GetAddressBytes().Length).ToArray();
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(new[] { ProfileReader.Literal(host) });
     }
     internal static uint BestInterfaceIndex(IPAddress target)
     {

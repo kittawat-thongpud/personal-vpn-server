@@ -1,0 +1,96 @@
+{
+  "codename": "Peregrine",
+  "generation": "1.x",
+  "schema_version": 1,
+  "actions": [
+    "Block",
+    "TunnelOnly",
+    "Tunnel",
+    "Bypass"
+  ],
+  "states": [
+    "Disconnected",
+    "Connecting",
+    "Verifying",
+    "Connected",
+    "Degraded",
+    "WaitingForNetwork",
+    "WaitingForInternet",
+    "CaptivePortal",
+    "Reconnecting",
+    "Paused",
+    "ActionRequired",
+    "ProxyConflict",
+    "Disconnecting",
+    "Error"
+  ],
+  "reasons": [
+    "ServerIpRequired",
+    "ConfigInvalid",
+    "PinRejected",
+    "AuthRejected",
+    "Revoked",
+    "LinkDown",
+    "WanUnavailable",
+    "SignInRequired",
+    "ConnectivityUnknown",
+    "EndpointDial",
+    "EndpointTls",
+    "ProbeUnavailable",
+    "CaptureMismatch",
+    "PolicyUnavailable",
+    "UserCancelled",
+    "RetryExhausted",
+    "ProxyOwnedElsewhere"
+  ],
+  "precedence": [
+    "internal_control",
+    "Block",
+    "TunnelOnly",
+    "app",
+    "site_longest",
+    "app_default",
+    "site_default",
+    "Tunnel"
+  ],
+  "bypass_modes": [
+    "os_excluded",
+    "policy_direct"
+  ],
+  "probe_stages": [
+    "endpoint_dns",
+    "dns",
+    "dial",
+    "tls",
+    "ttfb",
+    "body"
+  ],
+  "shared_uid": [
+    "Block",
+    "TunnelOnly",
+    "Tunnel",
+    "Bypass"
+  ],
+  "events": [
+    "probe_scope",
+    "stages_ms",
+    "failed_stage",
+    "http_status",
+    "bypass_mode",
+    "trigger",
+    "generation"
+  ],
+  "guard": {
+    "planned": [
+      "Cancel",
+      "Paused",
+      "Reconnect",
+      "PolicyChange"
+    ],
+    "crash_budget": "policy_direct_recovery_ms",
+    "physical_probe": "explicit_user",
+    "endpoint": "ip_literal_only",
+    "proxy_dns": "require_attribution_before_egress_or_refuse_switch",
+    "child_processes": "creation_events_with_snapshot_repair"
+  }
+}

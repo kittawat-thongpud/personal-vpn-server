@@ -176,7 +176,7 @@ internal static partial class Tests
                 File.WriteAllText(Path.Combine(temp, "hysteria.json"), """{"server":"127.0.0.1:443","auth":"test-secret","tls":{"pinSHA256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"http":{"listen":"0.0.0.0:80"},"log":{"output":"secret.log"}}""");
                 var profile = Store.Import(temp);
                 var imported = JsonNode.Parse(profile.Hysteria!)!;
-                Assert(imported["http"] == null && imported["log"] == null && (bool?)imported["tls"]?["insecure"] == true && (string?)imported["tls"]?["pinSHA256"] != null, "Unsafe import / lost certificate pin.");
+                Assert(imported["http"] == null && imported["log"] == null && (bool?)imported["tls"]?["insecure"] == false && (string?)imported["tls"]?["pinSHA256"] != null, "Unsafe import / lost certificate pin.");
                 passed.Add("import allowlist and full-certificate pin retained");
             }
             finally

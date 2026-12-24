@@ -45,6 +45,9 @@ fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else 
 fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 
 object Imports {
+    private fun schema(version: Any?, name: Any?) {
+        require(version == PeregrineSpec.SCHEMA_VERSION && name == PeregrineSpec.CODENAME) { "Unsupported profile schema." }
+    }
     private fun query(uri: URI) = (uri.rawQuery ?: "").split('&').filter { it.contains('=') }.associate { val parts = it.split('=', limit = 2); URLDecoder.decode(parts[0], "UTF-8") to URLDecoder.decode(parts[1], "UTF-8") }
     fun parse(documents: List<String>): List<Profile> {
         require(documents.sumOf { it.length } <= 512 * 1024) { "Profile input is too large." }
@@ -60,9 +63,13 @@ object Imports {
             val text = document.trim()
             if (text.startsWith("{")) {
                 val o = JSONObject(text)
+                if (o.has("schema_version") || o.has("server_codename")) schema(o.opt("schema_version"), o.opt("server_codename"))
                 when {
                     o.has("outbounds") -> {
                         val out = o.getJSONArray("outbounds").objects().first { it.optString("protocol") == "vless" }
+                        val stream = out.getJSONObject("streamSettings")
+                        require(stream.getString("security") == "reality" && stream.getString("network") in listOf("raw","tcp"))
+                        require(out.getJSONObject("settings").getJSONArray("vnext").length() == 1)
                         val server = out.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
                         val user = server.getJSONArray("users").getJSONObject(0)
                         val tls = out.getJSONObject("streamSettings").getJSONObject("realitySettings")
@@ -70,16 +77,24 @@ object Imports {
                     }
                     o.has("auth") && o.has("tls") -> {
                         val authority = URI("hysteria2://${o.getString("server")}")
+                        require(authority.rawUserInfo == null && authority.rawPath.isEmpty() && authority.rawQuery == null && authority.rawFragment == null)
                         val tls = o.getJSONObject("tls")
-                        add("Hysteria 2", JSONObject().put("server", authority.host).put("port", if (authority.port > 0) authority.port else 443).put("auth", o.getString("auth")).put("sni", tls.optString("sni", authority.host)).put("pin", tls.optString("pinSHA256")).put("insecure", tls.optBoolean("insecure")).put("obfs", o.optJSONObject("obfs")?.optJSONObject("salamander")?.optString("password") ?: ""))
+                        require(!tls.has("insecure") || tls.opt("insecure") is Boolean)
+                        require(!tls.has("pinSHA256") || tls.opt("pinSHA256") is String)
+                        add("Hysteria 2", JSONObject().put("server", authority.host.removeSurrounding("[", "]")).put("port", if (authority.port != -1) authority.port else PeregrineSpec.SERVER_PORT).put("auth", o.getString("auth")).put("sni", tls.optString("sni", authority.host.removeSurrounding("[", "]"))).put("pin", tls.optString("pinSHA256")).put("insecure", tls.optBoolean("insecure")).put("obfs", o.optJSONObject("obfs")?.optJSONObject("salamander")?.optString("password") ?: ""))
                     }
                     o.has("server") && o.has("uuid") -> add("REALITY", o)
                     o.has("server") && o.has("auth") -> add("Hysteria 2", o)
                     else -> error("Choose a vpnctl export JSON or VLESS/Hysteria share link.")
                 }
             } else for (line in text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }) {
-                val uri = URI(line); val q = query(uri); val host = uri.host ?: error("Server host is missing.")
-                val o = JSONObject().put("server", host).put("port", if (uri.port > 0) uri.port else 443).put("sni", q["sni"] ?: host)
+                val uri = URI(line); val q = query(uri); val host = uri.host?.removeSurrounding("[", "]") ?: error("Server host is missing.")
+                if ("schema_version" in q || "server_codename" in q) {
+                    require(q["schema_version"] == PeregrineSpec.SCHEMA_VERSION.toString())
+                    schema(PeregrineSpec.SCHEMA_VERSION, q["server_codename"])
+                }
+                require(q["insecure"] in listOf(null, "0", "1"))
+                val o = JSONObject().put("server", host).put("port", if (uri.port != -1) uri.port else PeregrineSpec.SERVER_PORT).put("sni", q["sni"] ?: host)
                 when (uri.scheme) {
                     "vless" -> { require(q["security"] == "reality") { "Only VLESS + REALITY links are supported." }; add("REALITY", o.put("uuid", uri.userInfo).put("publicKey", q["pbk"]).put("shortId", q["sid"] ?: "")) }
                     "hysteria2", "hy2" -> add("Hysteria 2", o.put("auth", uri.userInfo).put("pin", q["pinSHA256"] ?: "").put("insecure", q["insecure"] == "1").put("obfs", q["obfs-password"] ?: ""))
@@ -91,7 +106,11 @@ object Imports {
         return profiles.values.toList()
     }
     fun validate(protocol: String, o: JSONObject) {
-        require(o.getString("server").isNotBlank() && o.getString("server").length <= 253) { "Enter a server hostname or IP." }
+        val ip = numeric(o.getString("server"))
+        require(ip != null && ip.any { it.toInt() != 0 } &&
+            (if (ip.size == 4) (ip[0].toInt() and 240) != 224 else ip[0].toInt() != -1)) {
+            "ActionRequired · ServerIpRequired. Enter a server IP and keep the TLS name."
+        }
         require(o.getInt("port") in 1..65535) { "Invalid server port." }
         require(o.getString("sni").isNotBlank()) { "TLS server name is required." }
         if (protocol == "REALITY") {
@@ -100,8 +119,9 @@ object Imports {
             require(o.getString("shortId").matches(Regex("(?:[0-9a-fA-F]{2}){0,8}"))) { "Invalid REALITY short ID." }
         } else {
             require(o.getString("auth").isNotBlank()) { "Hysteria password is required." }
-            val pin = o.optString("pin").replace(":", "")
-            require(pin.isEmpty() || pin.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid certificate SHA-256 pin." }
+            val pin = o.optString("pin")
+            require(!o.has("insecure") || o.opt("insecure") is Boolean)
+            require(pin.isEmpty() || pin.matches(Regex("(?:[0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})"))) { "Invalid certificate SHA-256 pin." }
             require(!o.optBoolean("insecure") || pin.isNotEmpty()) { "An insecure connection without a certificate pin is not allowed." }
         }
     }
@@ -147,6 +167,7 @@ object EngineConfig {
         val profile = config.selectedProfile()
         require(config.protocol in listOf("REALITY", "Hysteria 2")) { "Select a supported VPN protocol." }
         require(if (config.protocol == "REALITY") profile.reality != null else profile.hysteria != null) { "This profile has no credentials for ${config.protocol}. Select its available protocol." }
+        Imports.validate(config.protocol, JSONObject(if (config.protocol == "REALITY") profile.reality!! else profile.hysteria!!))
         require(config.apps.rules.map { it.target }.distinct().size == config.apps.rules.size) { "Duplicate app rule." }
         for (rule in config.apps.rules + config.sites.rules) require(rule.action != Action.Disabled && rule.target.isNotBlank()) { "Invalid rule." }
         for (rule in config.apps.rules) require(AppRules.validPackage(rule.target) && rule.target != APP) { "Choose an installed app package." }

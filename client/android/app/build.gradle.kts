@@ -11,8 +11,9 @@ val developmentBuild = if (development.isEmpty()) null else
     requireNotNull(Regex("""dev\.([1-9][0-9]?)""").matchEntire(development)) {
         "Invalid client development build"
     }.groupValues[1].toInt()
-require(developmentBuild == null || versionParts[2] > 0)
+require(clientVersion.matches(Regex("""(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}(?:-dev\.[1-9][0-9]?)?""")))
 val stableVersionCode = versionParts[0] * 1000000 + versionParts[1] * 10000 + versionParts[2] * 100
+require(stableVersionCode > 0)
 android {
     namespace = "dev.personalvpn.client"
     compileSdk = 35
