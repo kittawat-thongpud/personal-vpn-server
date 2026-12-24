@@ -395,7 +395,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Existing Windows regression · SiteTunnelTransferPolicy
-        run: dotnet run --project client/windows/baseline -- AppPaths SiteTunnelTransferPolicy
+        run: dotnet run --project client/windows/baseline -- AppPaths FamilyIdentity SiteTunnelTransferPolicy
 
   p3-android-uid:
     needs: [p1-baseline, p1-android-abi]

@@ -283,6 +283,8 @@ public sealed class Backend : IAsyncDisposable
         var next=source.Snapshot();
         next.Validate();
         next.Profiles=[next.Selected];
+        if(next.CaptureMode=="TUN" && next.Apps.Entries.Any(e=>e.IncludeFamily))
+            await Task.Run(()=>AppFamilyMatcher.Prepare(next.Apps,token),token);
         await lifecycle.WaitAsync(token);
         try
         {

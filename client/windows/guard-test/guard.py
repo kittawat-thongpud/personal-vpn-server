@@ -155,16 +155,16 @@ def core_pid():
     return pid
 
 echo = socket.create_server(("127.0.0.1",0))
-def serve_echo(conn):
+def serve_echo(conn, response=b"+"):
     with conn:
         conn.settimeout(5)
         while conn.recv(1)==b"*":
-            conn.sendall(b"+")
+            conn.sendall(response)
 
-def accept():
+def accept(listener=echo,response=b"+"):
     while True:
-        conn,_ = echo.accept()
-        threading.Thread(target=serve_echo,args=(conn,),daemon=True).start()
+        conn,_ = listener.accept()
+        threading.Thread(target=serve_echo,args=(conn,response),daemon=True).start()
 threading.Thread(target=accept,daemon=True).start()
 
 
@@ -499,6 +499,51 @@ try:
     held_flows.denied()
     if any(name in {"before","miss","crash","restart","servicecrash","pausedcrash","recovered","pause"} for name,_ in observed[guard_offset:]):
         raise RuntimeError("Delayed brokered DNS query escaped during containment")
+    command("disconnect")
+    wait_state(["Disconnected"])
+    require_idle()
+    session = str(uuid.uuid4())
+    family_port=echo.getsockname()[1]
+    secondary_echo=socket.create_server(("127.0.0.2", family_port))
+    threading.Thread(target=accept,args=(secondary_echo,b","),daemon=True).start()
+    for action in ("Tunnel","TunnelOnly","Block","Bypass"):
+        directory=root/action
+        directory.mkdir()
+        for source in root.iterdir():
+            if source.is_file() and source.suffix in (".dll",".json"):
+                shutil.copyfile(source,directory/source.name)
+        for name in ("parent.exe","helper.exe"):
+            shutil.copyfile(exe,directory/name)
+
+    def family(action, *args, image="helper.exe"):
+        folder=root/action
+        result=subprocess.run([folder/"parent.exe","launch",folder/image,*args],
+                              text=True,timeout=10,check=True,stdout=subprocess.PIPE)
+        print("parent",action,"child",image,"mode",args[0],result.stdout.strip(),flush=True)
+        return result.stdout.strip()
+    family("TunnelOnly","sink")
+    sink.check(True)
+    command("families")
+    admission=wait_state(["Verifying"])
+    if admission["Locks"]!=2:
+        raise RuntimeError("Pre-admission did not lock both images")
+    family("TunnelOnly","sink")
+    sink.check(False)
+    for action in ("Tunnel","TunnelOnly","Bypass"):
+        if family(action,"transfer" if action=="Bypass" else "via-tunnel","198.18.0.2",str(family_port))!="receipt":
+            raise RuntimeError("Missing child receipt for "+action)
+    if not family("Block","must-reject",str(family_port)).startswith("denied "):
+        raise RuntimeError("Missing Block on family child")
+    print("P3-16 admitted helper paths and WFP passed",flush=True)
+    # A first-use helper can appear after an update while the launcher
+    # is running. No delay, readiness check, IPC or polling before its socket.
+    late=root/"TunnelOnly"/"late.exe"
+    shutil.copyfile(exe,late)
+    family("TunnelOnly","sink",image=late.name)
+    print("P3-16 late child state",subprocess.check_output([exe,"command","status",session],text=True,timeout=5),flush=True)
+    sink.check(False)
+    inventory(36)
+    print("P3-16 late helper protected from first socket",flush=True)
 finally:
     try:
         if connected:

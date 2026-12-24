@@ -42,10 +42,19 @@ if (args is ["scm-stop"])
     AdapterService.StopForUpgrade();
     return;
 }
+if (args is ["launch", var helper, .. var childArgs])
+{
+    var startInfo=new System.Diagnostics.ProcessStartInfo(helper) { UseShellExecute=false };
+    foreach(var arg in childArgs) startInfo.ArgumentList.Add(arg);
+    using var launched=System.Diagnostics.Process.Start(startInfo)!;
+    await launched.WaitForExitAsync();
+    Environment.ExitCode=launched.ExitCode;
+    return;
+}
 if (args is ["command", var op, var session])
 {
     Settings? settings = null;
-    if (op is "connect" or "strengthen" or "rollback")
+    if (op is "connect" or "strengthen" or "rollback" or "families")
     {
         var p = new ServerProfile { Id=Guid.Parse(session).ToString("N"), Hysteria = """{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
         settings = new Settings { CaptureMode="TUN", SelectedId=p.Id, Profiles=[p], AllowIpv6Dns=true };
@@ -54,6 +63,15 @@ if (args is ["command", var op, var session])
         settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"tighten.exe"), Action=op=="strengthen" ? "TunnelOnly" : "Tunnel" });
         settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"denied.exe"), Action="Block" });
         settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Environment.ProcessPath!, Action="Bypass" });
+        if(op=="families")
+        {
+            settings.Apps.Entries.Clear();
+            settings.Apps.Mode="Block";
+            foreach(string action in new[]{"Block","TunnelOnly","Tunnel","Bypass"})
+                settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,action,"parent.exe"), Action=action, IncludeFamily=true });
+            AppFamilyMatcher.Prepare(settings.Apps,CancellationToken.None);
+            if(settings.Apps.Entries.Count!=8) throw new Exception("Missing pre-admitted child");
+        }
     }
     var reply = await SessionChannel.Call(new SessionRequest(settings==null ? op : "connect", Guid.Parse(session),settings),CancellationToken.None);
     Console.WriteLine(JsonSerializer.Serialize(reply));
@@ -175,14 +193,14 @@ if (args is ["stream", var addressText, var streamPort])
     if (await stop != "finish") throw new InvalidDataException("Unexpected EOF");
     return;
 }
-if (args is ["transfer", var destination, var destPort])
+if (args is ["transfer" or "via-tunnel", var destination, var destPort])
 {
     using var client = new TcpClient();
     await client.ConnectAsync(IPAddress.Parse(destination), int.Parse(destPort)).WaitAsync(TimeSpan.FromSeconds(2));
     await client.GetStream().WriteAsync(new byte[] {42});
     var value = new byte[1];
     await client.GetStream().ReadExactlyAsync(value).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
-    if (value[0]!=43) throw new InvalidDataException("Wrong reply");
+    if (value[0]!=(args[0]=="via-tunnel"?44:43)) throw new InvalidDataException("Wrong reply");
     Console.WriteLine("receipt");
     return;
 }

@@ -35,6 +35,27 @@ foreach (string name in args)
         Console.WriteLine("PASS refuse unsafe switch before teardown");
         continue;
     }
+    if(name=="FamilyIdentity")
+    {
+        var tree=new AppFamilyMatcher();
+        var images=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase){@"C:\Suite\host.exe"};
+        var parent=new OpenImage(new(10,100),1,@"C:\Suite\host.exe","host",1);
+        var child=new OpenImage(new(11,110),10,@"C:\Suite\bin\helper.exe","helper",1);
+        var unrelated=new OpenImage(new(10,120),1,@"C:\Other\host.exe","host",1);
+        if(tree.Start(parent,images)!=parent.Path || tree.Start(child,images)!=parent.Path) throw new Exception("Missing family");
+        tree.Stop(parent.Key);
+        if(tree.Start(unrelated,images)!=null || tree.Start(child with{Key=new(12,130)},images)!=null ||
+            tree.Start(parent,images)!=null || tree.Start(child with{Key=new(13,140),ParentPid=11},images)!=parent.Path)
+            throw new Exception("PID reuse, delayed start or parent exit confused identity");
+        var policy=new TunnelPolicy{Mode="Tunnel",Entries=[
+            new(){Kind="App",Value=parent.Path,Action="TunnelOnly",IncludeFamily=true},
+            new(){Kind="App",Value=child.Path,Action="Bypass",ParentImage=parent.Path}]};
+        bool rejected=false;
+        try { Policy.ValidateTunnel(policy,true); } catch(InvalidOperationException) { rejected=true; }
+        if(!rejected) throw new Exception("Helper demoted TunnelOnly");
+        Console.WriteLine("PASS family identity, conflicting helper, orphan, PID reuse and stale start");
+        continue;
+    }
     if (name == "AppPaths")
     {
         var policy = new TunnelPolicy { Mode="Tunnel" };

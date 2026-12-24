@@ -187,6 +187,7 @@ public sealed partial class MainWindow
         header.Children.Add(Text(apps && settings.CaptureMode != "TUN" ? "TUN REQUIRED" : "DEFAULT ACTION + EXCEPTIONS", 10, apps ? "#E9BB72" : "#9BAECD"));
         header.Children.Add(Combo(ModeLabels, ModeName(policy.Mode), label => { policy.Mode = ModeValues[Array.IndexOf(ModeLabels, label)]; Changed(!apps || settings.CaptureMode == "TUN"); Navigate(target); }));
         header.Children.Add(Text(apps ? "App exceptions win over site exceptions. Executable rules apply in TUN mode." : "Exceptions override the default. Rules off ignores this list and tunnels captured traffic.", 11, "#9BAECD"));
+        if(apps) header.Children.Add(Action("Open apps",()=>OpenApps(policy)));
         header.Children.Add(Action(apps ? "+ Choose app.exe" : "Add site group", () => EditException(policy, apps, null)));
         if (!apps)
         {
@@ -203,16 +204,49 @@ public sealed partial class MainWindow
         Put(body, Card(list), 1); var footer = Stack(); footer.Children.Add(Text(policy.Entries.Count + (apps ? " app exceptions · not applied to Proxy" : " site groups · explicit Block exceptions first"), 10, "#9BAECD"));
         footer.Children.Add(apps && settings.CaptureMode != "TUN" ? Action("Save draft", () => { Policy.ValidateTunnel(policy, true); Changed(false); Navigate("Settings"); }) : AsyncAction("Save & apply", ApplyPolicy)); Put(body, footer, 2); return body;
     }
-    private void EditException(TunnelPolicy policy, bool apps, TunnelException? previous)
+    private async void OpenApps(TunnelPolicy policy)
     {
-        string? selected = null;
-        if (apps && previous == null) { var file = new OpenFileDialog { Filter = "Windows app (*.exe)|*.exe", CheckFileExists = true }; if (file.ShowDialog(this) != true) return; selected = file.FileName; }
+        var rows=Stack();
+        var loading=Text("Finding open apps…",12);
+        rows.Children.Add(loading);
+        ShowSheet("Open apps",WidgetScroll(rows));
+        try
+        {
+            var open=await Task.Run(LiveProcessDiscovery.Snapshot);
+            rows.Children.Clear();
+            using var own=System.Diagnostics.Process.GetCurrentProcess();
+            foreach(var item in open.Where(p=>p.Session==own.SessionId).DistinctBy(p=>p.Path,StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p=>p.DisplayName,StringComparer.CurrentCultureIgnoreCase))
+            {
+                var prior=policy.Entries.FirstOrDefault(e=>AppFamilyMatcher.Paths.Equals(e.Value,item.Path));
+                var row=new DockPanel{LastChildFill=true,Margin=new Thickness(0,3,0,3)};
+                row.Children.Add(ExecutableIcon(item.Path));
+                var pill=Action(prior?.Action??"Default",()=>EditException(policy,true,prior,item.Path));
+                DockPanel.SetDock(pill,Dock.Right);row.Children.Add(pill);
+                var title=Text(item.DisplayName,13);
+                title.TextWrapping=TextWrapping.NoWrap;
+                title.TextTrimming=TextTrimming.CharacterEllipsis;
+                title.ToolTip=item.Path+"\nInstall root · "+item.Directory;
+                title.VerticalAlignment=VerticalAlignment.Center;
+                row.Children.Add(title);
+                rows.Children.Add(row);
+            }
+            rows.Children.Add(Text("Only apps with a readable executable path are shown.",11,"#B8C9DF"));
+        }
+        catch(Exception) { loading.Text="App discovery is unavailable. Choose a local .exe file instead."; }
+    }
+    private void EditException(TunnelPolicy policy, bool apps, TunnelException? previous,string? fromOpen=null)
+    {
+        string? selected = fromOpen;
+        if (apps && previous == null && selected==null) { var file = new OpenFileDialog { Filter = "Windows app (*.exe)|*.exe", CheckFileExists = true }; if (file.ShowDialog(this) != true) return; selected = file.FileName; }
         var panel = Stack(); panel.Children.Add(Text(apps ? "App executable" : "Target type", 13));
         var kind = Combo(apps ? new[] { "App" } : new[] { "Domain", "IP" }, previous?.Kind ?? (apps ? "App" : "Domain"), _ => { }); if (!apps) panel.Children.Add(kind);
         var name = new TextBox { Name="SiteGroupName", Text = previous?.Name ?? "", MaxLength = 80 };
         if (!apps) { panel.Children.Add(Text("Group name (optional)", 13)); panel.Children.Add(name); panel.Children.Add(Text("Targets", 13)); }
         var value = new TextBox { Name="ExceptionTargets", Text = previous?.Value ?? selected ?? "", MaxLength = apps ? 1024 : SiteTargets.InputLimit, AcceptsReturn = !apps, MinHeight = apps ? 0 : 100, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; panel.Children.Add(value);
-        panel.Children.Add(Text(apps ? "Full .exe path. Child processes need their own entry." : "Separate targets with commas or new lines. Domain includes subdomains. IP supports IPv4, IPv6, CIDR and trailing wildcards such as 2.2.2.*.", 11, "#9BAECD")); panel.Children.Add(Text("Action", 13));
+        panel.Children.Add(Text(apps ? "Use a dedicated app folder. Helpers outside this folder or installed later may start unprotected." : "Separate targets with commas or new lines. Domain includes subdomains. IP supports IPv4, IPv6, CIDR and trailing wildcards such as 2.2.2.*.", 11, "#9BAECD")); panel.Children.Add(Text("Action", 13));
+        var family=new CheckBox{Content="Include installed helpers in this folder and subfolders",Foreground=Brushes.White,IsChecked=previous?.IncludeFamily==true};
+        if(apps) panel.Children.Add(family);
         var action = Combo(Policy.Actions(settings.CaptureMode), previous?.Action ?? "Tunnel", _ => { }); panel.Children.Add(action);
         if (settings.CaptureMode == "Proxy") panel.Children.Add(Text(Policy.TunnelRequired, 11, "#B8C9DF"));
         var error = Text("", 12, "#F29C9F"); panel.Children.Add(error);
@@ -220,7 +254,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                var next = new TunnelException { Kind = (string)kind.SelectedItem, Name = apps ? "" : name.Text.Trim(), Value = apps ? value.Text.Trim() : SiteTargets.Clean((string)kind.SelectedItem, value.Text), Action = (string)action.SelectedItem };
+                var next = new TunnelException { IncludeFamily=apps && family.IsChecked==true, Kind = (string)kind.SelectedItem, Name = apps ? "" : name.Text.Trim(), Value = apps ? value.Text.Trim() : SiteTargets.Clean((string)kind.SelectedItem, value.Text), Action = (string)action.SelectedItem };
                 var entries = policy.Entries.ToList(); if (previous == null) entries.Add(next); else entries[entries.IndexOf(previous)] = next;
                 if (next.Action == "TunnelOnly" && settings.CaptureMode != "TUN") throw new InvalidOperationException(Policy.TunnelRequired);
                 Policy.ValidateTunnel(new TunnelPolicy { Mode = policy.Mode, Entries = entries }, apps);

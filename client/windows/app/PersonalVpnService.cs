@@ -226,6 +226,52 @@ internal sealed class PersonalVpnService
         AdapterService.Trace($"protected policy committed generation={generation} locks={locked}");
         return Snapshot();
     }
+    private LiveProcessDiscovery? ObserveFamilies(Settings config,CancellationToken stop)
+    {
+        var parents=config.Apps.Entries.Where(e=>e.IncludeFamily).ToArray();
+        if(config.CaptureMode!="TUN" || config.Apps.Mode=="Disabled" || parents.Length==0) return null;
+        return new LiveProcessDiscovery(parents.Select(p=>p.Value),(image,parent)=>
+        {
+            if(parent==null) return;
+            lock(gate)
+            {
+                if(stop.IsCancellationRequested || settings==null || protection==null || state=="Disconnecting") return;
+                var rules=settings.Apps.Entries;
+                var root=rules.FirstOrDefault(e=>e.IncludeFamily && AppFamilyMatcher.Paths.Equals(parent,e.Value));
+                if(root==null || rules.Any(e=>e.Action==root.Action && AppFamilyMatcher.Paths.Equals(e.Value,image.Path))) return;
+                AdapterService.Trace("Family image outside pre-admitted set. First socket unverified.");
+                if(root.Action=="TunnelOnly")
+                {
+                    // Protect future direct connects even when the helper did
+                    // not exist at admission. Never claim retrospective cover.
+                    try
+                    {
+                        var next=settings.Snapshot();
+                        next.Apps.Entries.Add(new TunnelException{Kind="App",Value=image.Path,ParentImage=parent,Action=root.Action});
+                        Policy.ValidateTunnel(next.Apps,true);
+                        var targets=next.Apps.Entries.Where(e=>e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
+                        new RuntimeSession(owner.Value,session,next,generation,true).Save();
+                        protection=new PhysicalGuard(targets,luid,session,stop);
+                        settings=next;
+                        locked=targets.Length;
+                    }
+                    catch(Exception err)
+                    {
+                        AdapterService.Trace("Family guard failed "+err.GetType().Name);
+                    }
+                }
+                if(root.Action is "TunnelOnly" or "Block")
+                {
+                    paused=true;
+                    state="ActionRequired";
+                    reason="New helper detected. First socket unverified. Review the app family before reconnecting.";
+                    try { Checkpoint(); } catch(Exception err) { AdapterService.Trace("Family checkpoint failed "+err.GetType().Name); }
+                    if(ready) Send("cancel");
+                }
+            }
+        });
+    }
+
     private void Verify()
     {
         state = "Verifying";
@@ -275,6 +321,7 @@ internal sealed class PersonalVpnService
                 PhysicalGuard.FlushDns();
                 AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");
             }
+            using var observer=ObserveFamilies(config,stop);
             using var job = new ProcessJob();
             while (!stop.IsCancellationRequested)
             {
@@ -345,7 +392,7 @@ internal sealed class PersonalVpnService
                                     if (paused) Send("cancel");
                                     else Verify();
                                     break;
-                                case "paused" when paused:
+                                case "paused" when paused && state!="ActionRequired":
                                     state = "Paused";
                                     reason = "UserCancelled";
                                     break;

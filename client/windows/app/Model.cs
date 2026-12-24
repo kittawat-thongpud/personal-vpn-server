@@ -34,6 +34,12 @@ public sealed class CategoryRule
 
 public sealed class TunnelException
 {
+    // Stored on an opt-in parent. Enumerate as the interactive owner before
+    // admission. The privileged service must never walk a user-supplied tree.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeFamily { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public string? ParentImage { get; set; }
     public string Kind { get; set; } = "Domain";
     public string Value { get; set; } = "";
     public string Action { get; set; } = "Tunnel";
@@ -179,7 +185,8 @@ public static class Policy
                 }
             }
         }
-        if (!apps && targets>SiteTargets.Limit) throw new InvalidOperationException("Use at most 500 targets across site groups.");
+        if (apps) AppFamilyMatcher.Validate(policy);
+        else if (targets>SiteTargets.Limit) throw new InvalidOperationException("Use at most 500 targets across site groups.");
     }
 
     public static void Upgrade(Settings settings)
