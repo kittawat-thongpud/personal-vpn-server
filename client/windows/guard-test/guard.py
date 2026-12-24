@@ -166,7 +166,7 @@ def direct(label):
         raise RuntimeError("P2-15 resolver reached outside Wintun")
     sink.check(False)
 
-def hard_kill(previous):
+def hard_kill(previous, expected="Verifying"):
     global service
     inventory(20)
     old=service
@@ -181,7 +181,7 @@ def hard_kill(previous):
         raise RuntimeError("No confirmed service downtime")
     # Exercise both IP families and GetAddrInfoW in parallel. The first two
     # lines from Winsock can precede the 12s+ resolver timeout by design.
-    label="servicecrash"
+    label="servicecrash" if expected=="Verifying" else "pausedcrash"
     with subprocess.Popen([locked,label+zone+".",*(str(s.getsockname()[1]) for s in listeners)],
                           stdout=subprocess.PIPE,text=True) as caller:
         with ThreadPoolExecutor(3) as pool:
@@ -219,7 +219,7 @@ def hard_kill(previous):
                 except subprocess.CalledProcessError:
                     # RUNNING can precede Wintun and named pipe readiness.
                     continue
-                if new["State"]=="Verifying":
+                if new["State"]==expected:
                     break
                 time.sleep(.05)
             else:
@@ -264,6 +264,11 @@ try:
     if initial["Locks"] != 1 or initial["Bypass"] != "policy_direct":
         raise RuntimeError("Missing effective guard or bypass")
     original = core_pid()
+    subprocess.run(["powershell.exe","-NoProfile","-Command",
+        "$ids=@("+str(original)+","+str(service)+"); "
+        "$ErrorActionPreference='Stop'; "
+        "if (Get-NetTCPConnection -State Listen | Where-Object { $_.OwningProcess -in $ids })"
+        " { throw 'TUN must not expose a TCP listener' }"],check=True,timeout=15)
     direct("before")  # warm before activation, must have been flushed
     direct("miss")
     positive("control.via")
@@ -310,10 +315,11 @@ try:
         raise RuntimeError("Retry lost its protected generation")
     transfer()
     command("cancel")
-    wait_state(["Paused"])
+    held=wait_state(["Paused"])
+    hard_kill(held,"Paused")
     transfer()
     sink.check(False)
-    if any(name in {"before","miss","crash","restart","servicecrash","recovered","pause"} for name,_ in observed[guard_offset:]):
+    if any(name in {"before","miss","crash","restart","servicecrash","pausedcrash","recovered","pause"} for name,_ in observed[guard_offset:]):
         raise RuntimeError("Delayed brokered DNS query escaped during containment")
 finally:
     try:

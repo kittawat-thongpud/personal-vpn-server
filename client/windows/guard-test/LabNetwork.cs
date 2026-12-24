@@ -10,6 +10,7 @@ internal static class LabNetwork
     {
         config["log"]!["level"]="info";
         var tun = config["inbounds"]![0]!;
+        if ((string?)tun["type"]=="mixed") return;
         tun.AsObject().Remove("route_exclude_address");
         tun["route_address"] = new JsonArray("198.18.0.0/24");
         var route = config["route"]!;

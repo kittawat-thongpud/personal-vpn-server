@@ -11,6 +11,7 @@ $zone = '.pvn-' + [Guid]::NewGuid().ToString('N') + '.test'
 $rule = Add-DnsClientNrptRule -Namespace $zone -NameServers '127.0.0.53' -PassThru
 $labAddress = $null
 $service = $null
+$complete = $false
 $safe = $null
 try {
     $safe = Add-DnsClientNrptRule -Namespace ('.via' + $zone) -NameServers '172.28.255.2' -PassThru
@@ -35,6 +36,7 @@ try {
     $registry = Get-Content "$PSScriptRoot/../../../spec/runtime_registry.json" -Raw | ConvertFrom-Json
     python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms $registry.cancel_limit_ms
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
+    $complete = $true
 } finally {
     try {
         if ($service) {
@@ -49,6 +51,9 @@ try {
                 if ($end.State -ne 'Stopped' -or $end.ExitCode -ne 0 -or $end.ProcessId -ne 0) {
                     throw 'Service failed to reach a clean stop'
                 }
+            }
+            if ($complete) {
+                & "$PSScriptRoot/owner.ps1" -OutDir $out
             }
             Remove-Service -Name PersonalVpnService
         }

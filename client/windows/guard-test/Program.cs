@@ -10,6 +10,16 @@ if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
     Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
     throw new InvalidOperationException("Disposable hosted VM required");
 
+if (args is ["--proxy-guard", var token])
+{
+    Environment.ExitCode=await SystemProxyLease.Watch(token);
+    return;
+}
+if (args is ["standard-owner"] or ["foreign-owner"])
+{
+    await OwnerChecks.Run(args[0]=="standard-owner");
+    return;
+}
 if (args is ["inventory"])
 {
     Console.WriteLine(PhysicalGuard.InstalledCount());
@@ -105,7 +115,7 @@ void Lookup(AddressFamily family)
     Console.WriteLine($"GetAddrInfo {family} answers={count}");
 }
 
-if (name.StartsWith("servicecrash.",StringComparison.Ordinal))
+if (name.StartsWith("servicecrash.",StringComparison.Ordinal) || name.StartsWith("pausedcrash.",StringComparison.Ordinal))
 {
     // Both requests must begin in the actual SCM gap, even when the first
     // lookup will block until after the replacement service is already up.
