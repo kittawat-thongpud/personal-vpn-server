@@ -9,6 +9,8 @@ import json
 from underlay import Sink
 from pathlib import Path
 import shutil
+import select
+import queue
 import socket
 import struct
 import subprocess
@@ -196,6 +198,7 @@ def hard_kill(previous, expected="Verifying"):
                     lines.append(line)
                 return "".join(lines)
             outgoing=pool.submit(read_starts)
+            held_flows.send(4 if expected=="Verifying" else 6)
             begin=outgoing.result(timeout=4)
             packets.result()
             filters.result()
@@ -239,13 +242,77 @@ def hard_kill(previous, expected="Verifying"):
                 raise RuntimeError("Invalid SCM outage DNS result")
     if any(name==label for name,_ in observed):
         raise RuntimeError("DNS leak on SCM termination")
-    sink.check(False)
+    held_flows.denied()
     return new
 
+class RetainedFlows:
+    def __init__(self):
+        self.peers=[]
+        self.responses=queue.Queue()
+        self.proc=None
+
+    def start(self):
+        controls=[socket.create_server(("127.0.0.1",0)),socket.create_server(("::1",0),family=socket.AF_INET6)]
+        try:
+            self.proc=subprocess.Popen([locked,"keep",*(str(s.getsockname()[1]) for s in controls)],
+                                       stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            for listener in controls:
+                listener.settimeout(5)
+                peer,_=listener.accept()
+                self.peers.append(peer)
+            def collect():
+                for answer in self.proc.stdout:
+                    self.responses.put(answer.strip())
+            threading.Thread(target=collect,daemon=True).start()
+            self.send(1)
+            for peer in self.peers:
+                peer.settimeout(2)
+                if peer.recv(1)!=b"\x01":
+                    raise RuntimeError("Warm TCP payload missing")
+            time.sleep(.25)
+            if not {(4,17,6551),(6,17,6551)}.issubset(sink.seen):
+                raise RuntimeError("Warm connected UDP missing")
+        finally:
+            for listener in controls:
+                listener.close()
+
+    def send(self,marker):
+        self.proc.stdin.write(str(marker)+"\n")
+        self.proc.stdin.flush()
+        status=self.responses.get(timeout=3)
+        print("existing TCP4 UDP4 TCP6 UDP6",marker,status,flush=True)
+        if len(status.split())!=4 or (marker==1 and status.split()!=["sent"]*4):
+            raise RuntimeError("Warm socket fixture failure")
+
+    def denied(self):
+        if self.proc.poll() is not None:
+            raise RuntimeError("Existing handle fixture died")
+        # A reset is a valid denial. No TCP payload may reach either peer.
+        if self.peers:
+            for peer in select.select(self.peers,[],[],.15)[0]:
+                try:
+                    if peer.recv(4096):
+                        raise RuntimeError("Pre-existing TCP stream carried protected bytes: "+str(peer.family))
+                except ConnectionResetError:
+                    pass
+                self.peers.remove(peer)
+                peer.close()
+        sink.check(False)
+
+    def close(self):
+        if self.proc is not None:
+            self.proc.stdin.close()
+            if self.proc.wait(timeout=4):
+                raise RuntimeError("Existing connection probe failed")
+        for peer in self.peers:
+            peer.close()
+
+held_flows=RetainedFlows()
 sink = Sink(root)
 connected = False
 try:
     positive("before",locked)
+    held_flows.start()
     subprocess.run([locked,"sink"],check=True,timeout=6)
     try:
         sink.check(True)
@@ -263,6 +330,8 @@ try:
     initial = wait_state(["Verifying"])
     if initial["Locks"] != 1 or initial["Bypass"] != "policy_direct":
         raise RuntimeError("Missing effective guard or bypass")
+    held_flows.send(2)
+    held_flows.denied()
     original = core_pid()
     subprocess.run(["powershell.exe","-NoProfile","-Command",
         "$ids=@("+str(original)+","+str(service)+"); "
@@ -281,6 +350,8 @@ try:
     gap = wait_state(["Reconnecting"],limit=2)
     if gap["Locks"] != 1 or gap["CorePid"] != 0:
         raise RuntimeError("Expected a real supervised crash window under lock")
+    held_flows.send(3)
+    held_flows.denied()
     def crash_probe():
         direct("crash")
     from concurrent.futures import ThreadPoolExecutor
@@ -306,7 +377,9 @@ try:
         raise RuntimeError("Cancel missed its deadline")
     if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
         raise RuntimeError("Cancel released protection")
+    held_flows.send(5)
     direct("pause")
+    held_flows.denied()
     transfer()
     positive("pausedcontrol.via")
     command("retry")
@@ -318,7 +391,7 @@ try:
     held=wait_state(["Paused"])
     hard_kill(held,"Paused")
     transfer()
-    sink.check(False)
+    held_flows.denied()
     if any(name in {"before","miss","crash","restart","servicecrash","pausedcrash","recovered","pause"} for name,_ in observed[guard_offset:]):
         raise RuntimeError("Delayed brokered DNS query escaped during containment")
 finally:
@@ -328,7 +401,10 @@ finally:
             wait_state(["Disconnected"])
             require_idle()
     finally:
-        sink.close()
+        try:
+            held_flows.close()
+        finally:
+            sink.close()
 positive("after",locked)
 if control_failure is not None:
     raise control_failure

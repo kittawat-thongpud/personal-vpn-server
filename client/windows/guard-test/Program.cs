@@ -46,6 +46,37 @@ if (args is ["command", var op, var session])
     Console.WriteLine(JsonSerializer.Serialize(reply));
     return;
 }
+if (args is ["keep", var primary, var secondary])
+{
+    // Warm an established TCP connection and a connected UDP socket in both
+    // families before the service installs its filters. Use the same handles
+    // after reauthorization, including during the two service outages.
+    var held=new List<Socket>();
+    foreach (var (local, remote, port) in new[] {
+        ("10.226.171.1","10.226.171.42",primary),("2001:db8:1::1","2001:db8:1::42",secondary) })
+    {
+        var address=IPAddress.Parse(remote);
+        var tcp=new Socket(address.AddressFamily,SocketType.Stream,ProtocolType.Tcp) { NoDelay=true,SendTimeout=300 };
+        tcp.Connect(address.AddressFamily==AddressFamily.InterNetwork ? IPAddress.Loopback : IPAddress.IPv6Loopback,int.Parse(port));
+        var udp=new Socket(address.AddressFamily,SocketType.Dgram,ProtocolType.Udp) { SendTimeout=300 };
+        udp.Bind(new IPEndPoint(IPAddress.Parse(local),0));
+        udp.Connect(address,6551);
+        held.Add(tcp);
+        held.Add(udp);
+    }
+    while (Console.ReadLine() is { } marker)
+    {
+        var results=new List<string>();
+        foreach (var socket in held)
+        {
+            try { results.Add(socket.Send(new byte[]{byte.Parse(marker)})==1 ? "sent" : "empty"); }
+            catch (SocketException e) { results.Add(e.SocketErrorCode.ToString()); }
+        }
+        Console.WriteLine(string.Join(" ",results));
+    }
+    foreach (var socket in held) socket.Dispose();
+    return;
+}
 if (args is ["sink"])
 {
     foreach (var host in new[]{"10.226.171.42","2001:db8:1::42"})
