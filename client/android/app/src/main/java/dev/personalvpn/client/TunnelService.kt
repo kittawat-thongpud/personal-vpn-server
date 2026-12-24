@@ -203,7 +203,7 @@ class TunnelService : VpnService() {
                 if (core != null) {
                     if (core?.setPaused(false) != true) closeCore()
                     else {
-                        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
+                        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount()) }
                         Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
                     }
                 }
@@ -251,7 +251,7 @@ class TunnelService : VpnService() {
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
                     corePath = link?.choice?.path
                     corePlan = planDigest(content)
-                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
+                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount()) }
                 }
                 check(tun != null && core?.setPaused(true)==true)
                 currentCoroutineContext().ensureActive()
@@ -402,7 +402,7 @@ class TunnelService : VpnService() {
                                 }
                                 currentCoroutineContext().ensureActive(); checkEpoch(epoch)
                                 appliedPath = physical.choice.path
-                                mutateState { it.copy(appliedConfig = config.fingerprint(), profileName = config.selectedProfile().name, protocol = config.protocol) }
+                                mutateState { it.copy(appliedConfig = config.fingerprint(), profileName = config.selectedProfile().name, protocol = config.protocol, locks=config.lockCount()) }
                                 Repository.log("INFO", "core.started", "${config.protocol}; generation=${epoch.generation}; client=${BuildConfig.VERSION_NAME}")
                             }
                             phase = "health"
@@ -431,7 +431,7 @@ class TunnelService : VpnService() {
                     attempt=decision.retry
                     val delayMs=maxOf(0L,(decision.due?:SystemClock.elapsedRealtime())-SystemClock.elapsedRealtime())
                     Repository.log("WARN", "backend.retry", "Attempt $attempt; generation=${epoch.generation}; stage=$phase; reason=${Repository.cause(error)}; retry in ${delayMs}ms; no Direct fallback.")
-                    update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}")
+                    update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}", decision.due ?: 0L)
                     closeCore(); appliedPath = null
                     val retryStarted = SystemClock.elapsedRealtime()
                     awaitNetworkChange(wake, delayMs) {
@@ -716,10 +716,10 @@ class TunnelService : VpnService() {
         }
         released.getOrThrow()
     }
-    private fun update(status: String, active: Boolean, busy: Boolean, detail: String = "") {
+    private fun update(status: String, active: Boolean, busy: Boolean, detail: String = "", retryAt:Long=0) {
         if (!ownsSession) return
         if (status != Repository.state.value.status) Repository.log("INFO", "state.${status.lowercase().replace(' ', '_')}", detail)
-        mutateState { it.copy(status = status, active = active, busy = busy, detail = detail, exitIp = if (status == "Connected") it.exitIp else "—", uploadRate = if (active) it.uploadRate else 0, downloadRate = if (active) it.downloadRate else 0) }
+        mutateState { it.copy(status = status, retryAt=retryAt, active = active, busy = busy, detail = detail, exitIp = if (status == "Connected") it.exitIp else "—", uploadRate = if (active) it.uploadRate else 0, downloadRate = if (active) it.downloadRate else 0) }
         Surfaces.refresh(this)
     }
     private fun mutateState(transform: (TunnelState) -> TunnelState) {

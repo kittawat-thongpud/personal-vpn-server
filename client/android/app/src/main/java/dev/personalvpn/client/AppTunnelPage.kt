@@ -131,7 +131,7 @@ import androidx.compose.ui.unit.sp
                                 else if (app.name in duplicateNames) Text(app.packageName,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                             app.effective(rules)?.let { rule ->
-                                val tint=if(policy.mode==Action.Disabled) MaterialTheme.colorScheme.onSurfaceVariant else when(rule.action) { Action.Block->androidx.compose.ui.graphics.Color(0xFFF29C9F);Action.Bypass->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.primary }
+                                val tint=if(policy.mode==Action.Disabled) MaterialTheme.colorScheme.onSurfaceVariant else when(rule.action) { Action.Block->androidx.compose.ui.graphics.MaterialTheme.colorScheme.error;Action.Bypass->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.primary }
                                 Surface(color=tint.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)) { Text(rule.action.name,Modifier.padding(6.dp),fontSize=11.sp,color=tint) }
                             }
                             TextButton(onClick={ details=app },modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics { contentDescription="App details ${app.packageName}" },contentPadding=PaddingValues(0.dp)) { Text("ⓘ") }
@@ -167,6 +167,7 @@ import androidx.compose.ui.unit.sp
             TextButton(onClick={
                 if(changed(AppRules.apply(policy,chosen,Action.Bypass))) { selected=arrayListOf();actionsOpen=false;saved=true }
             }) { Text("Game Direct · apply Bypass") }
+        if(action==Action.TunnelOnly) Text("Protected while Android holds the VPN. Disconnect, revocation or force stop ends this lock.",fontSize=12.sp)
         RuleActionPicker(action) { action=it }
         Button(onClick={ if(policy.mode==Action.Disabled) { actionsOpen=false;enableRules=true } else apply() },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Apply to ${selected.size} apps") }
         OutlinedButton(onClick={ if(changed(AppRules.remove(policy,chosen))) { selected=arrayListOf();actionsOpen=false;saved=true } },enabled=chosen.any { it in rules },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Use default") }

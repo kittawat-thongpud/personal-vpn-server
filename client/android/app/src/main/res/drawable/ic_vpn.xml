@@ -1,1 +1,6 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48"><path android:fillColor="#11253B" android:pathData="M24,1 L44,12 L44,35 L24,47 L4,35 L4,12 Z"/><path android:fillColor="#13C6A2" android:pathData="M24,7 L38,15 L38,31 L24,40 L10,31 L10,15 Z"/><path android:fillColor="#0D1627" android:pathData="M24,12 L33,17 L33,28 L24,34 L15,28 L15,17 Z"/><path android:strokeColor="#FFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M24,18 L24,24 M19,21 C15,26 20,31 24,31 C29,31 33,26 29,21"/></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#0B1017" android:pathData="M5 0H19Q24 0 24 5V19Q24 24 19 24H5Q0 24 0 19V5Q0 0 5 0Z"/>
+    <group android:pivotX="12" android:pivotY="12" android:scaleX="0.80" android:scaleY="0.80">
+    <path android:fillColor="#38BDF8" android:pathData="M1 3L12 8L23 3L17 12L12 22L9 15L5 13L10 13L12 16L14 11L20 6L12 11L6 8L8 11L5 10Z"/>
+    </group>
+</vector>

@@ -862,6 +862,9 @@ class TunnelInstrumentedTest {
             val bounds = device.findObject(By.text(label)).visibleBounds
             assertTrue("Caption outside viewport: $label", bounds.left >= 0 && bounds.right <= device.displayWidth &&
                 bounds.top >= 0 && bounds.bottom <= device.displayHeight && bounds.height() > 0)
+            val cause=device.findObject(By.desc("Connection cause")) ?: error("Missing cause for $label")
+            val area=cause.visibleBounds
+            assertTrue("Cause not visible for $label at $scale",area.height()>0 && area.top>=0 && area.bottom<=device.displayHeight)
             return result
         }
         try { launchHome().use {
@@ -913,6 +916,14 @@ class TunnelInstrumentedTest {
                     }
                 }
                 assertTrue(device.hasObject(By.text("Settings")))
+                for (failure in listOf("Degraded","ActionRequired","WaitingForInternet")) {
+                    Repository.state.value=TunnelState(status=failure,active=true,busy=true,detail="Check failed · capture · tls",appliedConfig="other")
+                    waitFor("Cause for $failure at $scale",10) {
+                        refreshAccessibility()
+                        device.hasObject(By.text(failure)) && device.hasObject(By.desc("Connection cause"))
+                    }
+                    measure("Cancel",scale)
+                }
             }
             Repository.state.value=TunnelState()
             device.executeShellCommand("settings put system font_scale 1.0")

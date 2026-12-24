@@ -28,13 +28,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
 
-internal val VpnScheme = darkColorScheme(
-    primary=Color(0xFF32D4B2), onPrimary=Color(0xFF042F2A), secondary=Color(0xFF80B4FA),
-    background=Color(0xFF0B1424), surface=Color(0xFF17263B), surfaceContainer=Color(0xFF192B42),
-    surfaceContainerHigh=Color(0xFF233650), surfaceContainerHighest=Color(0xFF1A2B40), surfaceContainerLow=Color(0xFF142238), surfaceContainerLowest=Color(0xFF0D192A),
-    onSurface=Color(0xFFECF2FF), onBackground=Color(0xFFECF2FF), onSurfaceVariant=Color(0xFFA3B4CD), surfaceVariant=Color(0xFF233650),
-    outline=Color(0xFF40546E), outlineVariant=Color(0xFF2D4058))
-internal val VpnBackground = Brush.verticalGradient(listOf(Color(0xFF17283F),Color(0xFF0B1424),Color(0xFF101D30)))
+private fun ink(hex:String) = Color(hex.drop(1).toLong(16) or 0xff000000L)
+internal fun signalHex(state:String,light:Boolean):String = with(PeregrineSpec) {
+    when(state) {
+        in UI_SIGNALS_PROTECTED.split(' ') -> if(light) UI_ALABASTER_BREAST_PROTECTED else UI_NIGHT_PLUMAGE_PROTECTED
+        in UI_SIGNALS_ACTIVE.split(' ') -> if(light) UI_ALABASTER_BREAST_ACTIVE else UI_NIGHT_PLUMAGE_ACTIVE
+        in UI_SIGNALS_ATTENTION.split(' ') -> if(light) UI_ALABASTER_BREAST_ATTENTION else UI_NIGHT_PLUMAGE_ATTENTION
+        in UI_SIGNALS_DANGER.split(' ') -> if(light) UI_ALABASTER_BREAST_DANGER else UI_NIGHT_PLUMAGE_DANGER
+        else -> if(light) UI_ALABASTER_BREAST_IDLE else UI_NIGHT_PLUMAGE_IDLE
+    }
+}
+internal fun scheme(light:Boolean):ColorScheme=with(PeregrineSpec) {
+    val canvas=ink(if(light) UI_ALABASTER_BREAST_CANVAS else UI_NIGHT_PLUMAGE_CANVAS)
+    val card=ink(if(light) UI_ALABASTER_BREAST_CARD else UI_NIGHT_PLUMAGE_CARD)
+    val text=ink(if(light) UI_ALABASTER_BREAST_PRIMARY else UI_NIGHT_PLUMAGE_PRIMARY)
+    val stroke=ink(if(light) UI_ALABASTER_BREAST_HAIRLINE else UI_NIGHT_PLUMAGE_HAIRLINE)
+    val muted=ink(if(light) UI_ALABASTER_BREAST_SECONDARY else UI_NIGHT_PLUMAGE_SECONDARY)
+    fun accent(state:String)=lerp(ink(signalHex(state,light)),text,if(light) .48f else .24f)
+    (if(light) lightColorScheme() else darkColorScheme()).copy(
+        background=canvas, onBackground=text, surface=card, onSurface=text, primary=accent("Connected"), onPrimary=canvas,
+        secondary=accent("Connecting"),onSecondary=canvas,error=accent("Error"),onError=canvas,
+        secondaryContainer=stroke,onSecondaryContainer=text,primaryContainer=stroke,onPrimaryContainer=text,
+        surfaceContainer=card,surfaceContainerHigh=card,surfaceContainerHighest=stroke,surfaceContainerLow=card,
+        surfaceContainerLowest=canvas,surfaceVariant=stroke,onSurfaceVariant=muted,outline=muted,outlineVariant=stroke)
+}
+internal val VpnScheme=scheme(false)
+internal val DayScheme=scheme(true)
 private val DefaultTypography = Typography()
 internal val VpnTypography = DefaultTypography.copy(
     titleLarge = DefaultTypography.bodyLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.SemiBold),
@@ -48,6 +67,7 @@ internal val VpnTypography = DefaultTypography.copy(
     (166 + ((LocalDensity.current.fontScale - 1f).coerceIn(0f, 1.25f) * 96)).dp
 
 @Composable internal fun BoxScope.ThinScrollbar(state: LazyListState) {
+    val thumbColor=MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(3.dp)) {
         val info=state.layoutInfo
         if(!state.isScrollInProgress || info.totalItemsCount<=info.visibleItemsInfo.size)return@Canvas
@@ -55,12 +75,12 @@ internal val VpnTypography = DefaultTypography.copy(
         val thumb=max(24.dp.toPx(),size.height*fraction)
         val first=info.visibleItemsInfo.firstOrNull()?:return@Canvas
         val progress=(first.index+(-first.offset.toFloat()/first.size.coerceAtLeast(1)))/(info.totalItemsCount-info.visibleItemsInfo.size).coerceAtLeast(1)
-        drawRoundRect(Color(0xFF6581A3),Offset(0f,(size.height-thumb)*progress.coerceIn(0f,1f)),androidx.compose.ui.geometry.Size(size.width,thumb),androidx.compose.ui.geometry.CornerRadius(size.width))
+        drawRoundRect(thumbColor,Offset(0f,(size.height-thumb)*progress.coerceIn(0f,1f)),androidx.compose.ui.geometry.Size(size.width,thumb),androidx.compose.ui.geometry.CornerRadius(size.width))
     }
 }
 
 @Composable internal fun VpnSheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest=dismiss, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=VpnScheme.surface) {
+    ModalBottomSheet(onDismissRequest=dismiss, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().heightIn(max=620.dp).imePadding().padding(horizontal=22.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge); content(); Spacer(Modifier.height(20.dp))
         }
@@ -68,9 +88,10 @@ internal val VpnTypography = DefaultTypography.copy(
 }
 
 @Composable internal fun MenuIcon(kind: String) {
-    Surface(Modifier.size(42.dp),shape=RoundedCornerShape(13.dp),color=Color(0xFF233E59)) {
+    val accent=MaterialTheme.colorScheme.secondary
+    Surface(Modifier.size(42.dp),shape=RoundedCornerShape(13.dp),color=MaterialTheme.colorScheme.surfaceVariant) {
         Canvas(Modifier.padding(10.dp)) {
-            val c=Color(0xFF93C5FF); val w=1.8.dp.toPx()
+            val c=accent; val w=1.8.dp.toPx()
             fun line(x: Float,y: Float,a: Float,b: Float)=drawLine(c,Offset(size.width*x,size.height*y),Offset(size.width*a,size.height*b),w,StrokeCap.Round)
             when(kind) {
                 "App Tunnel" -> for(x in listOf(.12f,.60f)) for(y in listOf(.12f,.60f)) drawRoundRect(c,Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Size(size.width*.28f,size.height*.28f),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=Stroke(w))
@@ -83,14 +104,14 @@ internal val VpnTypography = DefaultTypography.copy(
 }
 
 internal data class PowerAppearance(val tint: Color,val content: Color)
-internal fun powerAppearance(state: TunnelState): PowerAppearance = when {
-    state.status=="Connected" -> PowerAppearance(VpnScheme.primary,Color(0xFF082B31))
-    state.status=="Error" -> PowerAppearance(Color(0xFFF38F98),Color(0xFF082B31))
-    state.active -> PowerAppearance(Color(0xFF235E8C),Color(0xFFF5F8FF))
-    else -> PowerAppearance(VpnScheme.secondary,Color(0xFF082B31))
+internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppearance {
+    val palette=if(light) DayScheme else VpnScheme
+    val color=ink(signalHex(state.key,light))
+    // Maintain label contrast through both gradient extremes.
+    return PowerAppearance(lerp(color,palette.onSurface,if(light) .56f else .43f),palette.background)
 }
 @Composable internal fun PowerButton(state: TunnelState,dirty: Boolean,click: () -> Unit) {
-    val appearance=powerAppearance(state);val tint=appearance.tint
+    val appearance=powerAppearance(state,MaterialTheme.colorScheme.background==DayScheme.background);val tint=appearance.tint
     val action=connectionAction(state,dirty)
     val density = LocalDensity.current
     val enlarged = density.fontScale > 1.3f
@@ -122,19 +143,20 @@ internal data class PowerTextLayout(val label: String, val scale: Float, val fon
     val scale=remember(history.isEmpty()) { ChartScale() }
     val peak=remember(history) { scale.update(history.maxOfOrNull { max(it.first,it.second).toDouble() }?:0.0) }
     val density=LocalDensity.current
-    val paint=remember(density) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=0xFF8B9EBB.toInt();textSize=with(density){9.sp.toPx()} } }
+    val palette=MaterialTheme.colorScheme
+    val paint=remember(density,palette) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=palette.onSurfaceVariant.toArgb();textSize=with(density){9.sp.toPx()} } }
     Canvas(modifier.fillMaxWidth().height(82.dp).semantics { contentDescription="Traffic over 60 seconds; shared upload and download scale" }) {
         val left=max(52.dp.toPx(),paint.measureText(bytes(peak.toLong())+"/s")+6.dp.toPx());val bottom=size.height-17.dp.toPx();val top=8.dp.toPx();val right=size.width-6.dp.toPx()
         val h=max(1f,bottom-top);val width=max(1f,right-left)
-        for(n in 0..2) { val y=bottom-h*n/2f;drawLine(Color(0xFF2B4058),Offset(left,y),Offset(right,y),.6.dp.toPx());drawContext.canvas.nativeCanvas.drawText(if(n==0) "0" else bytes((peak*n/2).toLong())+"/s",0f,y+3.dp.toPx(),paint) }
+        for(n in 0..2) { val y=bottom-h*n/2f;drawLine(palette.outlineVariant,Offset(left,y),Offset(right,y),.6.dp.toPx());drawContext.canvas.nativeCanvas.drawText(if(n==0) "0" else bytes((peak*n/2).toLong())+"/s",0f,y+3.dp.toPx(),paint) }
         for(n in 0..4) {
-            val x=left+width*n/4f;drawLine(Color(0xFF24384F),Offset(x,top),Offset(x,bottom),.6.dp.toPx())
+            val x=left+width*n/4f;drawLine(palette.outlineVariant,Offset(x,top),Offset(x,bottom),.6.dp.toPx())
             paint.textAlign=when(n){0->Paint.Align.LEFT;4->Paint.Align.RIGHT;else->Paint.Align.CENTER}
             drawContext.canvas.nativeCanvas.drawText(if(n==4) "now" else "−${60-15*n}s",x,size.height-2.dp.toPx(),paint)
         };paint.textAlign=Paint.Align.LEFT
         val values=history.takeLast(60);if(values.size<2)return@Canvas
         for(up in listOf(true,false)) {
-            val color=if(up)Color(0xFF2AC5A6)else Color(0xFF6E9FE4)
+            val color=if(up)palette.primaryelse palette.secondary
             val points=values.mapIndexed { i,v->Offset(left+width*(60-values.size+i)/59f,bottom-h*((if(up)v.first else v.second)/peak).toFloat().coerceIn(0f,1f)) }
             val line=Path().apply { moveTo(points[0].x,points[0].y);points.zipWithNext().forEach { (a,b)->val mid=(a.x+b.x)/2;cubicTo(mid,a.y,mid,b.y,b.x,b.y) } }
             val area=Path().apply { addPath(line);lineTo(points.last().x,bottom);lineTo(points.first().x,bottom);close() }

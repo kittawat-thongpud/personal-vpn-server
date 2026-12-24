@@ -1,0 +1,48 @@
+package dev.personalvpn.client
+
+import org.junit.Assert.*
+import org.junit.Test
+import androidx.compose.ui.graphics.luminance
+
+class SurfaceTest {
+    @Test fun exportRemovesIdentitiesAndRetainsMeasurements() {
+        val line=BackendEvent(42,0,"WARN","health.trace","id=abc 192.0.2.1 test.example 2001:db8::1 C:/Users/private trigger=explicit_user bypass_mode=policy_direct failed_stage=ttfb elapsed_ms=301 stages_ms={\"tls\":4,\"ttfb\":297}")
+        val safe=line.safe()
+        for(item in listOf("abc","192.0","test.example","2001:","private")) assertFalse(safe.detail.contains(item))
+        for(item in listOf("explicit_user","policy_direct","ttfb","elapsed_ms=301","tls:4")) assertTrue(safe.detail.contains(item))
+    }
+    @Test fun contrastInBothThemes() {
+        for(key in VpnState.values()) for(light in listOf(true,false)) {
+            val colors=powerAppearance(TunnelState(key.name),light)
+            for(end in listOf(androidx.compose.ui.graphics.Color.White,androidx.compose.ui.graphics.Color.Black)) {
+                val paint=androidx.compose.ui.graphics.lerp(colors.tint,end,.12f)
+                val a=paint.luminance()+.05f
+                val b=colors.content.luminance()+.05f
+                assertTrue("$key light=$light",maxOf(a,b)/minOf(a,b)>=4.5f)
+            }
+        }
+    }
+    @Test fun checkEveryState() {
+        for(key in VpnState.values()) {
+            val s=TunnelState(status=key.name,active=true,profileName="Applied",protocol="REALITY",uploadRate=111)
+            assertEquals(key.name in listOf("Connected","Connecting","Verifying"),s.tileActive)
+            assertEquals(key.name=="Connected",s.rateCaption(0).contains("/s"))
+            assertTrue(s.cause.isNotBlank())
+            assertEquals("Applied",s.profile(Config()))
+            assertEquals("REALITY",s.appliedProtocol(Config()))
+            assertFalse(s.cause.contains("reconnect to apply"))
+        }
+    }
+    @Test fun rateLimitAndCountdown() {
+        val cadence=NotificationCadence()
+        val up=TunnelState("Connected",active=true)
+        assertTrue(cadence.accept(up,20))
+        assertFalse(cadence.accept(up.copy(uploadRate=4),2019))
+        assertTrue(cadence.accept(up.copy(uploadRate=4),2020))
+        assertFalse(cadence.accept(up.copy(uploadRate=4),5020))
+        val down=TunnelState("Reconnecting",active=true,retryAt=8022)
+        assertTrue(cadence.accept(down,5022))
+        assertTrue(down.rateCaption(5022).endsWith("3s"))
+        assertFalse(cadence.accept(TunnelState("Error"),5023))
+    }
+}

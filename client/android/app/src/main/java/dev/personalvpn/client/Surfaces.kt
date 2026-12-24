@@ -25,17 +25,33 @@ object Surfaces {
     fun notification(context: Context): Notification {
         val state = Repository.state.value
         val config = Repository.config.value
-        val profile = state.profileName.takeIf { state.active && it.isNotEmpty() } ?: config.profiles.find { it.id == config.selected }?.name ?: "Personal VPN"
-        val protocol = state.protocol.takeIf { state.active && it.isNotEmpty() } ?: config.protocol
-        val rates = "↑ ${bytes(state.uploadRate)}/s    ↓ ${bytes(state.downloadRate)}/s"
-        val detail = "$profile · $protocol\n$rates\nSent ${bytes(state.uploaded)} · Received ${bytes(state.downloaded)}"
-        return Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(20, 198, 162)).setContentTitle("Personal VPN · ${state.status}").setContentText(rates).setStyle(Notification.BigTextStyle().bigText(detail)).setContentIntent(activity(context)).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
-            .addAction(Notification.Action.Builder(null, if(state.status=="Paused") "Retry" else "Reconnect", command(context, TunnelService.RECONNECT, 1)).build())
-            .addAction(Notification.Action.Builder(null, if(state.active&&state.busy) "Cancel" else "Disconnect", command(context, if (connectionAction(state)==ConnectionAction.Cancel) TunnelService.CANCEL else TunnelService.DISCONNECT, 2)).build()).build()
+        val profile=state.profile(config)
+        val protocol=state.appliedProtocol(config)
+        val info=state.rateCaption(android.os.SystemClock.elapsedRealtime())
+        val detail="$profile · $protocol\n"+(if(state.live) state.cause+"\n" else "")+info
+        val result=Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_notification)
+            .setColor(Color.parseColor(signalHex(state.key,false)))
+            .setContentTitle("Peregrine · "+state.status).setContentText(info)
+            .setStyle(Notification.BigTextStyle().bigText(detail)).setContentIntent(activity(context))
+            .setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
+        if(state.canRetry || state.live) result.addAction(Notification.Action.Builder(null,
+            if(state.live) "Reconnect" else "Retry now",command(context,TunnelService.RECONNECT,1)).build())
+        if(state.status!="Disconnecting") {
+            val cancel=connectionAction(state)==ConnectionAction.Cancel
+            result.addAction(Notification.Action.Builder(null, if(cancel) "Cancel" else "Disconnect",
+                command(context,if(cancel) TunnelService.CANCEL else TunnelService.DISCONNECT,2)).build())
+        }
+        return result.build()
     }
-    fun rate(context: Context) { try { context.getSystemService(NotificationManager::class.java).notify(1, notification(context)) } catch (_: SecurityException) { /* Permission guidance is in the app; no event spam. */ } }
+    private val cadence=NotificationCadence()
+    @Synchronized fun rate(context: Context) {
+        if(!cadence.accept(Repository.state.value,android.os.SystemClock.elapsedRealtime())) return
+        try { context.getSystemService(NotificationManager::class.java).notify(1,notification(context)) }
+        catch (_: SecurityException) { /* Permission guidance is in the app. */ }
+    }
     fun refresh(context: Context) {
-        if (Repository.state.value.active) rate(context)
+        rate(context)
         val manager = AppWidgetManager.getInstance(context)
         VpnWidget.update(context, manager, manager.getAppWidgetIds(ComponentName(context, VpnWidget::class.java)))
         TileService.requestListeningState(context, ComponentName(context, VpnTile::class.java))
@@ -46,12 +62,13 @@ class VpnWidget : AppWidgetProvider() {
     companion object {
         fun update(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val state = Repository.state.value
-            val profile = Repository.config.value.profiles.find { it.id == Repository.config.value.selected }?.name.orEmpty()
+            val profile = state.profile(Repository.config.value)
             val views = RemoteViews(context.packageName, R.layout.vpn_widget)
             views.setTextViewText(R.id.widget_status, "${state.status} · $profile")
             views.setTextViewText(R.id.widget_connect, connectionAction(state).label)
             // Activity PendingIntent preserves Android's VPN-consent flow and
             // the background activity rules on Android 14.
+            views.setBoolean(R.id.widget_connect,"setEnabled",state.status!="Disconnecting")
             views.setOnClickPendingIntent(R.id.widget_connect, Surfaces.activity(context, surfaceCommand(state), 3))
             views.setOnClickPendingIntent(R.id.widget_title, Surfaces.activity(context))
             manager.updateAppWidget(ids, views)
@@ -61,10 +78,11 @@ class VpnWidget : AppWidgetProvider() {
 class VpnTile : TileService() {
     override fun onStartListening() {
         val state = Repository.state.value
-        qsTile?.apply { this.state = if (state.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; subtitle = state.status; label = "Personal VPN"; updateTile() }
+        qsTile?.apply { this.state = if (state.tileActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; subtitle = state.status+" · "+state.cause; label = "Personal VPN"; updateTile() }
     }
     override fun onClick() {
         super.onClick()
+        if(Repository.state.value.status=="Disconnecting") return
         val action = surfaceCommand(Repository.state.value)
         if (VpnService.prepare(this) == null) { TunnelService.command(this, action); onStartListening() }
         else if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(Surfaces.activity(this, action, 4))
