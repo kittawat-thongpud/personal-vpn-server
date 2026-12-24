@@ -21,6 +21,40 @@ internal sealed class PersonalVpnService
     private RecoveryDecision recovery=new(()=>Environment.TickCount64,()=>Random.Shared.Next(-PeregrineSpec.JITTER_PERCENT,PeregrineSpec.JITTER_PERCENT+1));
     private PhysicalObservation uplink=new("",Underlay.Unknown,0);
     private string? trace;
+    private string? diagnosis;
+    private CancellationTokenSource? diagnosing;
+    private void StopDiagnosis()
+    {
+        if(diagnosing==null) return;
+        diagnosing.Cancel();
+        diagnosing=null;
+        diagnosis="Cancelled";
+    }
+    private void CheckOnce()
+    {
+        if(diagnosing!=null || lifetime==null) throw new InvalidOperationException("Check pending");
+        string id=uplink.Identity;
+        if(string.IsNullOrEmpty(id)) { diagnosis="No physical interface"; return; }
+        AdapterService.Trace("diagnose.start trigger=explicit_user scope=physical_path,captive_portal");
+        var active=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        diagnosing=active;
+        diagnosis="Checking";
+        active.CancelAfter(PeregrineSpec.PROBE_STAGE_TIMEOUT_MS);
+        _=Task.Run(async ()=>{
+            string outcome;
+            try { outcome=await PhysicalDiagnosis.Run(id,active.Token); }
+            catch(Exception ex) { outcome="Unavailable "+ex.GetType().Name; }
+            lock(gate)
+            {
+                if(diagnosing==active)
+                {
+                    diagnosis=active.IsCancellationRequested ? "Timed out" : outcome;
+                    diagnosing=null;
+                }
+            }
+            active.Dispose();
+        });
+    }
     private long decisionEpoch, round, checkpointRx;
     private bool pendingProbe;
     private CancellationTokenSource? scheduled;
@@ -90,7 +124,7 @@ internal sealed class PersonalVpnService
         if (settings is { CaptureMode:"TUN" } current)
             new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified);
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified,diagnosis);
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -160,7 +194,7 @@ internal sealed class PersonalVpnService
                 session = request.Session;
                 teardown = null;
                 attempts = 0; paused = ready = false;
-                trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
+                StopDiagnosis(); diagnosis=null; trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
                 recovery.Start(++decisionEpoch,Underlay.Unknown,true);
                 sent = received = 0; exit = ""; bypass = null;
                 state = "Preparing"; reason = "Installing protection";
@@ -170,8 +204,12 @@ internal sealed class PersonalVpnService
             }
             if (request.Session != session || settings == null || state == "Disconnecting")
                 throw new InvalidOperationException("Stale session");
+            if(request.Operation!="diagnose") StopDiagnosis();
             switch (request.Operation)
             {
+                case "diagnose":
+                    CheckOnce();
+                    break;
                 case "disconnect":
                     state = "Disconnecting"; Unschedule();
                     teardown = Task.Run(Disconnect);
@@ -373,7 +411,7 @@ internal sealed class PersonalVpnService
             if(!changed && next.Link==uplink.Link) return;
             // Missing interface metadata alone must not invalidate an active session.
             if(next.Identity=="" && next.Link==Underlay.Unknown && uplink.Identity!="") return;
-            uplink=next;
+            StopDiagnosis(); uplink=next;
             if(!ready || (paused && (reason!="RetryExhausted" || !changed || next.Link==Underlay.NoLink))) return;
             var before=recovery.Current;
             if(changed)

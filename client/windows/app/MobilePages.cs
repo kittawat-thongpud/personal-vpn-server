@@ -84,6 +84,10 @@ public sealed partial class MainWindow
         releaseProtection.Visibility=Visibility.Collapsed;
         releaseProtection.HorizontalAlignment=HorizontalAlignment.Center;
         Put(center,releaseProtection,3);
+        diagnose=AsyncAction("Diagnose",ConfirmDiagnosis);
+        diagnose.Visibility=Visibility.Collapsed;
+        diagnose.HorizontalAlignment=HorizontalAlignment.Center;
+        Put(center,diagnose,3);
         draftNotice = Text("", 11 * homeTextScale, "#F1C77A"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.TextAlignment = TextAlignment.Center; Put(center, draftNotice, 4); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);

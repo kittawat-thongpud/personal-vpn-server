@@ -39,7 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly bool previewOnly;
     private (ConnectionAction Action, string State)? previewConnection;
     private TextBlock? status, detail, exit, captureDetail;
-    private Button? releaseProtection;
+    private Button? releaseProtection, diagnose;
     private Button? connect;
     private TextBox? logText;
     private string lastLogText = "";
@@ -197,7 +197,7 @@ public sealed partial class MainWindow : Window
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
         CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
         proxyChoice = tunChoice = null;
-        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = null; logText = null; lastLogText = "";
+        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
         homeNav.Background = Color(target is "Home" or "Profiles" ? "#244C68" : "#18263A"); settingsNav.Background = Color(target is not ("Home" or "Profiles") ? "#244C68" : "#18263A");
         uploadRate = downloadRate = uploadTotal = downloadTotal = trafficStatus = null; trafficChart = null;
@@ -269,12 +269,21 @@ public sealed partial class MainWindow : Window
         box.SelectionChanged += (_, _) => { if (box.SelectedItem is string value) { try { change(value); } catch (Exception error) { ShowError(error); } } };
         return box;
     }
+    private async Task ConfirmDiagnosis()
+    {
+        if(!backend.Running || previewOnly) return;
+        if(MessageBox.Show(this,"Cloudflare will see your real IP address. Send one HTTPS and one unencrypted HTTP request to 1.1.1.1 outside the VPN? Your VPN rules stay in place. Check the results in Backend logs.",
+            "Check physical network once",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+        await backend.DiagnoseOnce();
+    }
     private void BuildLogs()
     {
         var grid = new Grid(); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition());
         var tools = new DockPanel { Margin = new Thickness(0, 10, 0, 10) };
         var clear = Action("Clear", ClearSessionLogs); tools.Children.Add(clear);
-        tools.Children.Add(Action("Export", ExportSessionLogs)); Grid.SetRow(tools, 0); grid.Children.Add(tools);
+        tools.Children.Add(Action("Export", ExportSessionLogs));
+        diagnose=AsyncAction("Diagnose",ConfirmDiagnosis);
+        tools.Children.Add(diagnose); Grid.SetRow(tools, 0); grid.Children.Add(tools);
         logText = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono,Consolas"), FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, AcceptsReturn = true, MinHeight = 0 };
         Grid.SetRow(logText, 1); grid.Children.Add(logText); content.Content = grid;
         var initialView = logText;
@@ -301,11 +310,17 @@ public sealed partial class MainWindow : Window
         }
         if (detail != null) detail.Text = backend.Detail;
         if (status != null) status.ToolTip = backend.Detail;
+        bool checkPath=state is "Degraded" or "WaitingForInternet" or "CaptivePortal" or "Reconnecting";
+        if(diagnose!=null)
+        {
+            diagnose.IsEnabled=backend.Running && !previewOnly;
+            diagnose.Visibility=page=="Diagnostics" || checkPath ? Visibility.Visible : Visibility.Collapsed;
+        }
         bool paused=state=="Paused";
         if (exit != null)
         {
             exit.Text = "Exit IP: " + backend.ExitIp;
-            exit.Visibility=paused ? Visibility.Collapsed : Visibility.Visible;
+            exit.Visibility=paused || checkPath ? Visibility.Collapsed : Visibility.Visible;
         }
         if (releaseProtection != null)
         {

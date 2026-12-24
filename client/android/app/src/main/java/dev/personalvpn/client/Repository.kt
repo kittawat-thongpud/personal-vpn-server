@@ -74,6 +74,8 @@ object Repository {
     @Volatile internal var instrumentedBackgroundReview: BackgroundReview? = null
     lateinit var context: Context; private lateinit var store: SecureStore
     private val settings = MutableStateFlow(Config()); val config = settings.asStateFlow()
+    @Volatile internal var startDiagnosis:(()->Unit)?=null
+    internal val diagnosis=MutableStateFlow("")
     val state = MutableStateFlow(TunnelState())
     private val events = MutableStateFlow<List<BackendEvent>>(emptyList()); val logs = events.asStateFlow()
     private val ring = EventRing()

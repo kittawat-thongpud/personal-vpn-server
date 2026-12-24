@@ -17,7 +17,7 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
 {
     public void Validate()
     {
-        if (Operation is not ("connect" or "cancel" or "retry" or "disconnect" or "status") ||
+        if (Operation is not ("connect" or "cancel" or "retry" or "disconnect" or "status" or "diagnose") ||
             (Session == Guid.Empty && Operation != "status") ||
             (Configuration != null) != (Operation == "connect"))
             throw new InvalidDataException("Invalid service request");
@@ -29,7 +29,7 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
 }
 internal record SessionReply(Guid Session, string State, string Reason, string ExitIp,
     long Sent, long Received, int Locks, long Generation, string? Bypass = null, int CorePid = 0, string Mode = "", int ExcludedPrefixes = 0,
-    string? HealthTrace=null,int Retries=0,long? Due=null,long NetworkEventMs=0);
+    string? HealthTrace=null,int Retries=0,long? Due=null,long NetworkEventMs=0, string? Diagnosis=null);
 internal static class SessionChannel
 {
     private const string Name = "PersonalVpnService.Peregrine.1";

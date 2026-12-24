@@ -41,7 +41,15 @@ func main() {
  // REALITY's test target is a real, controlled TLS 1.3 endpoint. Avoid an
  // unrelated public CDN's routing, availability and anti-bot policy in CI.
  targetListener,err:=net.Listen("tcp","0.0.0.0:18445");if err!=nil{panic(err)}
- var slow atomic.Int32
+ var slow,physical,portal,redirected atomic.Int32
+ plain,err:=net.Listen("tcp","127.0.0.1:18447");if err!=nil{panic(err)}
+ defer plain.Close()
+ go http.Serve(plain,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.URL.Path!="/" || r.Method!="HEAD" {redirected.Add(1);w.WriteHeader(403);return}
+  portal.Add(1)
+  w.Header().Set("Location","/forbidden-redirect")
+  w.WriteHeader(302)
+ }))
  target:=&http.Server{TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{{Certificate:[][]byte{der},PrivateKey:key}}},Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   log.Printf("fixture HTTP %s %s %s",r.Method,r.URL.Path,r.Proto)
   if r.URL.Path=="/sample" {
@@ -60,6 +68,12 @@ func main() {
   switch r.URL.Path {
   case "/ip":w.Write([]byte("198.18.0.1"))
   case "/fail":w.WriteHeader(503)
+  case "/diagnosis-count":fmt.Fprintf(w,"%d,%d,%d",physical.Load(),portal.Load(),redirected.Load())
+  case "/":
+   if r.Method=="HEAD" && r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr).IP.IsLoopback(){
+     physical.Add(1)
+     w.WriteHeader(204)
+   } else {w.WriteHeader(403)}
   case "/slow-count":fmt.Fprint(w,slow.Load())
   case "/slow":slow.Add(1);defer slow.Add(-1);select {case <-r.Context().Done():case <-time.After(30*time.Second):w.WriteHeader(503)}
   default:w.WriteHeader(204)

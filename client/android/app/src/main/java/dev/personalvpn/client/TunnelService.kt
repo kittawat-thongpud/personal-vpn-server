@@ -30,6 +30,38 @@ class TunnelService : VpnService() {
         const val RECONNECT = "dev.personalvpn.RECONNECT"
         fun command(context: android.content.Context, action: String) { ContextCompat.startForegroundService(context, Intent(context, TunnelService::class.java).setAction(action)) }
     }
+    private var diagnosis:PhysicalDiagnosis?=null
+    private val diagnoseRequest:()->Unit = ::requestDiagnosis
+    private fun requestDiagnosis() {
+        synchronized(control) {
+            val epoch=networkEpoch
+            val link=epoch.physical
+            if (desired && ownsSession && !destroyed && link!=null && !link.choice.suspended && diagnosis==null) {
+                val task=PhysicalDiagnosis(link.network)
+                diagnosis=task
+                Repository.diagnosis.value="Checking…"
+                Repository.log("INFO","diagnose.start","trigger=explicit_user scope=physical_path,captive_portal")
+                scope.launch {
+                    val result=try { task.run() } catch(_:Exception) { "Check interrupted" }
+                    synchronized(control) {
+                        if(diagnosis===task) {
+                            diagnosis=null
+                            if(ownsSession && !destroyed && epoch.generation==networkEpoch.generation)
+                                Repository.diagnosis.value=result
+                        }
+                    }
+                }
+            } else if(diagnosis==null) Repository.diagnosis.value="No active physical network"
+            Unit
+        }
+    }
+    private fun cancelDiagnosis() {
+        synchronized(control) {
+            diagnosis?.close()
+            if(diagnosis!=null) Repository.diagnosis.value="Check cancelled"
+            diagnosis=null
+        }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycle = Repository.serviceLifecycle
     private var serviceGeneration = -1L
@@ -110,7 +142,7 @@ class TunnelService : VpnService() {
         }
     }
     override fun onCreate() {
-        super.onCreate(); serviceGeneration = Repository.serviceGeneration.incrementAndGet(); Surfaces.channels(this)
+        super.onCreate(); Repository.startDiagnosis=diagnoseRequest; serviceGeneration = Repository.serviceGeneration.incrementAndGet(); Surfaces.channels(this)
         val packages = android.content.IntentFilter().apply {
             addDataScheme("package")
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -585,6 +617,7 @@ class TunnelService : VpnService() {
         }
     }
     private fun cancelPending() {
+        cancelDiagnosis()
         synchronized(control) { cycle?.cancel(StaleNetwork()) }
         core?.cancelPending()
         wake.trySend(Unit)
@@ -809,6 +842,7 @@ class TunnelService : VpnService() {
         }
     }
     override fun onDestroy() {
+        if(Repository.startDiagnosis===diagnoseRequest) Repository.startDiagnosis=null
         commandGeneration.incrementAndGet();destroyed = true; desired = false; cancelPending(); worker?.cancel(); ticker?.cancel()
         runCatching { unregisterReceiver(identityChanges) }
         runCatching { cm.unregisterNetworkCallback(monitor) }

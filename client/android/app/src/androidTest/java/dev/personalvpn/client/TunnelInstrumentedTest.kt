@@ -183,6 +183,41 @@ class TunnelInstrumentedTest {
         request.sslSocketFactory=fixtureTrust(fixture().getString("ca"));request.connectTimeout=1000;request.readTimeout=1000;request.useCaches=false
         try { request.inputStream.bufferedReader().use { it.readText().trim().toInt() } } finally { request.disconnect() }
     }.onFailure { println("Lab counter unavailable "+it.javaClass.simpleName) }.getOrDefault(-1)
+    private fun diagnosisCount():String {
+        val request=java.net.URL("https://127.0.0.1:18446/diagnosis-count").openConnection(java.net.Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
+        request.sslSocketFactory=fixtureTrust(fixture().getString("ca"))
+        request.connectTimeout=3000;request.readTimeout=3000;request.useCaches=false
+        try { return request.inputStream.bufferedReader().use { it.readText().trim() } } finally { request.disconnect() }
+    }
+
+    @Test fun diagnoseOnlyOnConsentAndNoRedirect() {
+        val original=Repository.config.value
+        val p=Profile(name="Health fixture",hysteria=fixture().getJSONObject("hysteria").toString())
+        Repository.save(Config(listOf(p),p.id))
+        try {
+            launchHome().use {
+                clickFresh(By.text("Connect"))
+                waitFor("Diagnosis setup") { Repository.state.value.status=="Connected" }
+                assertEquals("0,0,0",diagnosisCount())
+                openSettingsDestination("Backend logs")
+                clickFresh(By.text("Diagnose"))
+                waitFor("Warning before any request",10) { UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).hasObject(By.textContains("real IP")) }
+                assertEquals("0,0,0",diagnosisCount())
+                clickFresh(By.text("Check once"))
+                waitFor("Exactly one pair",10) { Repository.diagnosis.value=="HTTPS 204 · HTTP 302" }
+                assertEquals("1,1,0",diagnosisCount())
+                assertEquals("Connected",Repository.state.value.status)
+                assertTrue(Repository.logs.value.any { it.code=="diagnose.start" && it.detail.contains("explicit_user") })
+                assertTrue(Repository.logs.value.any { it.code=="diagnose.result" && it.detail.contains("captive_portal") })
+                TunnelService.command(context,TunnelService.DISCONNECT)
+                waitFor("Stop after diagnose") { stoppedCompletely() }
+                assertEquals("1,1,0",diagnosisCount())
+            }
+        } finally {
+            if(Repository.state.value.active) TunnelService.command(context,TunnelService.DISCONNECT)
+            Repository.save(original)
+        }
+    }
     @Test fun protocolAlignmentAndLauncherBackgroundGuidance() {
         val original=Repository.config.value
         val preferences=BackgroundPreferences(context);val previousShown=preferences.manualShown()

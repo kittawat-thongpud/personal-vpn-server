@@ -185,6 +185,24 @@ public sealed class Backend : IAsyncDisposable
     private SystemProxyLease? proxy;
     private Guid session;
     private long generation, commandRevision;
+    private string? previousDiagnosis;
+    internal async Task DiagnoseOnce()
+    {
+        if(!Running) return;
+        var id=session;
+        Log.Add("INFO","backend.diagnose.start","trigger=explicit_user scope=physical_path,captive_portal");
+        var result=await SessionChannel.Call(new("diagnose",id),CancellationToken.None);
+        if(id!=session || result.Session!=session || result.Diagnosis==null)
+            throw new InvalidOperationException("Check unavailable. Verify the active network.");
+        previousDiagnosis=null;
+        ObserveDiagnosis(result);
+    }
+    private void ObserveDiagnosis(SessionReply reply)
+    {
+        if(reply.Diagnosis is not {} result || previousDiagnosis==result) return;
+        previousDiagnosis=result;
+        if(result!="Checking") Log.Add("INFO","backend.diagnose.result","trigger=explicit_user "+result);
+    }
     private string? lastMode, previousHealth;
     private long previousSignal;
     private int lastPrefixes;
@@ -204,6 +222,7 @@ public sealed class Backend : IAsyncDisposable
     private void Observe(SessionReply reply)
     {
         if (reply.Session!=session || reply.Generation < generation) return;
+        ObserveDiagnosis(reply);
         if (reply.Generation!=generation)
         {
             if (generation!=0) Log.Add("WARN","backend.retry","Core generation changed");

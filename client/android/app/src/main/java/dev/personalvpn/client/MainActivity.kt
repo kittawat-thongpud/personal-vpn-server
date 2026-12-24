@@ -327,6 +327,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick={TunnelService.command(context,TunnelService.DISCONNECT)},modifier=Modifier.heightIn(min=48.dp)) { Text("Disconnect") }
             } else Text("Exit IP: ${state.exitIp}",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
             Text(if(connectionAction(state,dirty)==ConnectionAction.Apply) "Settings changed · reconnect to apply" else state.detail.ifBlank { "Android TUN" },style=MaterialTheme.typography.labelMedium,maxLines=if (compact) Int.MAX_VALUE else 2,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(state.active && state.status in setOf("Degraded","WaitingForInternet","CaptivePortal","Reconnecting","Paused")) Diagnose()
             if(state.detail.startsWith("Always-on"))OutlinedButton(onClick=managedSettings,modifier=Modifier.heightIn(min=48.dp)) { Text("Open Android VPN settings") }
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF30465F))) {
                 Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -347,6 +348,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+@Composable private fun Diagnose() {
+    var shown by remember { mutableStateOf(false) }
+    val state by Repository.state.collectAsStateWithLifecycle()
+    val result by Repository.diagnosis.collectAsStateWithLifecycle()
+    TextButton(onClick={shown=true},enabled=state.active,modifier=Modifier.heightIn(min=48.dp)) { Text("Diagnose") }
+    if(shown) VpnSheet("Check outside the VPN",{shown=false}) {
+        Text("Cloudflare will see your real IP address. Send one HTTPS and one unencrypted HTTP request to 1.1.1.1 over this network. Your VPN rules stay in place.")
+        Text("HTTP redirects can suggest a sign-in page. A timeout alone does not prove blocking.")
+        if(result.isNotBlank()) Text(result)
+        Button(onClick={ Repository.startDiagnosis?.invoke() },enabled=state.active && result!="Checking…") { Text("Check once") }
+        if (state.status=="CaptivePortal") {
+            val context=androidx.compose.ui.platform.LocalContext.current
+            TextButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Sign in to Wi-Fi") }
+        }
+    }
+}
+
 @Composable private fun Logs(export: () -> Unit) {
     val logs by Repository.logs.collectAsStateWithLifecycle()
     val list = rememberLazyListState(initialFirstVisibleItemIndex = logs.lastIndex.coerceAtLeast(0))
@@ -355,6 +373,7 @@ class MainActivity : ComponentActivity() {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = { Repository.clearLogs() }) { Text("Clear") }
             OutlinedButton(onClick = export) { Text("Export") }
+            Diagnose()
         }
         // Start at the newest event once. Appending in chronological order
         // leaves the first visible item anchored when more events arrive.
