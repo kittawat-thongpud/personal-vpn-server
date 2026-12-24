@@ -4,3 +4,4 @@ rootProject.name = "PersonalVPN"
 include(":app")
 include(":probe")
 include(":probeAlias")
+include(":probeSolo")

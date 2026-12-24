@@ -182,6 +182,7 @@ jobs:
             client/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             client/android/probe/build/outputs/apk/debug/probe-debug.apk
             client/android/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk
+            client/android/probeSolo/build/outputs/apk/debug/probeSolo-debug.apk
             client/android/app/libs/test-fixture
             client/android/app/libs/xray-fixture
           if-no-files-found: error

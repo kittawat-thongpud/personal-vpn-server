@@ -136,14 +136,16 @@ class TunnelInstrumentedTest {
         }
         error("Physical network kept changing during $transport recovery probes")
     }
-    private fun probe(udp: Boolean = false,direct: Boolean = false): Boolean {
+    private fun probe(udp: Boolean = false,direct: Boolean = false, expectCapture: Boolean? = null): Boolean {
+        val pkg=if (expectCapture==null) "dev.personalvpn.probe" else "dev.personalvpn.probe.solo"
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        device.executeShellCommand("am force-stop dev.personalvpn.probe")
-        device.executeShellCommand("run-as dev.personalvpn.probe rm -f files/result.json")
+        device.executeShellCommand("am force-stop $pkg")
+        device.executeShellCommand("run-as $pkg rm -f files/result.json")
         val ca = java.util.Base64.getEncoder().encodeToString(fixture().getString("ca").toByteArray())
-        device.executeShellCommand("am start -W -n dev.personalvpn.probe/.ProbeActivity --ez udp $udp --ez direct $direct --es ca $ca")
+        device.executeShellCommand("am start -W -n $pkg/dev.personalvpn.probe.ProbeActivity --ez udp $udp --ez direct $direct --es ca $ca")
         var result: JSONObject? = null
-        waitFor("Companion network probe", 20) { val text = device.executeShellCommand("run-as dev.personalvpn.probe cat files/result.json"); result = runCatching { JSONObject(text) }.getOrNull(); result != null }
+        waitFor("Companion network probe", 20) { val text = device.executeShellCommand("run-as $pkg cat files/result.json"); result = runCatching { JSONObject(text) }.getOrNull(); result != null }
+        if (expectCapture!=null) assertEquals("OS capture for $pkg",expectCapture,result!!.getBoolean("captured"))
         return result!!.getBoolean("success")
     }
     @Suppress("DEPRECATION")
@@ -243,6 +245,59 @@ class TunnelInstrumentedTest {
             }
             assertFalse(Repository.state.value.active);assertNull(captureName())
         } finally { Repository.instrumentedBackgroundReview=null;assertTrue(preferences.saveManualShown(previousShown));Repository.save(original) }
+    }
+    @Test fun uniqueUidExclusionAndStricterHandover() {
+        val original=Repository.config.value
+        val f=fixture()
+        val p=Profile(name="Isolated UID",hysteria=f.getJSONObject("hysteria").toString())
+        val pkg="dev.personalvpn.probe.solo"
+        val apps=Policy(Action.Tunnel,listOf(Rule(pkg,Action.Bypass,"App")))
+        val safe=Config(listOf(p),p.id,apps=apps,sites=Policy(Action.Disabled),ipv6Dns=true)
+        fun apply(c: Config) {
+            val action=if(Repository.state.value.active) TunnelService.RECONNECT else TunnelService.CONNECT
+            Repository.save(c)
+            TunnelService.command(context,action)
+            waitFor("Effective generation of Android capture",30) {
+                val state=Repository.state.value
+                state.status=="Connected" && state.appliedConfig==c.fingerprint()
+            }
+        }
+        fun checkPath(label:String,viaTunnel:Boolean,expectedCapture:Boolean,success:Boolean) {
+            val start=android.os.SystemClock.elapsedRealtime()
+            val result=probe(direct=!viaTunnel,expectCapture=expectedCapture)
+            assertEquals(label,success,result)
+            println("Android path=$label captured=$expectedCapture elapsed_ms=" + (android.os.SystemClock.elapsedRealtime()-start))
+        }
+        try {
+            checkPath("baseline",false,false,true)
+            apply(safe)
+            checkPath("os_excluded",false,false,true)
+            assertTrue(Repository.logs.value.any { it.code=="policy.bypass" && it.detail.contains("bypass_mode=os_excluded") })
+            val excluded=captureName()
+            apply(safe.copy(sites=Policy(Action.Bypass,listOf(Rule("10.0.2.2",Action.Block,"IP")))))
+            assertNotEquals(excluded,captureName())
+            checkPath("block",false,true,false)
+            assertTrue(Repository.logs.value.any { it.code=="policy.bypass" && it.detail.contains("bypass_mode=policy_direct previous=os_excluded") })
+            apply(safe.copy(sites=Policy(Action.Tunnel)))
+            checkPath("policy_direct",false,true,true)
+            val captured=captureName()
+            val applied=Repository.state.value.appliedConfig
+            Repository.instrumentedRejectHandover=true
+            try {
+                Repository.save(safe)
+                TunnelService.command(context,TunnelService.RECONNECT)
+                waitFor("Reject failed exclusion replacement",15) { Repository.state.value.status=="ActionRequired" }
+                assertEquals(captured,captureName())
+                assertEquals(applied,Repository.state.value.appliedConfig)
+                checkPath("failed_establish",false,true,false)
+            } finally { Repository.instrumentedRejectHandover=false }
+            apply(safe.copy(apps=Policy(Action.Tunnel,listOf(Rule(pkg,Action.TunnelOnly,"App")))))
+            checkPath("tunnel",true,true,true)
+        } finally {
+            TunnelService.command(context,TunnelService.DISCONNECT)
+            waitFor("Release isolated UID test",20) { stoppedCompletely() }
+            Repository.save(original)
+        }
     }
     @Test fun cancelPendingConnectionAndTaskRemovalReleaseCapture() {
         assertNull(VpnService.prepare(context))

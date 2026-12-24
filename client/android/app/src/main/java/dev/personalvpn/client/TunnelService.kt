@@ -531,18 +531,31 @@ class TunnelService : VpnService() {
             val info = packageManager.getApplicationInfo(name, 0)
             val uid = info.uid
             val packages = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+            // A package declaring a sharedUserId can acquire another member
+            // while the same VPN FD is still active. Do not exclude it.
+            if (packages.size==1 && packageManager.getPackageInfo(name,0).sharedUserId!=null)
+                return@runCatching AppOwnership.resolve(uid,packages,"shared_uid_declared")
             AppOwnership.resolve(uid, packages)
         }.getOrNull()
     }
 
-    private fun buildCapture(mtu: Int, epoch: NetworkEpoch, outside: Set<String>): ParcelFileDescriptor {
+    private fun buildCapture(mtu: Int, epoch: NetworkEpoch, outside: Map<String,Int?>): ParcelFileDescriptor {
         val builder = Builder().setSession("Personal VPN").setMtu(mtu)
             .addAddress("172.29.255.1", 30).addAddress("fd66:706e:1::1", 126)
             .addRoute("0.0.0.0", 0).addRoute("::", 0).addDnsServer("172.29.255.2")
             .setBlocking(false).setMetered(false)
         builder.setUnderlyingNetworks(epoch.physical?.let { arrayOf(it.network) } ?: emptyArray())
         builder.setConfigureIntent(android.app.PendingIntent.getActivity(this, 10, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
-        for (name in outside) builder.addDisallowedApplication(name)
+        for ((name,uid) in outside) {
+            builder.addDisallowedApplication(name)
+            // A change before establish invalidates this exclusion request.
+            @Suppress("DEPRECATION")
+            check(packageManager.getApplicationInfo(name,0).uid==uid &&
+                packageManager.getPackagesForUid(checkNotNull(uid))?.toList()==listOf(name))
+        }
+        check(outside.isEmpty() || !isLockdownEnabled)
+        if (BuildConfig.DEBUG && Repository.instrumentedDiagnostics && Repository.instrumentedRejectHandover)
+            error("Injected establish failure")
         return builder.establish() ?: error("Android VPN consent was revoked")
     }
 
@@ -552,12 +565,12 @@ class TunnelService : VpnService() {
         val old = tun
         if (old == null || outside != previouslyExcluded) {
             val next = try {
-                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, outside.keys)
+                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, outside)
             } catch (error: Exception) {
                 if (outside.isEmpty()) throw error
                 Repository.log("WARN","capture.exclusion_failed","Falling back to full capture")
                 outside = emptyMap()
-                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, emptySet())
+                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, emptyMap())
             }
             // establish switches the OS to the replacement before the old FD
             // is closed. A failed builder never commits the pending generation.

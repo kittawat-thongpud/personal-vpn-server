@@ -63,7 +63,6 @@ adb shell svc power stayon true
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
-baseline_version=
 case "${CLIENT_VERSION:-}" in
   0.9.7)
     baseline_version=0.9.6
@@ -101,6 +100,7 @@ rm -f -- "$project/app/build/outputs/apk/release/app-release.apk"
 adb install -r "$project/app/build/outputs/apk/debug/app-debug.apk"
 adb install -r "$project/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 adb install -r "$project/probe/build/outputs/apk/debug/probe-debug.apk"
+adb install -r "$project/probeSolo/build/outputs/apk/debug/probeSolo-debug.apk"
 adb install -r "$project/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk"
 adb shell appops set dev.personalvpn.client ACTIVATE_VPN allow
 adb shell pm grant dev.personalvpn.client android.permission.POST_NOTIFICATIONS

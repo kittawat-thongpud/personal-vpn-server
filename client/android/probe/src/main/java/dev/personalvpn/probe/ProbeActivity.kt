@@ -28,6 +28,11 @@ class ProbeActivity : Activity() {
                     try { val status = c.responseCode; JSONObject().put("success", status == 204).put("status", status) } finally { c.disconnect() }
                 }
             } catch (e: Exception) { JSONObject().put("success", false).put("error", e.javaClass.simpleName) }
+            if (packageName.endsWith(".solo")) {
+                val mgr=getSystemService(android.net.ConnectivityManager::class.java)
+                val capabilities=checkNotNull(mgr.getNetworkCapabilities(mgr.activeNetwork))
+                result.put("captured",capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
+            }
             java.io.File(filesDir, "result.json").writeText(result.toString())
             runOnUiThread { finish() }
         }.start()

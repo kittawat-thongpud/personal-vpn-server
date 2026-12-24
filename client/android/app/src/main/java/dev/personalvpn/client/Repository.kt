@@ -69,6 +69,7 @@ object Repository {
     @Volatile internal var instrumentedCertificate: String? = null
     @Volatile internal var instrumentedHealthFailure = 0
     @Volatile internal var instrumentedConnectHold = false
+    @Volatile internal var instrumentedRejectHandover = false
     @Volatile internal var instrumentedSlowHealth = false
     @Volatile internal var instrumentedBackgroundReview: BackgroundReview? = null
     lateinit var context: Context; private lateinit var store: SecureStore
