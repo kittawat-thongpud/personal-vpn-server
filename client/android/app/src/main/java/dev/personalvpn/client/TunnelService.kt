@@ -69,8 +69,40 @@ class TunnelService : VpnService() {
         override fun interfaces() = this@TunnelService.interfaces()
         override fun defaultInterface() = this@TunnelService.defaultInterface()
     }
+    // Only platform package changes trigger a recheck. Treat the event as
+    // a hint and validate against the current package manager snapshot.
+    private val identityChanges = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            val active = activeConfig ?: return
+            val old = previouslyExcluded
+            if (old.isEmpty() || !desired || !ownsSession || destroyed) return
+            val name = intent.data?.schemeSpecificPart
+            val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
+            if ((name == null || !old.containsKey(name)) && !old.containsValue(uid)) return
+            val revision = commandGeneration.get()
+            scope.launch {
+                val verified = choices(active).filter { it.mode==BypassMode.os_excluded }
+                    .associate { it.target to it.uid }
+                if (old.all { (key,id) -> id != null && verified[key] == id }) return@launch
+                withContext(Dispatchers.Main.immediate) {
+                    if (revision!=commandGeneration.get() || !desired || !ownsSession || destroyed ||
+                        previouslyExcluded != old) return@withContext
+                    Repository.log("WARN","capture.uid_invalidated","Excluded application identity changed. Rechecking capture.")
+                    if (pauseRequested) pauseTunnel() else connect(active)
+                }
+            }
+        }
+    }
     override fun onCreate() {
         super.onCreate(); serviceGeneration = Repository.serviceGeneration.incrementAndGet(); Surfaces.channels(this)
+        val packages = android.content.IntentFilter().apply {
+            addDataScheme("package")
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+        }
+        ContextCompat.registerReceiver(this,identityChanges,packages,ContextCompat.RECEIVER_NOT_EXPORTED)
         cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), monitor)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -96,8 +128,10 @@ class TunnelService : VpnService() {
             baseUp = 0; baseDown = 0; trafficEpoch++
             mutateState { it.copy(exitIp = "—", appliedConfig = "", uploadRate = 0, downloadRate = 0, uploaded = 0, downloaded = 0, history = emptyList()) }
         }
+        return connect(Repository.config.value)
+    }
+    private fun connect(config: Config): Int {
         val command=commandGeneration.incrementAndGet()
-        val config = Repository.config.value
         activeConfig = config
         desired = true; pauseRequested = false; cancelPending(); worker?.cancel()
         synchronized(control) { underlaySelector.reset(); selectionLogKey = ""; networkRecoveryStarted = 0L }
@@ -161,10 +195,14 @@ class TunnelService : VpnService() {
         worker=scope.launch { lifecycle.withLock {
             if (command != commandGeneration.get() || !ownsSession || !desired) return@withLock
             try {
+                if (core != null && previouslyExcluded.isNotEmpty()) {
+                    val valid = choices(config).filter { it.mode==BypassMode.os_excluded }.associate { it.target to it.uid }
+                    if (previouslyExcluded != valid) closeCore()
+                }
                 if (core == null) {
                     EngineConfig.validate(config)
                     appRulesEnabled = config.apps.mode != Action.Disabled
-                    if (tun == null) prepareCapture(config)
+                    prepareCapture(config)
                     val host = config.selectedProfile().endpoint(config.protocol)
                     val link = networkEpoch.physical
                     val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty())
@@ -545,7 +583,7 @@ class TunnelService : VpnService() {
             lastUp = maxOf(lastUp, up); lastDown = maxOf(lastDown, down); lastTime = now
         }
     }
-    private var previouslyExcluded = emptyMap<String,Int?>()
+    @Volatile private var previouslyExcluded = emptyMap<String,Int?>()
     private var bypassHistory = emptyMap<String,BypassMode>()
     private var captureRevision = 0L
 
@@ -553,6 +591,7 @@ class TunnelService : VpnService() {
     private fun choices(config: Config) = AutomaticBypass.plan(config, isLockdownEnabled) { name ->
         runCatching {
             val info = packageManager.getApplicationInfo(name, 0)
+            if (!info.enabled) return@runCatching null
             val uid = info.uid
             val packages = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
             // A package declaring a sharedUserId can acquire another member
@@ -574,7 +613,9 @@ class TunnelService : VpnService() {
             builder.addDisallowedApplication(name)
             // A change before establish invalidates this exclusion request.
             @Suppress("DEPRECATION")
-            check(packageManager.getApplicationInfo(name,0).uid==uid &&
+            val current = packageManager.getApplicationInfo(name,0)
+            @Suppress("DEPRECATION")
+            check(current.enabled && current.uid==uid && packageManager.getPackageInfo(name,0).sharedUserId==null &&
                 packageManager.getPackagesForUid(checkNotNull(uid))?.toList()==listOf(name))
         }
         check(outside.isEmpty() || !isLockdownEnabled)
@@ -657,6 +698,7 @@ class TunnelService : VpnService() {
     }
     override fun onDestroy() {
         commandGeneration.incrementAndGet();destroyed = true; desired = false; cancelPending(); worker?.cancel(); ticker?.cancel()
+        runCatching { unregisterReceiver(identityChanges) }
         runCatching { cm.unregisterNetworkCallback(monitor) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {

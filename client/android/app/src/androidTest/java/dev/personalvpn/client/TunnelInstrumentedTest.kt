@@ -136,16 +136,31 @@ class TunnelInstrumentedTest {
         }
         error("Physical network kept changing during $transport recovery probes")
     }
-    private fun probe(udp: Boolean = false,direct: Boolean = false, expectCapture: Boolean? = null): Boolean {
+    private fun probe(udp: Boolean = false,direct: Boolean = false, expectCapture: Boolean? = null, sample: String? = null): Boolean {
         val pkg=if (expectCapture==null) "dev.personalvpn.probe" else "dev.personalvpn.probe.solo"
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         device.executeShellCommand("am force-stop $pkg")
         device.executeShellCommand("run-as $pkg rm -f files/result.json")
         val ca = java.util.Base64.getEncoder().encodeToString(fixture().getString("ca").toByteArray())
-        device.executeShellCommand("am start -W -n $pkg/dev.personalvpn.probe.ProbeActivity --ez udp $udp --ez direct $direct --es ca $ca")
+        device.executeShellCommand("am start -W -n $pkg/dev.personalvpn.probe.ProbeActivity --ez udp $udp --ez direct $direct --ez sampling ${sample!=null} --es ca $ca")
         var result: JSONObject? = null
         waitFor("Companion network probe", 20) { val text = device.executeShellCommand("run-as $pkg cat files/result.json"); result = runCatching { JSONObject(text) }.getOrNull(); result != null }
         if (expectCapture!=null) assertEquals("OS capture for $pkg",expectCapture,result!!.getBoolean("captured"))
+        if (sample!=null) {
+            val values=checkNotNull(result)
+            check(values.getBoolean("success")) { "Probe failed $sample "+values.optString("error") }
+            val paths=values.getJSONArray("paths")
+            val samples=values.getJSONArray("us")
+            assertEquals(20, paths.length())
+            assertEquals(20, samples.length())
+            val expected=if (direct) "local" else "tunnel"
+            val us=List(20) { index ->
+                assertEquals("$sample socket destination",expected,paths.getString(index))
+                samples.getLong(index)
+            }.sorted()
+            println("Android benchmark=$sample n=20 capture=$expectCapture endpoint=$expected success=20/20 median_us="+
+                (us[9]+us[10])/2+" p95_us="+us[18])
+        }
         return result!!.getBoolean("success")
     }
     @Suppress("DEPRECATION")
@@ -266,6 +281,9 @@ class TunnelInstrumentedTest {
             val start=android.os.SystemClock.elapsedRealtime()
             val result=probe(direct=!viaTunnel,expectCapture=expectedCapture)
             assertEquals(label,success,result)
+            if (label in setOf("baseline","policy_direct","os_excluded","tunnel")) {
+                assertTrue(probe(direct=!viaTunnel,expectCapture=expectedCapture,sample=label))
+            }
             println("Android path=$label captured=$expectedCapture elapsed_ms=" + (android.os.SystemClock.elapsedRealtime()-start))
         }
         try {
@@ -273,6 +291,26 @@ class TunnelInstrumentedTest {
             apply(safe)
             checkPath("os_excluded",false,false,true)
             assertTrue(Repository.logs.value.any { it.code=="policy.bypass" && it.detail.contains("bypass_mode=os_excluded") })
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val beforeChange=captureName()
+            try {
+                val changed=device.executeShellCommand("pm disable-user --user current $pkg")
+                check("disabled-user" in changed) { "Companion package not disabled" }
+                waitFor("Removed stale Android UID exception",30) {
+                    beforeChange!=captureName() && captureName()!=null &&
+                        Repository.logs.value.any { it.code=="capture.uid_invalidated" } &&
+                        Repository.state.value.status=="Connected"
+                }
+            } finally {
+                device.executeShellCommand("pm enable --user current $pkg")
+            }
+            checkPath("uid_invalidated",false,true,true)
+            val beforeReapply=captureName()
+            apply(safe)
+            waitFor("Re-evaluate verified package after explicit reconnect",30) {
+                beforeReapply!=captureName() && captureName()!=null && Repository.state.value.status=="Connected"
+            }
+            checkPath("revalidated",false,false,true)
             val excluded=captureName()
             apply(safe.copy(sites=Policy(Action.Bypass,listOf(Rule("10.0.2.2",Action.Block,"IP")))))
             assertNotEquals(excluded,captureName())

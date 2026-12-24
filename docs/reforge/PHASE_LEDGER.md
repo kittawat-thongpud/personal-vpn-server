@@ -194,3 +194,11 @@ P2-12 extends the separate Android UID probe. During a user-requested recheck wi
 [da392c8e7a5913f50c6d41901d9eb28ae4c81cc1](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51668807109/job/159715885206) delivered every one of 353 sequential echoes on a single policy_direct socket across pause, 26 seconds of concurrent denial probes, retry and a second pause. Maximum inter-receipt gap was 89.8 ms including a 75 ms sender delay. No socket reopen. Forced service termination separately recovered data after 3,135 and 3,053 ms.
 
 A live Windows promotion from explicit Tunnel to TunnelOnly now requires identical compiled native configuration and no other settings change. Stage the stronger volatile recovery record before atomically replacing WFP. Reject removal, reassignment and changes requiring a different native route plan until explicit Disconnect. Test the same socket during promotion, Block as a distinct app, 20 → 28 owned filters, refused downgrade, 28 through a paused service kill, then 0 after Disconnect. This does not claim general native hot-reload.
+
+### P2-18/19 · Android exclusion invalidation and comparison
+
+Watch platform package events only while the service is alive. Only the current PackageManager identity and active policy determine whether to rebuild capture. Do not apply UI drafts or resume a paused VPN on an identity event. Reject an excluded UID with a disabled app or a shared UID declaration. Exercise an actual package disable and re-enable on the emulator, checks of the VPN network seen by that UID, and explicit re-evaluation.
+
+In addition to the existing probes, measure 20 independent HTTPS exchanges per path and check both the companion UID's VPN transport and a fixture-server local address marker. The emulator host loopback and the VPN server's reserved destination must be distinguishable. Timing includes DNS where applicable and HTTPS setup, excluding Activity launch. These measurements are for the hosted lab only.
+
+Full gate invocations now skip restored native binaries and AARs, forcing the actual upstream qualification on each gate SHA. Path-scoped development jobs can still reuse exact recipe matches.

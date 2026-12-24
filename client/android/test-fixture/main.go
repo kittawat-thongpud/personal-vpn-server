@@ -44,6 +44,19 @@ func main() {
  var slow atomic.Int32
  target:=&http.Server{TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{{Certificate:[][]byte{der},PrivateKey:key}}},Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   log.Printf("fixture HTTP %s %s %s",r.Method,r.URL.Path,r.Proto)
+  if r.URL.Path=="/sample" {
+   local:=r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+   // The emulator's 10.0.2.2 endpoint terminates at loopback. The fixture
+   // VPN server can forward this workload only to the reserved test IP.
+   if local.IP.Equal(net.ParseIP("198.18.0.1")) {
+    w.Header().Set("X-Pvn-Path","tunnel")
+   } else if local.IP.IsLoopback(){
+    w.Header().Set("X-Pvn-Path","local")
+   } else {w.WriteHeader(http.StatusForbidden);return}
+   w.Header().Set("Connection","close")
+   w.WriteHeader(http.StatusNoContent)
+   return
+  }
   switch r.URL.Path {
   case "/ip":w.Write([]byte("198.18.0.1"))
   case "/fail":w.WriteHeader(503)
