@@ -36,6 +36,12 @@ ArchitecturesAllowed=x64compatible
 Source: "{#PackageDir}\*"; DestDir: "{tmp}\PersonalVPN-update"; Flags: dontcopy recursesubdirs createallsubdirs
 Source: "{#PackageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: FinalizeUpgradePreparation
 [InstallDelete]
+; Retire only named 0.x components from our installation.
+Type: files; Name: "{app}\cores\xray.exe"
+Type: files; Name: "{app}\cores\hysteria.exe"
+Type: files; Name: "{app}\cores\LICENSE-Xray.txt"
+Type: files; Name: "{app}\cores\LICENSE-Hysteria.txt"
+Type: files; Name: "{app}\cores\native-candidate.json"
 #if Architecture == "x64"
 Type: files; Name: "{app}\architecture-x86.txt"
 #else

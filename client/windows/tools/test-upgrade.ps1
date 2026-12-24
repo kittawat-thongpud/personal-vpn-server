@@ -12,6 +12,7 @@ $expected = if ($Architecture -eq 'x86') { '217c71a27c8ac0796eb63c137d2255f0e753
 if ((Get-FileHash $oldSetup).Hash -ne $expected) { throw 'Previous installer hash mismatch' }
 $stableSetup = $null
 $baseline = switch ($Version) {
+    { $_ -match '^1\.0\.0(-dev\.\d+)?$' } { @{ Version='0.9.8'; x86='14cd8b672985f9c9b49cedbcbde39e61a6a116124f87bf400144aac7e52dcd61'; x64='343dc5271d92e694c181e72f55cf033b619c7f368af144f25d2da6f55187ea1b' } }
     '0.9.7' { @{ Version='0.9.6'; x86='5b1eebd460933bb25bc47623e246375b46ceca130fecefaa0ce705f4e6ea4818'; x64='9919b272005e65b77993f4f476b2158f2ed5e7a7b8e6f35b5fadf95dbc890592' } }
     '0.9.8' { @{ Version='0.9.7'; x86='924732c1ae874a076b64b7bd010612ab7133bf63596009f8e4538bc4f7e625f3'; x64='20d38df2b0e550697dd5506dc6803bcab4262f922dd0bfcb9e331bd68b988f8e' } }
 }
@@ -50,6 +51,9 @@ function VerifyInstalled {
     Write-Output "Adapter bootstrap attempts: $($driverReport.bootstrapAttempts); recovery: $($driverReport.bootstrapRecovery)"
     if ((Get-Service PersonalVpnService).Status -ne 'Running') { throw 'Installed adapter service is not running' }
     if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\PersonalVpnService').ImagePath -ne ('"'+$exe+'" --adapter-service')) { throw 'Adapter service points to an old installation' }
+    foreach ($obsolete in @("xray.exe","hysteria.exe")) {
+        if (Test-Path -LiteralPath (Join-Path $root "cores/$obsolete")) { throw "Obsolete component $obsolete" }
+    }
     $large = [IntPtr]::Zero; $small = [IntPtr]::Zero
     try {
         if ([PersonalVpnIconCheck]::ExtractIconEx((Join-Path $root 'Assets/personal-vpn.ico'),0,[ref]$large,[ref]$small,1) -ne 1 -or $large -eq [IntPtr]::Zero -or $small -eq [IntPtr]::Zero) { throw 'Windows shell cannot extract the installed desktop icon' }
