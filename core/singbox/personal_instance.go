@@ -49,6 +49,7 @@ func PersonalStart(root, config string, platform PlatformInterface) (*PersonalIn
  result := &PersonalInstance{box: instance, ctx: ctx, cancel: cancel}
  instance.Router().AppendTracker(result)
  if err = instance.Start(); err != nil { instance.Close(); cancel(); return nil, err }
+ if err = awaitCaptureSources(ctx, instance.Network(), options.Inbounds); err != nil { instance.Close(); cancel(); return nil, err }
  return result, nil
 }
 func (c *PersonalInstance) Close() { if c.cancel != nil { c.cancel() }; c.CancelPending(); c.box.Close() }

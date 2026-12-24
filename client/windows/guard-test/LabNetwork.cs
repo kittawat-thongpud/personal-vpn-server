@@ -8,6 +8,7 @@ internal static class LabNetwork
 {
     internal static void LimitToTestNetwork(JsonObject config)
     {
+        config["log"]!["level"]="info";
         var tun = config["inbounds"]![0]!;
         tun.AsObject().Remove("route_exclude_address");
         tun["route_address"] = new JsonArray("198.18.0.0/24");

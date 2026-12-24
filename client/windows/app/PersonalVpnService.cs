@@ -227,7 +227,15 @@ internal sealed class PersonalVpnService
                     boot.CancelAfter(PeregrineSpec.CORE_BOOT_TIMEOUT_MS);
                     while (await process.StandardOutput.ReadLineAsync(boot.Token) is { } line)
                     {
-                        if (!line.StartsWith('{')) continue;
+                        if (!line.StartsWith('{'))
+                        {
+#if PEREGRINE_LAB
+                            if (line.Contains("search process") || line.Contains("found process path") ||
+                                line.Contains("198.18.0.2:"))
+                                AdapterService.Trace($"generation={generation} {line}");
+#endif
+                            continue;
+                        }
                         using var message = JsonDocument.Parse(line);
                         var data = message.RootElement;
                         lock (gate)

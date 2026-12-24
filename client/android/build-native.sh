@@ -20,6 +20,7 @@ mkdir -p experimental/peregrinespec
 cp "$project/../../spec/generated/go/spec.go" experimental/peregrinespec/
 cp "$shared"/personal_trace*.go experimental/libbox/
 cp "$shared/personal_instance.go" experimental/libbox/personal_instance.go
+cp "$shared/personal_capture.go" experimental/libbox/
 cp "$shared/health_test.go" experimental/libbox/personal_health_test.go
 cp "$shared/reality_test.go" experimental/libbox/personal_reality_test.go
 mkdir -p experimental/personalvpn

@@ -54,7 +54,9 @@ try {
         }
     } finally {
         if (Test-Path "$out/scm-trace.txt") { Get-Content "$out/scm-trace.txt" }
-        if (Test-Path "$out/lab-errors.txt") { Get-Content "$out/lab-errors.txt" -Tail 12 }
+        if (Test-Path "$out/lab-errors.txt") {
+            Get-Content "$out/lab-errors.txt" | Select-String 'capture sources|process path|search process|198\.18\.0\.2:|generation=|ERROR|failed'
+        }
         if ($safe) { Remove-DnsClientNrptRule -Name $safe.Name -Force }
         if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }
         Remove-DnsClientNrptRule -Name $rule.Name -Force
