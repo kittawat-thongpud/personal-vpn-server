@@ -231,7 +231,7 @@ internal sealed class PersonalVpnService
         // Prepare recovery first. A killed service may resume the stronger
         // policy, never a weaker one after acknowledging a committed change.
         new RuntimeSession(owner.Value,id,next,generation,paused).Save();
-        try { protection=new PhysicalGuard(targets,luid,id,lifetime.Token); }
+        try { protection=new PhysicalGuard(targets,luid,id,lifetime.Token,next.Apps); }
         catch
         {
             // The old WFP transaction remains effective on failure.
@@ -268,7 +268,7 @@ internal sealed class PersonalVpnService
                         Policy.ValidateTunnel(next.Apps,true);
                         var targets=next.Apps.Entries.Where(e=>e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
                         new RuntimeSession(owner.Value,session,next,generation,started || paused).Save();
-                        protection=new PhysicalGuard(targets,luid,session,stop);
+                        protection=new PhysicalGuard(targets,luid,session,stop,next.Apps);
                         settings=next;
                         locked=targets.Length;
                         AdapterService.Trace("Family WFP transaction committed. Locks="+locked);
@@ -429,7 +429,7 @@ internal sealed class PersonalVpnService
             {
                 var paths = config.Apps.Entries.Where(e => e.Action == "TunnelOnly").Select(e => e.Value).ToArray();
                 lock (gate) { stop.ThrowIfCancellationRequested(); Checkpoint(); }
-                var guard = new PhysicalGuard(paths,luid,session,stop);
+                var guard = new PhysicalGuard(paths,luid,session,stop,config.Apps);
                 lock (gate) { protection = guard; locked = paths.Length; }
                 PhysicalGuard.FlushDns();
                 AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");

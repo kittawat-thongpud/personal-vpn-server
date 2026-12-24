@@ -529,6 +529,7 @@ try:
     admission=wait_state(["Verifying"])
     if admission["Locks"]!=2:
         raise RuntimeError("Pre-admission did not lock both images")
+    inventory(36)  # 12 DNS, 16 exact, 8 pre-armed folder filters
     family("TunnelOnly","sink")
     sink.check(False)
     for action in ("Tunnel","TunnelOnly","Bypass"):
@@ -544,18 +545,37 @@ try:
     family("TunnelOnly","sink",image=late.name)
     print("P3-16 late child state",subprocess.check_output([exe,"command","status",session],text=True,timeout=5),flush=True)
     sink.check(False)
-    inventory(36)
+    inventory(44)
     print("P3-16 late helper protected from first socket",flush=True)
     # Hold the parent running before materializing the executable. Do not
     # inadvertently give the monitor a head start from launching the parent.
     family("TunnelOnly","sink",image="instant.exe")
     sink.check(False)
-    inventory(44)
+    inventory(52)
     print("P3-16 running launcher, immediate child protected",flush=True)
     family("TunnelOnly","sink",image="native-new.exe")
     sink.check(False)
-    inventory(52)
+    inventory(60)
     print("P3-16 native first socket protected",flush=True)
+    # A PE with a .com suffix is deliberately invisible to *.exe watchers
+    # and pre-admission. This isolates the preinstalled ALE folder rule.
+    for name in ("x.com", "nested/another-name.com"):
+        path=root/"TunnelOnly"/name
+        path.parent.mkdir(exist_ok=True)
+        shutil.copyfile(root/"first_socket.exe",path)
+        subprocess.run([path],timeout=6,check=True)
+        sink.check(False)
+        inventory(60)
+    # Identical binary and similarly named siblings must be unaffected
+    # outside the installation folder except for system DNS containment.
+    for sibling in ("TunnelOnly2","TunnelOnly]","TunnelOnlx","TunnelOnly-long"):
+        folder=root/sibling
+        folder.mkdir()
+        image=folder/"x.com"
+        shutil.copyfile(root/"first_socket.exe",image)
+        subprocess.run([image],timeout=6,check=True)
+        sink.check_unprotected()
+    print("P3-16 folder isolation and sibling positive controls passed",flush=True)
 finally:
     try:
         if connected:

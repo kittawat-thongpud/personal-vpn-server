@@ -81,6 +81,15 @@ class Sink:
         elif sample:
             raise RuntimeError("TunnelOnly packet reached the non-TUN link")
 
+    def check_unprotected(self):
+        time.sleep(.25)
+        sample = set(self.seen)
+        print("non-TUN sibling control",sorted(sample),flush=True)
+        expected = {(v,p,port) for v in (4,6) for p in (6,17) for port in (443,6550)}
+        if not self.thread.is_alive() or sample != expected:
+            raise RuntimeError("Folder over-block or physical DNS leak on sibling")
+        self.seen.clear()
+
     def close(self):
         self.done.set()
         self.thread.join()

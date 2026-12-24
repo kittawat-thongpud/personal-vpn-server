@@ -33,12 +33,20 @@ internal static class PathChecks
         }
         static void Need(JsonObject doc, string host,string expected)
         {
-            var row=doc["rules"]!.AsArray().First(x=>x!["domain_suffix"]!.AsArray().Any(y=>
-                host==(string)y! || host.EndsWith("."+(string)y!,StringComparison.Ordinal)));
+            // Preserve rule order and reject unsupported selectors. A health
+            // host is exact, while split DNS uses a label-delimited suffix.
+            var row=doc["rules"]!.AsArray().First(x=>{
+                if(x!["domain"] is JsonArray names) return names.Any(y=>host==(string)y!);
+                if(x["domain_suffix"] is JsonArray suffixes) return suffixes.Any(y=>
+                    host==(string)y! || host.EndsWith("."+(string)y!,StringComparison.Ordinal));
+                throw new InvalidDataException("Missing DNS selector");
+            });
             if ((string?)(row!["server"] ?? row["rcode"])!=expected)
                 throw new InvalidDataException($"Wrong DNS target for {host}");
         }
         var normal=Compile(3);
+        Need(normal,"api.ipify.org","remote-dns");
+        Need(normal,"icanhazip.com","remote-dns");
         Need(normal,"box.ts.net","magic-dns");
         Need(normal,"printer.lan","lan-dns");
         Need(normal,"home.local","lan-dns");

@@ -1,5 +1,5 @@
 // CI-only path verifier. The destinations exist on the isolated PvnLabSink.
-// No DNS, timer, readiness handshake, service call, or managed runtime startup.
+// No DNS, timer, readiness handshake, service call, or CLR before send.
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -44,6 +44,9 @@ int main(void) {
     if(!GetEnvironmentVariableA("GITHUB_ACTIONS",NULL,0) || WSAStartup(MAKEWORD(2,2),&w)) return 9;
     int rc=send_checks(AF_INET,"10.226.171.1","10.226.171.42");
     if(rc==0) rc=send_checks(AF_INET6,"2001:db8:1::1","2001:db8:1::42");
+    // All sends and connects have been issued. Allow queued SYNs to reach
+    // the sink even on slower hosted runners before cancelling I/O at exit.
+    if(rc==0) Sleep(50);
     WSACleanup();
     return rc;
 }

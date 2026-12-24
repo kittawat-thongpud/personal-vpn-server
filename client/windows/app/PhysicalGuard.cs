@@ -149,9 +149,10 @@ internal sealed class PhysicalGuard
         FlushDns();
     }
 
-    public PhysicalGuard(string[] executables, ulong allowedLuid, Guid sessionId, CancellationToken cancel)
+    public PhysicalGuard(string[] executables, ulong allowedLuid, Guid sessionId, CancellationToken cancel, TunnelPolicy apps)
     {
         cancel.ThrowIfCancellationRequested();
+        var roots=apps.Entries.Where(e=>e.IncludeFamily && e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
         byte[] stamp=new byte[24];
         sessionId.TryWriteBytes(stamp);
         BinaryPrimitives.WriteUInt64LittleEndian(stamp.AsSpan(16),allowedLuid);
@@ -159,7 +160,7 @@ internal sealed class PhysicalGuard
         {
             engine=handle;
             var live=Read(handle);
-            int expected=12+8*executables.Length;
+            int expected=12+8*(executables.Length+roots.Length);
             if (live.Layer && live.Stamp.SequenceEqual(stamp) && live.Keys.Count==expected &&
                 live.Keys.ToHashSet().SetEquals(Enumerable.Range(0,expected).Select(FilterKey)))
             {
@@ -169,11 +170,11 @@ internal sealed class PhysicalGuard
             // Rebind a recreated Wintun LUID in one BFE transaction. Readers
             // see the old policy until the complete replacement commits.
             Remove(handle,live);
-            Install(executables,allowedLuid,stamp,cancel);
+            Install(executables,roots,allowedLuid,stamp,cancel);
             if (Count!=expected) throw new InvalidDataException("Incomplete WFP plan");
         });
     }
-    private void Install(string[] executables, ulong allowedLuid, byte[] stamp, CancellationToken cancel)
+    private void Install(string[] executables, string[] roots, ulong allowedLuid, byte[] stamp, CancellationToken cancel)
     {
         nint name = Marshal.StringToHGlobalUni("Personal VPN TunnelOnly");
         var owner = GCHandle.Alloc(ProviderKey.ToByteArray(),GCHandleType.Pinned);
@@ -187,6 +188,11 @@ internal sealed class PhysicalGuard
             Check(FwpmSubLayerAdd0(engine, ref sub, 0));
             if (allowedLuid == 0) throw new InvalidOperationException("Wintun identity required");
             AddDns(sub, allowedLuid);
+            foreach (string root in roots)
+            {
+                cancel.ThrowIfCancellationRequested();
+                GuardDirectory(root,sub,allowedLuid);
+            }
             foreach (string path in executables)
             {
                 if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
@@ -209,6 +215,65 @@ internal sealed class PhysicalGuard
             cancel.ThrowIfCancellationRequested();
         }
         finally { payload.Free(); owner.Free(); Marshal.FreeHGlobal(name); }
+    }
+
+    // Arm the dedicated folder before launch. An asynchronous file or process
+    // event cannot protect a new program's first socket. FWP_MATCH_PREFIX
+    // checks a suffix. Instead, use the interval [folder\, folder]] in the
+    // native app ID namespace. ']' is the successor to '\' and the upper bound
+    // has no executable leaf. Reject any BFE error rather than dropping scope.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Bounds { public Value low,high; }
+
+    private void GuardDirectory(string root,Sublayer sub,ulong luid)
+    {
+        const uint rangeType=0x102, rangeMatch=5;
+        Check(FwpmGetAppIdFromFileName0(root,out var native));
+        string folder;
+        try
+        {
+            var id=Marshal.PtrToStructure<Blob>(native);
+            if(id.size<4 || id.size%2!=0 || id.data==0) throw new InvalidDataException("Missing family ID");
+            var path=Marshal.PtrToStringUni(id.data,checked((int)(id.size/2)))!.TrimEnd('\0');
+            int separator=path.LastIndexOf('\\');
+            if(separator<=0 || !path.StartsWith(@"\Device\",StringComparison.OrdinalIgnoreCase) ||
+                !path[(separator+1)..].Equals(Path.GetFileName(root),StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid family image");
+            folder=path[..separator];
+        }
+        finally { FwpmFreeMemory0(ref native); }
+
+        // Same packing as FWP_RANGE0. Pin the blob descriptors and endpoint
+        // strings only for the eight FwpmFilterAdd calls that copy them.
+        using var low=new DirectoryBoundary(folder+"\\");
+        using var high=new DirectoryBoundary(folder+"]");
+        var bounds=new Bounds { low=low.Value, high=high.Value };
+        var pin=GCHandle.Alloc(bounds,GCHandleType.Pinned);
+        try
+        {
+            foreach (Guid identity in new[] { App, OriginalApp })
+            foreach (Guid layer in new[] { V4, V6 })
+                OnOtherInterfaces(layer,sub,luid,Match(identity,rangeType,pin.AddrOfPinnedObject(),rangeMatch));
+        }
+        finally { pin.Free(); }
+    }
+
+    private sealed class DirectoryBoundary : IDisposable
+    {
+        private readonly nint data;
+        private readonly GCHandle descriptor;
+        public Value Value => new() { type=ByteBlob, data=descriptor.AddrOfPinnedObject() };
+        internal DirectoryBoundary(string id)
+        {
+            data=Marshal.StringToHGlobalUni(id);
+            try
+            {
+                var blob=new Blob { data=data, size=checked((uint)(id.Length+1)*2) };
+                descriptor=GCHandle.Alloc(blob,GCHandleType.Pinned);
+            }
+            catch { Marshal.FreeHGlobal(data); throw; }
+        }
+        public void Dispose() { descriptor.Free(); Marshal.FreeHGlobal(data); }
     }
 
     private static Condition Match(Guid key, uint type, nint data, uint match = 0) =>
