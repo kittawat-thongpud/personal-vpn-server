@@ -3,7 +3,7 @@ package dev.personalvpn.client
 import android.net.*
 import java.net.InetAddress
 
-internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int)
+internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int, val hasDefaultRoute:Boolean)
 internal data class PhysicalNetwork(val network: Network, val capabilities: NetworkCapabilities,
     val links: PhysicalLink, val choice: NetworkChoice)
 internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null) {
@@ -14,8 +14,9 @@ internal data class NetworkEpoch(val generation: Long = 0, val physical: Physica
             item.choice.suspended -> Underlay.NoLink
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> Underlay.Portal
             item.choice.validated -> Underlay.Validated
-            failed && (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_PARTIAL_CONNECTIVITY) ||
-                item.links.routes.none { it.startsWith("0.0.0.0/0") || it.startsWith("::/0") }) -> Underlay.Offline
+            // Unvalidated alone is inconclusive. Combine an actual VPN
+            // failure with loss of every OS-reported default on this link.
+            failed && !item.links.hasDefaultRoute -> Underlay.Offline
             else -> Underlay.Unknown
         }
     }
@@ -33,7 +34,7 @@ internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> 
     }
     @Synchronized override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
         val entry = entries[network] ?: return
-        entry.links = PhysicalLink(linkProperties.interfaceName.orEmpty(), linkProperties.linkAddresses.map { it.toString() }, linkProperties.dnsServers.mapNotNull { it.hostAddress }, linkProperties.routes.map { it.toString() }, linkProperties.mtu)
+        entry.links = PhysicalLink(linkProperties.interfaceName.orEmpty(), linkProperties.linkAddresses.map { it.toString() }, linkProperties.dnsServers.mapNotNull { it.hostAddress }, linkProperties.routes.map { it.toString() }, linkProperties.mtu, linkProperties.routes.any { it.isDefaultRoute })
         publish()
     }
     private fun publish() {
