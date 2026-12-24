@@ -7,6 +7,8 @@ $commit = (Get-Content "$spec/contracts.json" -Raw | ConvertFrom-Json).sing_box_
 $source = Join-Path $env:RUNNER_TEMP ('personal-vpn-sing-box-' + $Architecture)
 git -c core.autocrlf=false clone --config core.autocrlf=false --filter=blob:none https://github.com/SagerNet/sing-box.git $source
 if ($LASTEXITCODE -ne 0) { throw 'Source clone failed' }
+$server=$null
+$previousFixture=$env:PERSONAL_XRAY
 Push-Location $source
 try {
     git checkout --detach $commit
@@ -17,6 +19,19 @@ try {
     Copy-Item "$spec/generated/go/spec.go" experimental/peregrinespec/
     Copy-Item "$shared/personal*.go" experimental/libbox/
     Copy-Item "$shared/health_test.go" experimental/libbox/personal_health_test.go
+    # Fixture only. A verified external server in RUNNER_TEMP exercises both
+    # client architectures. No Xray binary enters the bundle or native cache.
+    Copy-Item "$shared/reality_test.go" experimental/libbox/personal_reality_test.go
+    $archive = Join-Path $env:RUNNER_TEMP 'xray-interop.zip'
+    Invoke-WebRequest 'https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-windows-64.zip' -OutFile $archive
+    if ((Get-FileHash -LiteralPath $archive).Hash -ne '2e04a9995a6f2ad1b28c0bb25c708ecb2695e43a1c9c7889c4b6ac2b48cf7a6a') {
+        throw 'Xray interoperability fixture checksum mismatch'
+    }
+    $server = Join-Path $env:RUNNER_TEMP 'xray-interop.exe'
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('xray.exe'),$server,$true) }
+    finally { $zip.Dispose() }
+    $env:PERSONAL_XRAY = $server
     Copy-Item "$shared/core*.go" experimental/personalvpn/
     Copy-Item "$shared/windows.go" cmd/peregrine/
     go mod vendor
@@ -69,10 +84,14 @@ try {
     foreach ($name in @('personalvpn_route_windows.go','tun_bind_windows.go')) { Copy-Item (Join-Path $native $name) (Join-Path (Split-Path $Destination) ($name + '.txt')) }
     $env:GOOS='windows'; $env:GOARCH=if ($Architecture -eq 'x86') { '386' } else { 'amd64' }; $env:CGO_ENABLED='0'
     $tags = 'with_gvisor,with_quic,with_utls'
-    go test -mod=vendor -tags $tags -ldflags '-checklinkname=0' ./experimental/personalvpn ./experimental/libbox -run 'Test(PersonalTrace|PersonalHealthHysteria|ProbeCancellation|ConcurrentClose|CloseDeadline)' -count=1 -v
+    go test -mod=vendor -tags $tags -ldflags '-checklinkname=0' ./experimental/personalvpn ./experimental/libbox -run 'Test(PersonalTrace|PersonalHealthHysteria|PersonalRealityXray|ProbeCancellation|ConcurrentClose|CloseDeadline)' -count=1 -v
     if ($LASTEXITCODE -ne 0) { throw "Native wrapper qualification failed ($Architecture)" }
     go test -mod=vendor -tags $tags ./vendor/github.com/sagernet/sing-tun -run TestPersonalVPN -count=1 -v
     if ($LASTEXITCODE -ne 0) { throw 'Windows native egress regression tests failed' }
     go build -mod=vendor -trimpath -tags $tags -ldflags '-checklinkname=0 -s -w -X github.com/sagernet/sing-box/constant.Version=1.14.4-peregrine' -o $Destination ./cmd/peregrine
     if ($LASTEXITCODE -ne 0) { throw 'TUN core build failed' }
-} finally { Pop-Location }
+} finally {
+    if ($server -and (Test-Path -LiteralPath $server)) { Remove-Item -LiteralPath $server }
+    $env:PERSONAL_XRAY=$previousFixture
+    Pop-Location
+}
