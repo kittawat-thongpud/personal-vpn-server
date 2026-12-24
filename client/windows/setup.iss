@@ -155,14 +155,10 @@ begin
 #if VER >= EncodeVer(7, 0, 0)
     RegisterExtraCloseApplicationsResource(AddBackslash(Folder) + 'PersonalVPN.exe');
     RegisterExtraCloseApplicationsResource(AddBackslash(Folder) + 'cores\wintun.dll');
-    RegisterExtraCloseApplicationsResource(AddBackslash(Folder) + 'cores\xray.exe');
-    RegisterExtraCloseApplicationsResource(AddBackslash(Folder) + 'cores\hysteria.exe');
     RegisterExtraCloseApplicationsResource(AddBackslash(Folder) + 'cores\sing-box.exe');
 #else
     RegisterExtraCloseApplicationsResource(Is64BitInstallMode, AddBackslash(Folder) + 'PersonalVPN.exe');
     RegisterExtraCloseApplicationsResource(Is64BitInstallMode, AddBackslash(Folder) + 'cores\wintun.dll');
-    RegisterExtraCloseApplicationsResource(Is64BitInstallMode, AddBackslash(Folder) + 'cores\xray.exe');
-    RegisterExtraCloseApplicationsResource(Is64BitInstallMode, AddBackslash(Folder) + 'cores\hysteria.exe');
     RegisterExtraCloseApplicationsResource(Is64BitInstallMode, AddBackslash(Folder) + 'cores\sing-box.exe');
 #endif
   end;

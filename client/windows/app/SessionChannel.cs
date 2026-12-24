@@ -28,7 +28,7 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
     }
 }
 internal record SessionReply(Guid Session, string State, string Reason, string ExitIp,
-    long Sent, long Received, int Locks, long Generation, string? Bypass = null);
+    long Sent, long Received, int Locks, long Generation, string? Bypass = null, int CorePid = 0, string Mode = "");
 internal static class SessionChannel
 {
     private const string Name = "PersonalVpnService.Peregrine.1";

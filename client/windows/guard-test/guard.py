@@ -131,10 +131,18 @@ connected = False
 try:
     positive("before",locked)
     subprocess.run([locked,"sink"],check=True,timeout=6)
-    sink.check(True)
+    try:
+        sink.check(True)
+        control_failure = None
+    except RuntimeError as err:
+        # Collect independent DNS and service diagnostics in the same run.
+        # Preserve the failed control as a hard failure at the end.
+        print("FAILED physical control", err, flush=True)
+        control_failure = err
+        sink.seen.clear()
     print("starting guarded TUN",flush=True)
-    print(command("connect"),flush=True)
     connected = True
+    print(command("connect"),flush=True)
     initial = wait_state(["Verifying"])
     if initial["Locks"] != 1 or initial["Bypass"] != "policy_direct":
         raise RuntimeError("Missing effective guard or bypass")
@@ -175,4 +183,6 @@ finally:
         wait_state(["Disconnected"])
     sink.close()
 positive("after",locked)
+if control_failure is not None:
+    raise control_failure
 print("PASS service, scoped GetAddrInfo, TCP/UDP, core loss and explicit disconnect")

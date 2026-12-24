@@ -27,18 +27,21 @@ if (args is ["command", var op, var session])
 }
 if (args is ["sink"])
 {
-    foreach (var host in new[]{"198.51.100.42","2001:db8:1::42"})
+    foreach (var host in new[]{"10.226.171.42","2001:db8:1::42"})
     foreach (int port in new[]{53,853,443,6550})
     {
         var remote = new IPEndPoint(IPAddress.Parse(host),port);
         using var udp = new Socket(remote.AddressFamily,SocketType.Dgram,ProtocolType.Udp);
         using var tcp = new Socket(remote.AddressFamily,SocketType.Stream,ProtocolType.Tcp);
+        IPAddress local = IPAddress.Parse(remote.AddressFamily==AddressFamily.InterNetwork ? "10.226.171.1" : "2001:db8:1::1");
+        udp.Bind(new IPEndPoint(local,0));
+        tcp.Bind(new IPEndPoint(local,0));
         tcp.Blocking = false;
         try { udp.SendTo(new byte[]{1,2,3},remote); }
         catch (SocketException e) when (e.SocketErrorCode == SocketError.AccessDenied) { }
         try { tcp.Connect(remote); }
         catch (SocketException e) when (e.SocketErrorCode is SocketError.WouldBlock or SocketError.AccessDenied) { }
-        Thread.Sleep(15);
+        Thread.Sleep(35);
     }
     return;
 }

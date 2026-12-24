@@ -28,6 +28,7 @@ try {
         $labAddress = New-NetIPAddress -IPAddress '2001:db8::65' -PrefixLength 64 -InterfaceIndex $loop -PolicyStore ActiveStore
     }
     Start-Sleep -Seconds 2
+    Get-NetAdapter -Name PersonalVPN -IncludeHidden -ErrorAction Continue | Format-Table Name,Status,InterfaceGuid
     $resolver = Get-CimInstance Win32_Service -Filter "Name='Dnscache'"
     if ($resolver.State -ne 'Running' -or !$resolver.ProcessId) { throw 'DNS client service required' }
     Write-Host "Dnscache PID=$($resolver.ProcessId)"
@@ -36,6 +37,7 @@ try {
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
     if ($service) {
+        Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'" | Format-Table State, ExitCode, ProcessId, AcceptStop
         Stop-Service -Name $service.Name -ErrorAction Continue
         Remove-Service -Name $service.Name -ErrorAction Continue
     }

@@ -110,7 +110,16 @@ public sealed partial class MainWindow : Window
         IsVisibleChanged += (_, _) => { if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized); };
         Closed += (_, _) => latency.Dispose();
         Navigate("Home");
-        if (autoConnect) ContentRendered += async (_, _) => { try { await ConnectSelected(); } catch (Exception error) { ShowError(error); } };
+        if (!previewOnly) ContentRendered += async (_, _) =>
+        {
+            try
+            {
+                await backend.AttachAsync(settings);
+                if (autoConnect && !backend.Running) await ConnectSelected();
+                Refresh();
+            }
+            catch (Exception error) { ShowError(error); }
+        };
     }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     private async Task ConnectSelected(bool reclaimProxy = false)

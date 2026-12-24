@@ -39,7 +39,7 @@ internal sealed class PersonalVpnService
         owner = new SecurityIdentifier(Registry.GetValue(Key,"OwnerSid", null) as string ??
             throw new InvalidOperationException("Missing session owner"));
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass);
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "");
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -88,11 +88,16 @@ internal sealed class PersonalVpnService
     {
         lock (gate)
         {
-            if (request.Operation == "status") return Snapshot();
+            if (request.Operation == "status")
+            {
+                if (ready && !paused) Send("stats");
+                return Snapshot();
+            }
             if (request.Configuration is { } next)
             {
                 Policy.EnsureProxySafety(next.CaptureMode,next,settings);
                 if (settings != null) throw new InvalidOperationException("Disconnect required");
+                if (next.CaptureMode=="TUN") AdapterService.Retain(true);
                 settings = next;
                 session = request.Session;
                 attempts = 0; paused = ready = false;
@@ -117,7 +122,7 @@ internal sealed class PersonalVpnService
                     Send("cancel");
                     break;
                 case "retry":
-                    if (state != "Paused" && state != "Degraded" && state != "ActionRequired") break;
+                    if (state == "Verifying") break;
                     if (!ready) throw new InvalidOperationException("Core unavailable");
                     paused = false; attempts = 0; exit = "";
                     state = "Verifying";
@@ -258,6 +263,7 @@ internal sealed class PersonalVpnService
             lock (gate)
             {
                 if (protection != null) { PhysicalGuard.FlushDns(); protection.Dispose(); protection = null; }
+                AdapterService.Retain(false);
                 lifetime?.Dispose(); lifetime = null; worker = null; settings = null; session = Guid.Empty;
                 state = "Disconnected"; locked = 0; reason = ""; exit = ""; bypass = null;
             }

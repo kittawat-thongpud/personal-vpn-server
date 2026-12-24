@@ -30,9 +30,16 @@ class Sink:
         self.session = dll.WintunStartSession(self.device, 0x400000)
         if not self.session:
             raise c.WinError(c.get_last_error())
-        for addr,prefix in (("198.51.100.1","24"),("2001:db8:1::1","64")):
+        for addr,prefix in (("10.226.171.1","24"),("2001:db8:1::1","64")):
             subprocess.run(["powershell.exe","-NoProfile","-Command",
                 f"New-NetIPAddress -InterfaceAlias PvnLabSink -IPAddress {addr} -PrefixLength {prefix} -PolicyStore ActiveStore -ErrorAction Stop | Out-Null"],check=True)
+        # Use host routes in the active store. GitHub images may already
+        # have more specific IPv4 routes than the attached test subnet.
+        for target,hop in (("10.226.171.42/32","0.0.0.0"),("2001:db8:1::42/128","::")):
+            subprocess.run(["powershell.exe","-NoProfile","-Command",
+                f"New-NetRoute -DestinationPrefix {target} -NextHop {hop} -InterfaceAlias PvnLabSink -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null"],check=True)
+        subprocess.run(["powershell.exe","-NoProfile","-Command",
+            "Get-NetIPAddress -InterfaceAlias PvnLabSink | Select-Object AddressState,InterfaceIndex,IPAddress; Get-NetRoute -InterfaceAlias PvnLabSink | Format-Table InterfaceIndex,DestinationPrefix,NextHop"],check=True)
         self.seen = []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.capture,daemon=True)
@@ -57,7 +64,7 @@ class Sink:
                 addr,proto,pos = data[24:40],data[6],40
             else:
                 continue
-            if proto in (6,17) and str(ipaddress.ip_address(addr)) in ("198.51.100.42","2001:db8:1::42"):
+            if proto in (6,17) and str(ipaddress.ip_address(addr)) in ("10.226.171.42","2001:db8:1::42"):
                 self.seen.append((v,proto,int.from_bytes(data[pos+2:pos+4],"big")))
 
     def check(self, expected):

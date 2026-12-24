@@ -70,7 +70,6 @@ public static class Program
         }
         try
         {
-            TunLease.RecoverAbandoned();
             SystemProxyLease.RecoverAbandoned();
             var settings = Store.Load();
             if (arguments.Contains("--connect-hysteria"))
@@ -183,7 +182,7 @@ internal static partial class Tests
             {
                 if (Path.GetFileName(temp).StartsWith("personal-vpn-self-test-", StringComparison.Ordinal) && Path.GetDirectoryName(temp) == Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)) Directory.Delete(temp, true);
             }
-            _ = Backend.VerifyCore("xray.exe"); _ = Backend.VerifyCore("hysteria.exe"); passed.Add("bundled native core hashes");
+            _ = Backend.VerifyCore("sing-box.exe"); _ = Backend.VerifyCore("wintun.dll"); passed.Add("bundled native core hashes");
             Assert(!WindowsProxy.Matches(new ProxySnapshot(2, "other", "", ""), WindowsProxy.ForPort(17890)), "Foreign proxy must not be owned.");
             _ = WindowsProxy.Read(); passed.Add("WinINet native proxy query and ownership comparison");
             _ = Application.Current ?? new Application();
@@ -379,7 +378,9 @@ internal static partial class Tests
             {
                 listen = "127.0.0.1:" + port, tls = new { cert = certPath, key = keyPath }, auth = new { type = "password", password }
             }));
-            server = new OwnedCore(job, Backend.VerifyCore("hysteria.exe"), new[] { "server", "-c", serverConfig }, new SessionLog());
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") throw new InvalidOperationException("CI fixture required");
+            var fixture = Program.Option(args,"--fixture-server") ?? throw new InvalidOperationException("Missing CI gateway");
+            server = new OwnedCore(job, fixture, new[] { "server", "-c", serverConfig }, new SessionLog());
             await File.WriteAllTextAsync(Path.Combine(root, "hysteria.json"), JsonSerializer.Serialize(new
             {
                 server = "127.0.0.1:" + port, auth = password, tls = new { sni = "localhost", insecure = true, pinSHA256 = certificate.GetCertHashString(HashAlgorithmName.SHA256) }

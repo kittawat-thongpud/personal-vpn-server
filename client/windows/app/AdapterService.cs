@@ -22,6 +22,17 @@ public static class AdapterService
     private static readonly MainCallback main = ServiceMain;
     private static readonly ControlCallback control = HandleControl;
     private static IntPtr statusHandle;
+    private static readonly object Controls = new();
+    private static bool protectedSession;
+    internal static void Retain(bool retain)
+    {
+        lock (Controls)
+        {
+            if (retain && stop.WaitOne(0)) throw new InvalidOperationException("Service stopping");
+            protectedSession = retain;
+            if (!stop.WaitOne(0)) SetStatus(4);
+        }
+    }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void MainCallback(uint argc, IntPtr argv);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void ControlCallback(uint command);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct Entry
@@ -30,7 +41,7 @@ public static class AdapterService
     { public uint Type, State, Accepted, Exit, SpecificExit, Checkpoint, WaitHint; }
     private static void SetStatus(uint state, uint error = 0)
     {
-        var status = new Status { Type = 0x10, State = state, Accepted = state == 4 ? 5u : 0u, Exit = error, WaitHint = state is 2 or 3 ? 30000u : 0u };
+        var status = new Status { Type = 0x10, State = state, Accepted = state == 4 ? protectedSession ? 4u : 5u : 0u, Exit = error, WaitHint = state is 2 or 3 ? 30000u : 0u };
         SetServiceStatus(statusHandle, ref status);
     }
     public static int Run()
@@ -65,12 +76,22 @@ public static class AdapterService
             host.Disconnect().GetAwaiter().GetResult();
             adapter.Dispose(); adapter = null; SetStatus(1);
         }
-        catch { adapter?.Dispose(); SetStatus(1, 31); }
+        catch (Exception error)
+        {
+#if PEREGRINE_LAB
+            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"lab-errors.txt"), error.ToString());
+#endif
+            adapter?.Dispose(); SetStatus(1, error is Win32Exception ex ? (uint)ex.NativeErrorCode : 31);
+        }
     }
     private static void HandleControl(uint command)
     {
-        if (command is 1 or 5) { SetStatus(3); stop.Set(); }
-        else if (command == 4) SetStatus(4);
+        lock (Controls)
+        {
+            if (command == 1 && protectedSession) { SetStatus(4); return; }
+            if (command is 1 or 5) { SetStatus(3); stop.Set(); }
+            else if (command == 4) SetStatus(4);
+        }
     }
     public static uint InstallAndStart()
     {

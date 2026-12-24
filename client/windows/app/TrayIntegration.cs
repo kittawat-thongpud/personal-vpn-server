@@ -64,12 +64,13 @@ public sealed partial class MainWindow
         {
             case ConnectionAction.Cancel:
             case ConnectionAction.Disconnect:
+                bool pause = PrimaryConnectionAction() == ConnectionAction.Cancel;
                 stopBusy = true;
                 try
                 {
                     connectionRequest?.Cancel();
                     Refresh();
-                    await backend.StopAsync();
+                    if (pause) await backend.CancelAsync(); else await backend.StopAsync();
                 }
                 finally { stopBusy = false; Refresh(); }
                 break;

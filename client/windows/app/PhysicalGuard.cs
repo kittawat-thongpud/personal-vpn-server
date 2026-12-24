@@ -81,7 +81,7 @@ internal sealed class PhysicalGuard : IDisposable
         // Match the service SID in the ALE token, never every svchost.exe.
         // The self-relative DACL grants only FWP_ACTRL_MATCH_FILTER.
         var sid = (SecurityIdentifier)new NTAccount(@"NT SERVICE\Dnscache").Translate(typeof(SecurityIdentifier));
-        var descriptor = new RawSecurityDescriptor($"D:(A;;CC;;;{sid.Value})");
+        var descriptor = new RawSecurityDescriptor($"O:SYG:SYD:(A;;CC;;;{sid.Value})");
         byte[] bytes = new byte[descriptor.BinaryLength];
         descriptor.GetBinaryForm(bytes, 0);
         var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
@@ -129,7 +129,8 @@ internal sealed class PhysicalGuard : IDisposable
                 key = Guid.NewGuid(), name = sub.name, layer = layer, sublayer = sub.key,
                 conditionCount = (uint)conditions.Length, conditions = pin.AddrOfPinnedObject(), action = Block
             };
-            Check(FwpmFilterAdd0(engine, ref filter, 0, out _));
+            uint result = FwpmFilterAdd0(engine, ref filter, 0, out _);
+            if (result != 0) throw new Win32Exception(unchecked((int)result), $"WFP filter {Count+1} failed 0x{result:X8}");
             Count++;
         }
         finally { pin.Free(); }
