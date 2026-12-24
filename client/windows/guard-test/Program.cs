@@ -17,7 +17,8 @@ if (args is ["--proxy-guard", var token])
 }
 if (args is ["standard-owner"] or ["foreign-owner"])
 {
-    await OwnerChecks.Run(args[0]=="standard-owner");
+    try { await OwnerChecks.Run(args[0]=="standard-owner"); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
     return;
 }
 if (args is ["inventory"])

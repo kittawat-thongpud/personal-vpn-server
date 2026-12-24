@@ -9,10 +9,39 @@ internal static class OwnerChecks
 {
     private const string Pipe = "PersonalVpnService.Peregrine.1";
 
+    [System.Runtime.InteropServices.DllImport("userenv.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+    private static extern bool GetUserProfileDirectory(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token,
+        System.Text.StringBuilder path, ref uint size);
+
+    private static void InitializeProfile()
+    {
+        // Start-Process -Credential loads the correct HKCU but copies the
+        // parent runner's environment, including USERPROFILE and TEMP.
+        using var identity=WindowsIdentity.GetCurrent();
+        uint size=32768;
+        var home=new System.Text.StringBuilder((int)size);
+        if (!GetUserProfileDirectory(identity.AccessToken,home,ref size))
+            throw new System.ComponentModel.Win32Exception();
+        string profile=home.ToString();
+        if (!Path.IsPathFullyQualified(profile) || !Directory.Exists(profile))
+            throw new InvalidDataException("Local profile unavailable");
+        string local=Path.Combine(profile,"AppData","Local");
+        Environment.SetEnvironmentVariable("USERPROFILE",profile);
+        Environment.SetEnvironmentVariable("USERNAME",identity.Name.Split('\\')[^1]);
+        Environment.SetEnvironmentVariable("LOCALAPPDATA",local);
+        Environment.SetEnvironmentVariable("APPDATA",Path.Combine(profile,"AppData","Roaming"));
+        foreach (var name in new[]{"TMP","TEMP"})
+            Environment.SetEnvironmentVariable(name,Path.Combine(local,"Temp"));
+        if (!StringComparer.OrdinalIgnoreCase.Equals(Store.Root,Path.Combine(local,"PersonalVPN")))
+            throw new InvalidDataException("Storage must resolve inside the authenticated test user's local profile");
+        Console.WriteLine("Storage matches the standard token profile");
+    }
+
     internal static async Task Run(bool owner)
     {
         if (owner && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException("Owner fixture must have no administrative role");
+        if (owner) InitializeProfile();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = limit.Token;
         if (!owner)
