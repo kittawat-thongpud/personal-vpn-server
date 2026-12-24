@@ -201,6 +201,7 @@ public static class MobileValidation
             var tray = TrayValidation.Checks();
             foreach (string line in tray) Log(line);
             Assert(tray.Any(x=>x.StartsWith("native input: single-request")), "Native tray interaction missing");
+            NativeTrayValidation.CheckExplorer();
             return 0;
         }
         catch(Exception ex) { Log(ex.ToString()); return 1; }

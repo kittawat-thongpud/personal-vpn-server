@@ -15,11 +15,17 @@ internal static class NativeTrayValidation
     {
         var area = Forms.Screen.PrimaryScreen!.WorkingArea;
         using var outside = new Forms.Form { ShowInTaskbar = false, StartPosition = Forms.FormStartPosition.Manual,
-            Bounds = new Rectangle(area.Right - 200, area.Bottom - 150, 180, 110), Text = "Isolated tray test" };
+            FormBorderStyle = Forms.FormBorderStyle.None, TopMost = true, AutoScaleMode = Forms.AutoScaleMode.None,
+            Bounds = new Rectangle(area.Left + area.Width/2 - 120, area.Top + area.Height/2 - 80, 240, 160),
+            Text = "Isolated tray test" };
         outside.Show();
         // SetWindowPos is not overridden by STARTF_USESHOWWINDOW/SW_HIDE from
         // the headless launcher's startup info (the first ShowWindow can be).
-        if (!SetWindowPos(outside.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x53)) throw new Win32Exception();
+        ShowWindow(outside.Handle, 9);
+        if (!SetWindowPos(outside.Handle, new IntPtr(-1), area.Left + area.Width/2 - 120,
+            area.Top + area.Height/2 - 80, 240, 160, 0x40)) throw new Win32Exception();
+        outside.Activate();
+        outside.Update();
         var watch = Stopwatch.StartNew();
         using var timer = new Forms.Timer { Interval = 40 };
         int phase = 0; Exception? failure = null;
@@ -59,15 +65,24 @@ internal static class NativeTrayValidation
             // The genuine right-click supplies foreground activation, as a
             // shell tray callback does. Calling TrackPopupMenu from a hidden
             // background test process is not an equivalent interaction.
-            Point origin = outside.PointToScreen(new Point(40, 30));
-            if (!SetCursorPos(origin.X, origin.Y)) throw new Win32Exception();
             var ready = Stopwatch.StartNew();
-            // Flush the previous popup's WM_NULL/fade and this host's layout
-            // before deciding whether an input desktop is available.
-            while (GetAncestor(WindowFromPoint(origin), 2) != outside.Handle && ready.ElapsedMilliseconds < 1500)
-            { Forms.Application.DoEvents(); Thread.Sleep(15); }
-            if (GetAncestor(WindowFromPoint(origin), 2) != outside.Handle)
-                return false; // Explicitly reported as unavailable, never as an input-test pass.
+            // The first show can move/resize asynchronously. Re-read the client
+            // rectangle after pumping USER32, then verify the actual hit target.
+            Point origin;
+            IntPtr hit;
+            do
+            {
+                Forms.Application.DoEvents();
+                Thread.Sleep(30);
+                origin = outside.PointToScreen(new Point(outside.ClientSize.Width/2, outside.ClientSize.Height/2));
+                if (!SetCursorPos(origin.X, origin.Y)) throw new Win32Exception();
+                hit = GetAncestor(WindowFromPoint(Forms.Cursor.Position), 2);
+                if (hit == outside.Handle && Forms.Cursor.Position == origin) break;
+            } while (ready.ElapsedMilliseconds < 5000);
+            string evidence = $"case={dismissal} session={Process.GetCurrentProcess().SessionId} shell={FindWindow("Shell_TrayWnd",null)} target={outside.Handle} visible={IsWindowVisible(outside.Handle)} hit={hit} point={origin} cursor={Forms.Cursor.Position} area={area}";
+            if (hit!=outside.Handle || Forms.Cursor.Position!=origin)
+                throw new InvalidOperationException("No verified interactive input target. "+evidence);
+            TraceInput(evidence);
             watch.Restart(); timer.Start();
             Send(Mouse(8), Mouse(0x10));
             var deadline = Stopwatch.StartNew();
@@ -80,6 +95,102 @@ internal static class NativeTrayValidation
         if (phase != 2 || tray.PopupForTest.Tracking) throw new InvalidOperationException("Native popup closed before test input: " + dismissal + "; phase=" + phase + "; " + tray.PopupForTest.LastResult);
         return true;
     }
+#if PEREGRINE_LAB
+    internal static void CheckExplorer()
+    {
+        var state = new TrayState("Disconnected", "REALITY", "Proxy", false, false, false, false, "—", true, true,
+            Array.Empty<TrayProfile>(), false, "Ready to connect");
+        using var tray = new TrayHost(() => state, cmd => throw new InvalidOperationException("Unexpected " + cmd),
+            ex => throw ex);
+        if (tray.TooltipForTest.Length is 0 or >63) throw new InvalidOperationException("Invalid tooltip length");
+        var taskbar = FindWindow("Shell_TrayWnd",null);
+        if (taskbar==IntPtr.Zero) throw new InvalidOperationException("Explorer taskbar absent");
+        // Use UI Automation only for hit coordinates. The event entering the
+        // product must originate from Explorer, including the overflow case.
+        var expiry = Stopwatch.StartNew();
+        bool expanded=false;
+        Point? point=null;
+        while(point == null && expiry.ElapsedMilliseconds<8000)
+        {
+            Forms.Application.DoEvents();
+            Thread.Sleep(100);
+            Point? more=null;
+            foreach (var root in new[]{taskbar,FindWindow("TopLevelWindowForOverflowXamlIsland",null),FindWindow("NotifyIconOverflowWindow",null)})
+            {
+                if(root==IntPtr.Zero || !IsWindowVisible(root)) continue;
+                var parent = System.Windows.Automation.AutomationElement.FromHandle(root);
+                var nodes = parent.FindAll(System.Windows.Automation.TreeScope.Descendants,
+                    System.Windows.Automation.Condition.TrueCondition);
+                foreach(System.Windows.Automation.AutomationElement node in nodes)
+                {
+                    try
+                    {
+                        var item = node.Current;
+                        var rect=item.BoundingRectangle;
+                        if(item.IsOffscreen || rect.IsEmpty || rect.Width<4 || rect.Height<4) continue;
+                        var center=new Point((int)(rect.X+rect.Width/2),(int)(rect.Y+rect.Height/2));
+                        if(item.Name.StartsWith("Personal VPN · Disconnected",StringComparison.Ordinal))
+                        { point=center; break; }
+                        if(item.Name.Contains("hidden icons",StringComparison.OrdinalIgnoreCase) ||
+                            item.AutomationId=="SystemTrayIcon" && item.Name.Contains("overflow",StringComparison.OrdinalIgnoreCase))
+                            more=center;
+                    }
+                    catch (System.Windows.Automation.ElementNotAvailableException) { }
+                }
+                if(point!=null) break;
+            }
+            if(point==null && !expanded && more is Point arrow && expiry.ElapsedMilliseconds>1000)
+            {
+                if(!SetCursorPos(arrow.X,arrow.Y)) throw new Win32Exception();
+                Send(Mouse(2), Mouse(4));
+                expanded=true;
+            }
+        }
+        if(point is not Point origin) throw new InvalidOperationException("Notification icon not visible to Explorer UI Automation");
+        var watch = Stopwatch.StartNew();
+        int phase=0;
+        Exception? failure=null;
+        using var timer = new Forms.Timer { Interval=60 };
+        timer.Tick += (_,_) =>
+        {
+            try
+            {
+                if(watch.ElapsedMilliseconds>5000) throw new TimeoutException("Shell tray callback or dismissal");
+                if(phase==0 && tray.PopupForTest.Tracking)
+                {
+                    if(!SetCursorPos(12,12)) throw new Win32Exception();
+                    phase=1; watch.Restart();
+                }
+                else if(phase==1 && watch.ElapsedMilliseconds>250)
+                {
+                    if(!tray.PopupForTest.Tracking) throw new InvalidOperationException("Shell popup closed on pointer exit");
+                    phase=2;
+                    Send(Mouse(2),Mouse(4));
+                }
+                else if(phase==2 && !tray.PopupForTest.Tracking) phase=3;
+            }
+            catch(Exception ex) { failure=ex; timer.Stop(); tray.PopupForTest.Cancel(); }
+        };
+        if(!SetCursorPos(origin.X,origin.Y)) throw new Win32Exception();
+        timer.Start();
+        Send(Mouse(8),Mouse(0x10));
+        while(failure==null && phase<3) { Forms.Application.DoEvents(); Thread.Sleep(10); }
+        if(failure!=null) throw failure;
+        TraceInput($"Explorer NotifyIcon right-click, pointer exit and outside dismissal passed at {origin} expanded={expanded}");
+    }
+#endif
+    private static void TraceInput(string line)
+    {
+#if PEREGRINE_LAB
+        if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted")
+        {
+            var path = Program.Option(Environment.GetCommandLineArgs(),"--output");
+            if (path!=null) System.IO.File.AppendAllText(System.IO.Path.Combine(path,"results.txt"),line+Environment.NewLine);
+        }
+#endif
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr FindWindow(string className, string? name);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
     private static Input Mouse(uint flags) => new() { Type = 0, Data = new InputData { Mouse = new MouseInput { Flags = flags } } };
     private static Input Key(ushort key, bool up = false) => new() { Type = 1, Data = new InputData { Keyboard = new KeyboardInput { Key = key, Flags = up ? 2u : 0u } } };
     private static void Send(params Input[] events)

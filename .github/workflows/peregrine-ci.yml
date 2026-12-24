@@ -520,6 +520,13 @@ jobs:
           $hash = (Get-FileHash "$out/cores/sing-box.exe" -Algorithm SHA256).Hash
           dotnet publish client/windows/app -c Release -r win-x64 --no-self-contained -p:PeregrineLab=true -p:SingBoxHash=$hash -o "$out"
           if ($LASTEXITCODE) { throw 'WPF compile failed' }
+          $session = (Get-Process -Id $PID).SessionId
+          Write-Host "UI runner session=$session interactive=$([Environment]::UserInteractive)"
+          if ($session -gt 0 -and !(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session)) {
+            Start-Process -FilePath "$env:WINDIR/explorer.exe" -WindowStyle Hidden
+            Start-Sleep -Seconds 4
+          }
+          Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id,SessionId,ProcessName
           $p = Start-Process "$out/PersonalVPN.exe" -WorkingDirectory "$PWD" -ArgumentList '--peregrine-ui --output win-ui' -PassThru
           if (-not $p.WaitForExit(120000)) { throw 'WPF test timeout' }
           Get-Content win-ui/results.txt

@@ -97,6 +97,9 @@ public sealed class TrayHost : IDisposable
     }
     internal Forms.ContextMenuStrip MenuForTest => menu;
     internal NativeTrayMenu PopupForTest => popup;
+#if PEREGRINE_LAB
+    internal string TooltipForTest => icon.Text;
+#endif
     internal async Task OpenMenu(Point point)
     {
         if (disposed || popup.Tracking) return;

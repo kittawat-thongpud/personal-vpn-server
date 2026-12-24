@@ -262,3 +262,11 @@ The candidate also compares the complete compiled Android plan in memory when co
 - [P4-14 repair 1](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51687850442) on ce60a877a7cfb5f12ffa71f28028de68599d0fc2 passed in-place migration, reinstall and uninstall on both x86 and x64 (jobs 159778779281 and 159778779289). The first x64 job also reported a legacy service retaining image files.
 - [Android compile](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51688016691/job/159779350999) caught a malformed color expression and import. Repair 1 on 0344c29 compiled and passed the JVM suite.
 - [WPF UI](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51689203768/job/159783259012) on 4445be0 measured 15 states across two themes and three scales, then failed the tray capability assertion because the desktop-only build directory lacked the pinned runtime. Repair 1 publishes the UI lab next to the real verified Wintun and single-core build with its hash embedded. Keep native interaction mandatory.
+
+### P4-10 targeted native tray repair 2
+
+[Repair 1](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51689500846/job/159784277543) fixed runtime availability. The verified capability assertion passed, but the input fixture could not confirm its target HWND. The [unchanged check on the independent click fixture commit](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51689698379/job/159784907355) reproduced this.
+
+Repair 2 restores, centers and activates a borderless input host, waits for its post-layout client coordinates and checks the actual cursor and receiving HWND before SendInput. Record desktop session, shell and window identity. Exercise the actual Explorer icon using UI Automation geometry and native pointer events as well as the HMENU fixture. An inaccessible interactive shell remains a failure. Native 150% and 200% OS spot checks remain optional under the approved layout alternative.
+
+[Android UI repair 1](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51688387969/job/159781347851) passed the emulator suite on 0344c295bae35062c71c77470558488da5367625, including retained protection and explicit release after cancellation in Connecting and Verifying on both protocols.
