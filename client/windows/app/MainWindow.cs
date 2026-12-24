@@ -108,7 +108,7 @@ public sealed partial class MainWindow : Window
                     if (ReferenceEquals(connect, button)) button.Focus();
                 }));
         };
-        IsVisibleChanged += (_, _) => { if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized); };
+        IsVisibleChanged += (_, _) => { if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized && !(dirty && backend.Running) && backend.State is not ("Paused" or "ActionRequired" or "WaitingForNetwork" or "WaitingForInternet" or "CaptivePortal")); };
         Closed += (_, _) => latency.Dispose();
         Navigate("Home");
         if (!previewOnly) ContentRendered += async (_, _) =>
@@ -195,7 +195,7 @@ public sealed partial class MainWindow : Window
     private void Navigate(string target)
     {
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
-        CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles,settings.Protocol);
+        CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
         proxyChoice = tunChoice = null;
         page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
@@ -221,7 +221,7 @@ public sealed partial class MainWindow : Window
     {
         var body = PageRows(Auto, Star); var header = Stack();
         var tools = new Grid(); tools.ColumnDefinitions.Add(new ColumnDefinition()); tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        tools.Children.Add(Action("+  Import profile", Import)); var refresh = Action("↻", () => latency.Refresh()); refresh.ToolTip = "Refresh latency for all profiles"; refresh.MinWidth = 44; Grid.SetColumn(refresh,1); tools.Children.Add(refresh); header.Children.Add(tools);
+        tools.Children.Add(Action("+  Import profile", Import)); var refresh = Action("↻", () => latency.Refresh()); refresh.ToolTip = "Refresh selected endpoint latency"; refresh.MinWidth = 44; Grid.SetColumn(refresh,1); tools.Children.Add(refresh); header.Children.Add(tools);
         header.Children.Add(Text("Import a device profile folder. Credentials stay encrypted on this Windows account.", 12, "#9BAECD")); Put(body, header, 0);
         var list = Stack();
         foreach (var profile in settings.Profiles.ToArray())
@@ -289,7 +289,7 @@ public sealed partial class MainWindow : Window
         if (exitRequest?.WaitOne(0) == true) { _ = QuitApplication(); return; }
         if (showRequest?.WaitOne(0) == true) { RestoreFromTray(); return; }
         tray?.Update(); RefreshCaptureChoices();
-        if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized);
+        if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized && !(dirty && backend.Running) && backend.State is not ("Paused" or "ActionRequired" or "WaitingForNetwork" or "WaitingForInternet" or "CaptivePortal"));
         foreach (var label in latencyLabels) { var measured = latency.Get(label.Target); label.Text.Text = measured.Label; label.Text.ToolTip = measured.Detail; }
         if ((!IsVisible || WindowState == WindowState.Minimized) && !previewOnly) return;
         var action = previewConnection?.Action ?? PrimaryConnectionAction();

@@ -199,8 +199,11 @@ class MainActivity : ComponentActivity() {
             val config by Repository.config.collectAsStateWithLifecycle()
             val state by Repository.state.collectAsStateWithLifecycle()
             val latencyResults by latency.results.collectAsStateWithLifecycle()
-            LaunchedEffect(config.profiles,config.protocol) { latency.profiles(config.profiles,config.protocol) }
             val dirty = remember(config, state.active, state.appliedConfig) { state.active && config.fingerprint() != state.appliedConfig }
+            val measure = !dirty && state.status.replace(" ","") !in setOf("Paused","ActionRequired","Waitingfornetwork","WaitingForNetwork","WaitingForInternet","CaptivePortal")
+            LaunchedEffect(config.profiles,config.selected,config.protocol,measure) {
+                latency.profiles(listOfNotNull(config.profiles.firstOrNull { measure && it.id == config.selected }),config.protocol)
+            }
             var page by remember { mutableStateOf("Home") }
             var latencyDetail by remember { mutableStateOf<String?>(null) }
             var pasted by remember { mutableStateOf(false) }

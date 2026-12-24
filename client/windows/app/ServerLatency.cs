@@ -47,7 +47,7 @@ internal sealed class ServerLatency : IDisposable
     public void Profiles(IEnumerable<ServerProfile> profiles, string protocol)
     {
         var next = profiles.Select(x => LatencyTarget.From(x,protocol)).OfType<LatencyTarget>().Distinct().ToArray();
-        if (!next.SequenceEqual(targets)) due = DateTime.MinValue;
+        if (!next.SequenceEqual(targets)) { Tick(false); due = DateTime.MinValue; }
         targets = next;
         foreach (string key in cache.Keys.Where(x => targets.All(t => t.Key != x)).ToArray()) cache.Remove(key);
     }
@@ -65,7 +65,7 @@ internal sealed class ServerLatency : IDisposable
     }
     public void Refresh(bool force = true, LatencyTarget? only = null)
     {
-        if (foreground == null) return;
+        if (foreground == null || targets.Length != 1 || (only != null && only != targets[0])) return;
         NetworkInterface[] links;
         try { links = NetworkInterface.GetAllNetworkInterfaces().Where(x => x.OperationalStatus == OperationalStatus.Up && x.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 &&
             !(x.Name + " " + x.Description).Contains("VPN", StringComparison.OrdinalIgnoreCase) && !(x.Name + " " + x.Description).Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) && !(x.Name + " " + x.Description).Contains("Tailscale", StringComparison.OrdinalIgnoreCase) &&

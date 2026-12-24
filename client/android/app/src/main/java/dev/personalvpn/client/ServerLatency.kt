@@ -65,6 +65,7 @@ internal class ServerLatency(context: Context) {
     }
     fun refresh(force: Boolean=true,only: LatencyTarget?=null) {
         val owner=scope ?: return
+        if (targets.size!=1 || (only!=null && only!=targets.single())) return
         val network=physical();val key=networkKey(network)
         if(key!=lastNetwork) {
             lastNetwork=key;running.values.toList().forEach { it.cancel() };running.clear()
