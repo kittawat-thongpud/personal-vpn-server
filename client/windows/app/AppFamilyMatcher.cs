@@ -82,7 +82,7 @@ internal sealed class AppFamilyMatcher
                     Environment.SpecialFolder.UserProfile,Environment.SpecialFolder.LocalApplicationData}
                     .Any(f=>Paths.Equals(folder,Environment.GetFolderPath(f))))
                 throw new InvalidOperationException("Select a dedicated local installation directory.");
-            var options=new EnumerationOptions{RecurseSubdirectories=true, IgnoreInaccessible=false,AttributesToSkip=FileAttributes.ReparsePoint};
+            var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true, IgnoreInaccessible=false,AttributesToSkip=FileAttributes.ReparsePoint};
             foreach(string image in Directory.EnumerateFiles(folder,"*.exe",options).OrderBy(p=>p,Paths)) Add(root,image);
         }
         var matcher=new AppFamilyMatcher();
