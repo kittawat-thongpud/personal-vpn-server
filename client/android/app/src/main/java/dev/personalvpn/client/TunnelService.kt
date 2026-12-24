@@ -88,7 +88,7 @@ class TunnelService : VpnService() {
         // Equivalent edits may have different UI fingerprints. Never infer
         // equality from the number of rules or the selected server ID.
         val endpoint = InetAddresses.parseNumericAddress(config.selectedProfile().endpoint(config.protocol)).hostAddress!!
-        val candidate = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,link.links.dns)
+        val candidate = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,link.links.dns,link.links.localPrefixes)
         return runningPlan.contentEquals(planDigest(candidate))
     }
     @Volatile private var tun: ParcelFileDescriptor? = null
@@ -247,7 +247,7 @@ class TunnelService : VpnService() {
                     prepareCapture(config)
                     val host = config.selectedProfile().endpoint(config.protocol)
                     val link = networkEpoch.physical
-                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty())
+                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty(),link?.links?.localPrefixes.orEmpty())
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
                     corePath = link?.choice?.path
                     corePlan = planDigest(content)
@@ -391,7 +391,7 @@ class TunnelService : VpnService() {
                                 Repository.log("INFO","backend.endpoint","generation="+epoch.generation+" endpoint_dns=skipped")
                                 val resolved=resolveEndpoint(physical.network,config.selectedProfile().endpoint(config.protocol))
                                 checkEpoch(epoch)
-                                val content = EngineConfig.compile(config, resolved.hostAddress!!, Repository.instrumentedCertificate != null,physical.links.dns)
+                                val content = EngineConfig.compile(config, resolved.hostAddress!!, Repository.instrumentedCertificate != null,physical.links.dns,physical.links.localPrefixes)
                                 phase = "core_start"
                                 measurePhase(epoch, attempt, "transport_start") {
                                     Personalvpn.check(content)
@@ -700,6 +700,7 @@ class TunnelService : VpnService() {
         }
     }
     @Synchronized private fun closeCapture() {
+        RecentTunnelApps.clear()
         val previous = tun; tun = null; previouslyExcluded = emptyMap(); bypassHistory = emptyMap()
         val started = SystemClock.elapsedRealtime()
         val released = runCatching { previous?.close() }.onFailure { Repository.log("WARN", "capture.close_failed", it.javaClass.simpleName) }
@@ -821,6 +822,7 @@ class TunnelService : VpnService() {
             AppOwnership.resolve(uid, if (uid >= 0) packageManager.getPackagesForUid(uid)?.toList().orEmpty() else emptyList())
         } catch (error: Exception) { AppOwnership.resolve(-1, emptyList(), error.javaClass.simpleName) }
         if (appRulesEnabled) ownerNotices.next(owner, SystemClock.elapsedRealtime())?.let { (code, detail) -> Repository.log(if (owner.unresolved) "WARN" else "INFO", code, detail) }
+        RecentTunnelApps.observe(owner.packages.toList())
         return JSONObject().put("uid", owner.uid).put("packages", JSONArray(owner.packages)).toString()
     }
     private fun defaultInterface(): String {

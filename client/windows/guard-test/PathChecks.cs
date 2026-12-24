@@ -53,6 +53,18 @@ internal static class PathChecks
         Need(normal,"example.test","direct-dns");
         if (!normal["servers"]!.AsArray().Any(x=>(string?)x!["server"]=="100.100.100.100" &&
             (string?)x["bind_interface"]=="Tailscale")) throw new InvalidDataException("Unbound MagicDNS");
+        config.MeshDirect=false;
+        Compile(1);
+        config.MeshDirect=true;
+        config.LanDirect=false;
+        Compile(2);
+        config.LanDirect=true;
+        config.DnsShield=true;
+        var shield=Compile(0);
+        Need(shield,"ads.doubleclick.net","REFUSED");
+        Need(shield,"example.test","remote-dns");
+        if(policy.Entries.Count!=1 || shield["servers"]!.AsArray().Count!=1) throw new InvalidDataException("Shield bypassed policy");
+        config.DnsShield=false;
         mesh=8;
         Need(Compile(2),"box.ts.net","REFUSED");
         policy.Entries.Add(new() { Kind="Domain", Value="private.lan", Action="Tunnel" });

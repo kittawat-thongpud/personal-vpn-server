@@ -61,6 +61,9 @@ public sealed class Settings
     public string Traffic { get; set; } = "Global";
     public string CaptureMode { get; set; } = "Proxy";
     public bool ChainReality { get; set; }
+    public bool LanDirect { get; set; } = true;
+    public bool MeshDirect { get; set; } = true;
+    public bool DnsShield { get; set; }
     public bool AllowIpv6Dns { get; set; }
     public bool SystemProxy { get; set; } = true;
     public int UpstreamPort { get; set; } = PeregrineSpec.UPSTREAM_PORT;

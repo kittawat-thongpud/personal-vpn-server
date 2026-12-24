@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
             val state by Repository.state.collectAsStateWithLifecycle()
             val latencyResults by latency.results.collectAsStateWithLifecycle()
             val dirty = remember(config, state.active, state.appliedConfig) { state.active && config.fingerprint() != state.appliedConfig }
-            val measure = !dirty && state.status.replace(" ","") !in setOf("Paused","ActionRequired","Waitingfornetwork","WaitingForNetwork","WaitingForInternet","CaptivePortal")
+            val measure = !dirty && state.status=="Connected"
             LaunchedEffect(config.profiles,config.selected,config.protocol,measure) {
                 latency.profiles(listOfNotNull(config.profiles.firstOrNull { measure && it.id == config.selected }),config.protocol)
             }
@@ -237,6 +237,17 @@ class MainActivity : ComponentActivity() {
                                     SettingsRow("Background reliability", "Battery, background access and last process exit") { reviewBackground(show=true) }
                                     SettingsRow("Android VPN settings", "Always-on and block connections without VPN") { openBackgroundSetting(SettingsTarget.Vpn) }
                                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) SettingsRow("Enable notifications", "Required to see current speed in the notification drawer") { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                                    Text("ROUTING PRESETS",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                        Text("LAN Direct",Modifier.weight(1f))
+                                        Switch(config.lanDirect,{ save(config.copy(lanDirect=it)) })
+                                    }
+                                    Text("Allow private subnets attached to this link after explicit rules. Android allows one active VPN per user.",fontSize=12.sp)
+                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                        Text("DNS Shield",Modifier.weight(1f))
+                                        Switch(config.dnsShield,{ save(config.copy(dnsShield=it)) })
+                                    }
+                                    Text("Refuse DoubleClick, Google Syndication, Analytics and App Measurement in captured DNS. Bypass stays inside TUN.",fontSize=12.sp)
                                     Row(verticalAlignment = Alignment.CenterVertically) { Text("IPv6 DNS", Modifier.weight(1f)); Switch(config.ipv6Dns, { save(config.copy(ipv6Dns = it)) }) }
                                     Text("Enable IPv6 DNS only with working VPS IPv6.\nAndroid allows one VPN per user/profile.\nPersonal VPN ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Color(0xFF9CAEC8))
                                 }
@@ -246,14 +257,14 @@ class MainActivity : ComponentActivity() {
                                         OutlinedButton(onClick = { pasted = true }) { Text("Paste links") }
                                         TextButton(onClick = { editing = Profile() }) { Text("Add") }
                                     }
-                                    TextButton(onClick={latency.refresh()},modifier=Modifier.fillMaxWidth()) { Text("Refresh latency")
+                                    TextButton(onClick={latency.refresh()},enabled=measure,modifier=Modifier.fillMaxWidth()) { Text("Refresh latency")
                                     }
                                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) { items(config.profiles, key = { it.id }) { profile ->
                                         Card(onClick = { save(config.copy(selected = profile.id)) }, modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(14.dp)) {
                                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                                     Text("${flag(profile.country)}  ${profile.name}${if(profile.id==config.selected) "  ✓" else ""}",Modifier.weight(1f),fontWeight=FontWeight.Medium,maxLines=2)
-                                                    val measured=profile.latencyTarget(config.protocol)?.let { latencyResults[it.key] }?:LatencyResult()
+                                                    val measured=if(measure) profile.latencyTarget(config.protocol)?.let { latencyResults[it.key] }?:LatencyResult() else LatencyResult()
                                                     TextButton(onClick={latencyDetail=measured.detail},modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
                                                 }
                                                 Row { TextButton(onClick = { editing = profile }) { Text("Configure") }; TextButton(onClick = { if (profile.id == config.selected && state.active) message = "Disconnect before deleting the active server." else save(config.copy(profiles = config.profiles.filterNot { it.id == profile.id }, selected = config.selected.takeUnless { it == profile.id })) }) { Text("Delete") } }
@@ -308,7 +319,7 @@ class MainActivity : ComponentActivity() {
     var expanded by remember { mutableStateOf(false) }
     var latencyInfo by remember { mutableStateOf(false) }
     val profile=config.profiles.find { it.id==config.selected }
-    val target=profile?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
+    val target=profile?.takeIf { !dirty && state.status=="Connected" }?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<500.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
         Column((if(compact)Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {

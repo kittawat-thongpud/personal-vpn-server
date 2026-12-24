@@ -79,9 +79,9 @@ internal sealed class LocalPaths
     internal LinkPath[] Exclusions(Settings settings, TunnelException[] apps, TunnelException[] sites)
     {
         // Per-app selection and domain enforcement require the full TUN.
-        if (settings.CaptureMode!="TUN" || settings.Apps.Mode=="Block" || settings.Sites?.Mode=="Block" ||
+        if (settings.DnsShield || settings.CaptureMode!="TUN" || settings.Apps.Mode=="Block" || settings.Sites?.Mode=="Block" ||
             apps.Length!=0 || sites.Any(x=>x.Action!="Bypass")) return [];
-        return links.Where(x=>x.Prefix!=null && Active(x))
+        return links.Where(x=>x.Prefix!=null && Active(x) && (x.Kind=="lan" ? settings.LanDirect : settings.MeshDirect))
             .DistinctBy(x=>x.Prefix).ToArray();
     }
 

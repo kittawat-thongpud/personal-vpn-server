@@ -113,9 +113,43 @@ public sealed partial class MainWindow
         var appTunnel = SettingsRow("App Tunnel", settings.CaptureMode == "Proxy" ? "Unavailable in Proxy · requires TUN mode" : "Executable exceptions · App rules win", "AppTunnel");
         appTunnel.Name = "AppTunnelSettings"; appTunnel.IsEnabled = settings.CaptureMode == "TUN" && CaptureCapabilities.TunAvailable; rows.Children.Add(appTunnel);
         rows.Children.Add(SettingsRow("Site Tunnel", "Domain / IP exceptions · " + ModeName(settings.Sites!.Mode), "SiteTunnel"));
-        rows.Children.Add(SettingsRow("Backend logs", "Connection events", "Diagnostics")); Put(body, rows, 1);
-        Put(body, Text("PERSONAL VPN  " + ClientVersion.Current + "\nProxy / TUN · Administrator", 11, "#8395B2"), 2); return body;
+        rows.Children.Add(SettingsRow("Backend logs", "Connection events", "Diagnostics"));
+        rows.Children.Add(Action("Routing presets",RoutingPresets));
+        Put(body,WidgetScroll(rows),1);
+        Put(body, Text("PERSONAL VPN  " + ClientVersion.Current + "\nProxy / TUN · Windows service", 11, "#8395B2"), 2); return body;
     }
+    private void RoutingPresets()
+    {
+        var items=Stack();
+        void Option(string label,string hint,bool value,Action<bool> save,bool enabled=true)
+        {
+            var button=Action((value?"On   ":"Off   ")+label,()=>{
+                save(!value); Changed(); CloseSheet(); RoutingPresets();
+            });
+            button.IsEnabled=enabled;
+            items.Children.Add(button);
+            items.Children.Add(Text(hint,12,"#BCCFEA"));
+        }
+        bool tun=settings.CaptureMode=="TUN";
+        Option("LAN Direct","Allow verified on-link private subnets in TUN.",settings.LanDirect,x=>settings.LanDirect=x,tun);
+        Option("ZeroTier / Tailscale","Use existing mesh routes and available MagicDNS. Routes owned by other apps are unchanged.",settings.MeshDirect,x=>settings.MeshDirect=x,tun);
+        Option("DNS Shield","Refuse DoubleClick, Google Syndication, Analytics and App Measurement on captured DNS. This disables route exclusions and local DNS.",settings.DnsShield,x=>settings.DnsShield=x,tun);
+        var game=Action("Game Direct · choose app",()=>{
+            var choose=new Microsoft.Win32.OpenFileDialog { Filter="Application (*.exe)|*.exe", CheckFileExists=true };
+            if(choose.ShowDialog(this)!=true) return;
+            if(settings.Apps.Mode is "Disabled" or "Block" ||
+                settings.Apps.Entries.Any(e=>AppFamilyMatcher.Paths.Equals(e.Value,choose.FileName) ||
+                    (e.IncludeFamily && choose.FileName.StartsWith(System.IO.Path.GetDirectoryName(e.Value)+"\\",StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidOperationException("Enable App Tunnel and review existing rules before using Game Direct.");
+            var next=settings.Snapshot();
+            next.Apps.Entries.Add(new TunnelException { Kind="App", Value=choose.FileName, Action="Bypass" });
+            next.Validate(); settings=next; Changed(); CloseSheet(); Navigate("AppTunnel");
+        });
+        game.IsEnabled=tun; items.Children.Add(game);
+        items.Children.Add(Text("Bypass uses policy_direct. Existing app rules and stronger restrictions take precedence. Reconnect to apply changes.",12,"#BCCFEA"));
+        ShowSheet("Routing presets",WidgetScroll(items));
+    }
+
     private Button SettingsRow(string title, string description, string target)
     {
         var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) }); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });

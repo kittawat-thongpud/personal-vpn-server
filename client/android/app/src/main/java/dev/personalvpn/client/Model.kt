@@ -35,11 +35,11 @@ data class Profile(val id: String = UUID.randomUUID().toString(), val name: Stri
     fun endpoint(protocol: String): String = if (protocol == "REALITY") JSONObject(reality!!).getString("server") else JSONObject(hysteria!!).getString("server")
     companion object { fun parse(o: JSONObject) = Profile(o.getString("id"), o.getString("name"), o.optString("country", "JP"), o.optString("reality").takeIf { it.isNotBlank() && it != "null" }, o.optString("hysteria").takeIf { it.isNotBlank() && it != "null" }) }
 }
-data class Config(val profiles: List<Profile> = emptyList(), val selected: String? = null, val protocol: String = "Hysteria 2", val apps: Policy = Policy(), val sites: Policy = Policy(Action.Tunnel), val ipv6Dns: Boolean = false, val dnsShield: Boolean = false) {
+data class Config(val profiles: List<Profile> = emptyList(), val selected: String? = null, val protocol: String = "Hysteria 2", val apps: Policy = Policy(), val sites: Policy = Policy(Action.Tunnel), val ipv6Dns: Boolean = false, val dnsShield: Boolean = false, val lanDirect:Boolean=false) {
     fun fingerprint(): String = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(json().toString().toByteArray(Charsets.UTF_8)))
     fun selectedProfile() = profiles.find { it.id == selected } ?: error("Import and select a server profile first.")
-    fun json() = JSONObject().put("profiles", JSONArray(profiles.map { it.json() })).put("selected", selected).put("protocol", protocol).put("apps", apps.json()).put("sites", sites.json()).put("ipv6Dns", ipv6Dns).put("dnsShield",dnsShield)
-    companion object { fun parse(text: String): Config { val o = JSONObject(text); return Config(o.optJSONArray("profiles").objects().map(Profile::parse), o.optString("selected").takeIf { it.isNotBlank() && it != "null" }, o.optString("protocol", "Hysteria 2"), Policy.parse(o.optJSONObject("apps")), Policy.parse(o.optJSONObject("sites")), o.optBoolean("ipv6Dns"),o.optBoolean("dnsShield")) } }
+    fun json() = JSONObject().put("profiles", JSONArray(profiles.map { it.json() })).put("selected", selected).put("protocol", protocol).put("apps", apps.json()).put("sites", sites.json()).put("ipv6Dns", ipv6Dns).put("dnsShield",dnsShield).put("lanDirect",lanDirect)
+    companion object { fun parse(text: String): Config { val o = JSONObject(text); return Config(o.optJSONArray("profiles").objects().map(Profile::parse), o.optString("selected").takeIf { it.isNotBlank() && it != "null" }, o.optString("protocol", "Hysteria 2"), Policy.parse(o.optJSONObject("apps")), Policy.parse(o.optJSONObject("sites")), o.optBoolean("ipv6Dns"),o.optBoolean("dnsShield"),o.optBoolean("lanDirect")) } }
 }
 fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
@@ -145,7 +145,7 @@ object EngineConfig {
         }
         return out
     }
-    fun compile(config: Config, resolvedServer: String, fixtureDns: Boolean = false, linkDns: List<String> = emptyList()): String {
+    fun compile(config: Config, resolvedServer: String, fixtureDns: Boolean = false, linkDns: List<String> = emptyList(), localPrefixes:List<String> = emptyList()): String {
         validate(config)
         val rules = JSONArray().put(JSONObject().put("action", "sniff")).put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         // The app's health/control traffic cannot be overridden by user rules.
@@ -167,6 +167,10 @@ object EngineConfig {
             }
         }.sortedByDescending { it.third }
         val split = SplitDns(config,apps,if (fixtureDns) emptyList() else linkDns)
+        if(config.dnsShield) {
+            for(domain in listOf("doubleclick.net","googlesyndication.com","google-analytics.com","app-measurement.com"))
+                split.add(domain,Action.Block)
+        }
         for (tier in listOf(setOf(Action.Block),setOf(Action.TunnelOnly),setOf(Action.Tunnel, Action.Bypass))) {
             if (Action.Tunnel in tier) split.protectHealthNames(fixtureDns)
             apps.filter { it.action in tier }.forEach { rules.put(rule(it,"package_name")) }
@@ -178,6 +182,12 @@ object EngineConfig {
             }
         }
         val fallback = if (config.apps.mode != Action.Disabled) config.apps.mode else if (config.sites.mode != Action.Disabled) config.sites.mode else Action.Tunnel
+        // Only verified on-link networks of the selected physical path,
+        // after all explicit rules and never ahead of a default deny.
+        if(config.lanDirect && localPrefixes.isNotEmpty() && fallback!=Action.Block &&
+            config.sites.mode!=Action.Block && sites.none { it.kind=="Domain" && it.action!=Action.Bypass }) {
+            rules.put(JSONObject().put("ip_cidr",JSONArray(localPrefixes)).put("action","route").put("outbound","direct"))
+        }
         if (fallback == Action.Block) rules.put(JSONObject().put("action", "reject"))
         val dns = JSONObject().put("servers", JSONArray().put(JSONObject().put("type", "https").put("tag", "remote").put("server", "1.1.1.1").put("path", "/dns-query").put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com")).put("detour", "tunnel"))).put("strategy", if (config.ipv6Dns) "prefer_ipv4" else "ipv4_only").put("reverse_mapping", true)
         split.applyTo(dns,fallback)

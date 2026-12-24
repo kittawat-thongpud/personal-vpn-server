@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PolicyTest {
+    @Test fun recentAppsAreBoundedAndSessionLocal() {
+        RecentTunnelApps.clear()
+        RecentTunnelApps.observe((0..300).map { "app.$it" }, 10L)
+        assertEquals(256, RecentTunnelApps.snapshot(20L).size)
+        assertFalse("app.0" in RecentTunnelApps.snapshot(20L))
+        assertTrue(RecentTunnelApps.snapshot(900011L).isEmpty())
+        RecentTunnelApps.clear()
+        assertTrue(RecentTunnelApps.snapshot(20L).isEmpty())
+    }
+    @Test fun routingPresetsRespectExplicitDeniesAndFallBackToCapture() {
+        val p=profile()
+        val group=Rule("10.1.1.1,10.1.1.2",Action.Block,"IP","Protected")
+        val config=Config(listOf(p),p.id,sites=Policy(Action.Tunnel,listOf(group)),lanDirect=true,dnsShield=true)
+        assertEquals(config,Config.parse(config.json().toString()))
+        fun compiled(c:Config)=JSONObject(EngineConfig.compile(c,"192.0.2.1",localPrefixes=listOf("10.1.1.0/24")))
+        fun routes(c:Config)=compiled(c).getJSONObject("route").getJSONArray("rules").objects().filter { it.has("ip_cidr") }
+        val rules=routes(config)
+        assertEquals(2,rules.size)
+        assertEquals("reject",rules.first().getString("action"))
+        assertEquals("direct",rules.last().getString("outbound"))
+        assertEquals(listOf("10.1.1.0/24"),rules.last().getJSONArray("ip_cidr").strings())
+        assertEquals(1,routes(config.copy(lanDirect=false)).size)
+        assertEquals(1,routes(config.copy(apps=Policy(Action.Block))).size)
+        val denies=compiled(config).getJSONObject("dns").getJSONArray("rules").objects()
+        assertEquals(4,denies.count { it.optString("rcode")=="REFUSED" && it.has("domain_suffix") })
+    }
     @Test fun namedGroupsCompileAllMembersAndPreserveLegacySettings() {
         val p=profile()
         val groups=Policy(Action.Tunnel,listOf(Rule("2.2.2.*,10.46.136.6,2.2.2.2",Action.Bypass,"IP","Private lab"),Rule("www.google.com,www.youtube.com",Action.Block,"Domain","Web services")))

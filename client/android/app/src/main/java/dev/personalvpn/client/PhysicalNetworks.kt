@@ -3,7 +3,7 @@ package dev.personalvpn.client
 import android.net.*
 import java.net.InetAddress
 
-internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int, val hasDefaultRoute:Boolean)
+internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int, val hasDefaultRoute:Boolean, val localPrefixes:List<String> = emptyList())
 internal data class PhysicalNetwork(val network: Network, val capabilities: NetworkCapabilities,
     val links: PhysicalLink, val choice: NetworkChoice)
 internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null) {
@@ -37,7 +37,21 @@ internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> 
     }
     @Synchronized override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
         val entry = entries[network] ?: return
-        entry.links = PhysicalLink(linkProperties.interfaceName.orEmpty(), linkProperties.linkAddresses.map { it.toString() }, linkProperties.dnsServers.mapNotNull { it.hostAddress }, linkProperties.routes.map { it.toString() }, linkProperties.mtu, linkProperties.routes.any { it.isDefaultRoute })
+        entry.links = PhysicalLink(linkProperties.interfaceName.orEmpty(), linkProperties.linkAddresses.map { it.toString() }, linkProperties.dnsServers.mapNotNull { it.hostAddress }, linkProperties.routes.map { it.toString() }, linkProperties.mtu, linkProperties.routes.any { it.isDefaultRoute },
+            linkProperties.routes.filter { route ->
+                val destination=route.destination
+                val raw=destination.address.address
+                val ipv4=raw.size==4 && destination.address.isSiteLocalAddress &&
+                    destination.prefixLength>=when (raw[0].toInt() and 255) { 10->8; 172->12; else->16 }
+                val ipv6=raw.size==16 && (raw[0].toInt() and 254)==252 && destination.prefixLength>=7
+                route.gateway?.isAnyLocalAddress!=false && (ipv4 || ipv6) &&
+                    linkProperties.linkAddresses.any { link ->
+                        val bytes=link.address.address
+                        bytes.size==raw.size && link.prefixLength==destination.prefixLength &&
+                            (0 until link.prefixLength).all { bit ->
+                                ((bytes[bit/8].toInt() xor raw[bit/8].toInt()) and (128 shr (bit%8)))==0
+                            } }
+            }.map { it.destination.toString() }.distinct().sorted())
         publish()
     }
     private fun publish() {

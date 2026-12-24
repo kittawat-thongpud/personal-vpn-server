@@ -74,7 +74,7 @@ internal static class PeregrinePlan
         var apps = tun && s.Apps.Mode != "Disabled" ? s.Apps.Entries.ToArray() : Array.Empty<TunnelException>();
         string fallback = tun && s.Apps.Mode != "Disabled" ? s.Apps.Mode : s.Sites.Mode == "Disabled" ? "Tunnel" : s.Sites.Mode;
         JsonObject inbound;
-        bool canSplit = apps.All(e=>e.Action=="Bypass");
+        bool canSplit = !s.DnsShield && apps.All(e=>e.Action=="Bypass");
         policyDirect = fallback=="Bypass" || apps.Concat(sites).Any(e=>e.Action=="Bypass");
         excluded=paths.Exclusions(s,apps,sites);
         if (tun)
@@ -127,6 +127,13 @@ internal static class PeregrinePlan
             rules.Add(rule);
             if (e.Kind=="Domain") DnsRule(target,e.Action);
         }
+        if(s.DnsShield)
+        {
+            // Apply before explicit direct exceptions. DNS-only. Do not
+            // redirect protected DNS to a new provider or edit site groups.
+            foreach(var name in new[]{"doubleclick.net","googlesyndication.com","google-analytics.com","app-measurement.com"})
+                DnsRule(name,"Block");
+        }
         // A comma-separated group has no single specificity score. Compare
         // individual normalized targets inside each security tier.
         var destinations=sites.SelectMany(e=>SiteTargets.Parse(e.Kind,e.Value)
@@ -136,6 +143,12 @@ internal static class PeregrinePlan
         {
             foreach (var e in apps.Where(e=>tier.Contains(e.Action))) AddRule(e,TunPlan.PathPattern(e.Value));
             foreach (var hit in destinations.Where(t=>tier.Contains(t.Entry.Action))) AddRule(hit.Entry,hit.Target);
+        }
+        if(excluded.Length!=0 && canSplit)
+        {
+            if(excluded.Any(x=>x.Kind=="tailscale")) DnsRule("ts.net","Bypass");
+            if(excluded.Any(x=>x.Kind=="lan"))
+                foreach(var name in new[]{"lan","local"}) DnsRule(name,"Bypass");
         }
         string defaultDns="remote-dns";
         if (fallback=="Bypass" && canSplit)

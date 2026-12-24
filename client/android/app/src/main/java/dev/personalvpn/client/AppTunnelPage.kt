@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.sp
     var refresh by remember { mutableIntStateOf(0) }
     val catalog by produceState(InstalledApps.peek(), refresh) { value = InstalledApps.load(context, refresh > 0) }
     var search by rememberSaveable { mutableStateOf("") }
-    var showSystem by rememberSaveable { mutableStateOf(false) }
+    var actionFilter by rememberSaveable { mutableStateOf<Action?>(null) }
+    var category by rememberSaveable { mutableStateOf("All apps") }
+    val recent = remember(category,refresh,catalog) { RecentTunnelApps.snapshot() }
     var exceptionsOnly by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var action by rememberSaveable { mutableStateOf(Action.Bypass) }
@@ -61,9 +63,15 @@ import androidx.compose.ui.unit.sp
         val known = catalog.apps.flatMap { it.packages }.toSet()
         catalog.apps + policy.rules.filter { it.target !in known }.map { InstalledApp(it.target, it.target, false, false) }
     }
-    val shown = remember(apps, showSystem, exceptionsOnly, search, rules) {
-        apps.filter { app -> (showSystem || !app.system || app.packages.any(rules::containsKey)) &&
-            (!exceptionsOnly || app.packages.any(rules::containsKey)) && app.matches(search) }
+    val shown = remember(apps, category, recent, exceptionsOnly, search, rules, actionFilter) {
+        apps.filter { app -> (when(category) {
+            "User apps" -> !app.system
+            "System apps" -> app.system
+            "Recent" -> app.packages.any(recent::contains)
+            else -> true
+        }) &&
+            (!exceptionsOnly || app.packages.any(rules::containsKey)) && app.matches(search) &&
+            (actionFilter==null || app.effective(rules)?.action==actionFilter) }
     }
     val duplicateNames = remember(apps) { apps.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
     val checked = selected.toSet()
@@ -79,13 +87,24 @@ import androidx.compose.ui.unit.sp
         }
         AnimatedVisibility(controlsVisible || searchFocused) {
             Column {
-                OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search installed apps") }, modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused })
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(exceptionsOnly, { exceptionsOnly = !exceptionsOnly }, label = { Text("Exceptions") })
-                    FilterChip(showSystem, { showSystem = !showSystem }, label = { Text("System apps") })
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { refresh++ }, modifier = Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics { contentDescription = "Refresh installed apps" }) { Text("↻", fontSize = 22.sp) }
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    items(listOf<Action?>(null,Action.TunnelOnly,Action.Tunnel,Action.Bypass,Action.Block)) { filter ->
+                        FilterChip(actionFilter==filter,{ actionFilter=filter }, label={ Text(if(filter==Action.TunnelOnly) "Tunnel Only" else filter?.name ?: "All") })
+                    }
                 }
+                OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search installed apps") }, modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused })
+                androidx.compose.foundation.lazy.LazyRow(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("All apps","Recent","User apps","System apps")) { option ->
+                        FilterChip(category==option, { category=option }, label={ Text(option) })
+                    }
+                    item {
+                    FilterChip(exceptionsOnly, { exceptionsOnly = !exceptionsOnly }, label = { Text("Exceptions") })
+                    }
+                    item {
+                    TextButton(onClick = { refresh++ }, modifier = Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics { contentDescription = "Refresh installed apps" }) { Text("↻", fontSize = 22.sp) }
+                    }
+                }
+                if(category=="Recent") Text("Apps seen in TUN in the last 15 minutes. Refresh to update.",fontSize=12.sp)
             }
         }
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -144,6 +163,10 @@ import androidx.compose.ui.unit.sp
         if (chosen.size>selected.size) Text("Changes affect all "+chosen.size+" visible packages in the selected groups.")
         if (limited) Text("Android hid some package information. OS exclusion is unavailable.")
         Text("App exceptions take priority over site rules.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(policy.mode !in setOf(Action.Block,Action.Disabled) && chosen.none { it in rules } && !limited)
+            TextButton(onClick={
+                if(changed(AppRules.apply(policy,chosen,Action.Bypass))) { selected=arrayListOf();actionsOpen=false;saved=true }
+            }) { Text("Game Direct · apply Bypass") }
         RuleActionPicker(action) { action=it }
         Button(onClick={ if(policy.mode==Action.Disabled) { actionsOpen=false;enableRules=true } else apply() },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Apply to ${selected.size} apps") }
         OutlinedButton(onClick={ if(changed(AppRules.remove(policy,chosen))) { selected=arrayListOf();actionsOpen=false;saved=true } },enabled=chosen.any { it in rules },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Use default") }
