@@ -143,7 +143,7 @@ public sealed partial class MainWindow
         var remote = reality ? config["outbounds"]![0]!["settings"]!["vnext"]![0] : null;
         var uri = reality ? null : new Uri("tcp://" + config["server"]!.GetValue<string>());
         var form = Stack(); form.Children.Add(Text(profile.Name, 13, "#86B8FF"));
-        form.Children.Add(Text("Server address", 12)); var address = new TextBox { Text = reality ? remote!["address"]!.GetValue<string>() : uri!.Host.Trim('[', ']'), MaxLength = 253 }; form.Children.Add(address);
+        form.Children.Add(Text("Server IP", 12)); var address = new TextBox { Text = reality ? remote!["address"]!.GetValue<string>() : uri!.Host.Trim('[', ']'), MaxLength = 253 }; form.Children.Add(address);
         form.Children.Add(Text("Server port", 12)); var port = new TextBox { Text = reality ? remote!["port"]!.ToString() : uri!.Port.ToString(), MaxLength = 5 }; form.Children.Add(port);
         form.Children.Add(Text("TLS server name (SNI)", 12)); var sni = new TextBox { Text = reality ? (string?)config["outbounds"]![0]!["streamSettings"]!["realitySettings"]!["serverName"] ?? "" : (string?)config["tls"]?["sni"] ?? "", MaxLength = 253 }; form.Children.Add(sni);
         ComboBox? fingerprint = null; CheckBox? chain = null;
@@ -160,7 +160,7 @@ public sealed partial class MainWindow
         Put(body, Card(WidgetScroll(form)), 1);
         Put(body, AsyncAction("Save & apply", async () =>
         {
-            string host = address.Text.Trim(), name = sni.Text.Trim(); ValidateHost(host); if (name.Length != 0) ValidateHost(name);
+            string host = address.Text.Trim(), name = sni.Text.Trim(); ProfileReader.Literal(host); ValidateHost(name);
             if (!int.TryParse(port.Text, out int number) || number is < 1 or > 65535) throw new InvalidOperationException("Port must be between 1 and 65535.");
             if (reality)
             {

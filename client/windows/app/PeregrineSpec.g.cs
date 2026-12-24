@@ -9,6 +9,7 @@ public enum ProbeStage { endpoint_dns, dns, dial, tls, ttfb, body }
 public static class PeregrineSpec
 {
     public const int ACME_PORT = 80;
+    public const int ANDROID_MTU = 1280;
     public const int BACKOFF_BASE_MS = 2000;
     public const int BACKOFF_MAX_MS = 30000;
     public const int CANCEL_LIMIT_MS = 3000;
@@ -26,8 +27,10 @@ public static class PeregrineSpec
     public const string GUARD_PROXY_DNS = "require_attribution_before_egress_or_refuse_switch";
     public const int HEALTH_TIMEOUT_MS = 9000;
     public const int HYSTERIA_ID = 10002;
+    public const int HYSTERIA_SOCKS_PORT = 10809;
     public const int JITTER_PERCENT = 20;
     public const int LATENCY_REFRESH_MS = 300000;
+    public const int LATENCY_TIMEOUT_MS = 3000;
     public const int LOG_MAX_BYTES = 1048576;
     public const int LOG_MAX_ENTRIES = 1000;
     public const int MTU = 1400;
@@ -84,4 +87,5 @@ public static class PeregrineSpec
     public const int UI_TYPE_TITLE = 24;
     public const int UPSTREAM_PORT = 7688;
     public const int XRAY_ID = 10001;
+    public const int XRAY_SOCKS_PORT = 10808;
 }

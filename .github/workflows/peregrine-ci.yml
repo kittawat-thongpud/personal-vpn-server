@@ -9,12 +9,17 @@ permissions:
   contents: read
 jobs:
   p1-baseline:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/reforge/v1-peregrine'
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: plan
+        run: python3 scripts/ci/scope.py
       - name: Check frozen ancestry
         run: |
           old=f536226ed9264ec9c32eedd220a06a830ee56898
@@ -40,7 +45,36 @@ jobs:
           test "$actual" = f3b001e35be832185f44fa115dccc3033cfbff0b7bb91f2cae819b7608abe896
           echo "0.9.8 private key entry certificate matches $actual"
 
+  p1-spec-version:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-spec-version')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 scripts/gen_spec.py --check
+          python3 scripts/ci/validate.py specs
+          python3 -m unittest discover -s client/release -p 'test_peregrine.py' -v
+
+  p1-server-unit:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-server-unit')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+          sudo "$RUNNER_TEMP/env/bin/python" -m unittest discover -s tests -v
+
   p1-server-integration:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-server-integration')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -61,3 +95,341 @@ jobs:
         run: |
           if ! command -v nft; then sudo apt-get update -qq && sudo apt-get install -y nftables; fi
           sudo GITHUB_ACTIONS=true unshare -n bash scripts/ci/firewall.sh
+
+  p1-policy-import:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-policy-import')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project client/windows/golden/Golden.csproj
+      - run: dotnet build client/windows/app
+
+  p1-release-policy:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-release-policy')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest discover -s client/release -v
+          python3 scripts/ci/test_scope.py -v
+
+  p1-android-abi:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p1-android-abi')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: native-cache
+        with:
+          path: client/android/app/libs/
+          key: android-aar-v1-${{ hashFiles('client/android/native/**', 'client/android/test-fixture/**', 'client/android/build-native.sh') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: android-go-${{ runner.os }}-${{ hashFiles('client/android/native/**', 'client/android/build-native.sh') }}
+          restore-keys: android-go-${{ runner.os }}-
+      - name: Install pinned NDK
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.0.13004108'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+      - name: Build and test pinned Android native library
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: bash client/android/build-native.sh
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.gradle/caches
+          key: android-gradle-v1-${{ hashFiles('client/android/*.gradle.kts', 'client/android/app/build.gradle.kts', 'client/android/probe/build.gradle.kts', 'client/android/probeAlias/build.gradle.kts', 'client/android/gradle.properties') }}
+          restore-keys: android-gradle-v1-
+      - name: JVM golden suite and debug APK
+        run: PEREGRINE_VERIFY=1 bash client/android/build-app.sh
+      - name: Verify each ELF
+        run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Collect only synthetic test results
+        run: echo "$GITHUB_SHA" > client/android/app/build/test-results/testDebugUnitTest/source.sha
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jvm-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+            client/android/app/build/test-results/testDebugUnitTest/source.sha
+          retention-days: 7
+          if-no-files-found: error
+
+
+  # Gate 1 runs actual 0.x regression suites and contract checks below.
+  # No phase 2-4 runtime acceptance is inferred from these results.
+  p2-core-unit:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-core-unit')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compile Go bindings and validate their generated constants
+        run: |
+          go test spec/generated/go/spec.go
+          python3 scripts/gen_spec.py --check
+
+  p2-platform-unit:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-platform-unit')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Existing Windows regression · NetworkRecoveryPolicy
+        run: dotnet run --project client/windows/baseline -- NetworkRecoveryPolicy
+
+  p2-windows-runtime:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-windows-runtime')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Windows desktop baseline for both architectures
+        run: |
+          dotnet build client/windows/app -r win-x86
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build client/windows/app -r win-x64
+
+  p2-android-runtime:
+    needs: [p1-baseline, p1-android-abi]
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-android-runtime')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit PolicyTest SiteTunnelProfileTest BackgroundChecksTest
+
+  p2-leak-cancel:
+    needs: [p1-baseline, p1-android-abi]
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-leak-cancel')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit RecoveryTest#captureIsReleasedWhenNativeTeardownThrows RecoveryTest#nativeCloseStillRunsAfterCancellationAndCounterErrors RecoveryTest#destructionWaitsForWorkerCleanupBeforeReleasingCaptureAndCancellingScope
+
+  p3-recovery-unit:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p3-recovery-unit')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Existing Windows regression · RecoveryNetworkPolicy
+        run: dotnet run --project client/windows/baseline -- RecoveryNetworkPolicy
+
+  p3-failure-live:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p3-failure-live')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Real loopback cores with bad credentials, pins, UDP and revocation
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+          sudo "$RUNNER_TEMP/env/bin/python" tests/integration.py --download
+
+  p3-diagnostics:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p3-diagnostics')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Existing Windows regression · HealthDiagnosticsPolicy
+        run: dotnet run --project client/windows/baseline -- HealthDiagnosticsPolicy
+
+  p3-app-family:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p3-app-family')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Existing Windows regression · SiteTunnelTransferPolicy
+        run: dotnet run --project client/windows/baseline -- AppPaths SiteTunnelTransferPolicy
+
+  p3-android-uid:
+    needs: [p1-baseline, p1-android-abi]
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p3-android-uid')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit AppOwnershipTest
+
+  p4-token-surface:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-token-surface')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/validate.py contrast
+
+  p4-windows-ui:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-windows-ui')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Measure real DPI of a monitor-aware HWND
+        run: ./scripts/ci/dpi.ps1
+
+  p4-android-ui:
+    needs: [p1-baseline, p1-android-abi]
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-android-ui')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit ChartScaleTest ConnectionActionTest#textContrastRemainsAtLeastFourPointFiveAcrossEveryButtonGradient
+
+  p4-click-cancel:
+    needs: [p1-baseline, p1-android-abi]
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-click-cancel')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit ConnectionActionTest#pendingWorkCanBeCancelledEvenWhenSettingsAreDirty RecoveryTest#newNetworkWakesBackoffAndCancellationIsPrompt
+
+  p4-upgrade-package:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check both platform version inputs and deployment bundle migration
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+          "$RUNNER_TEMP/env/bin/python" -m unittest discover -s tests -p 'test_release_bundle.py' -v
+          python3 -m unittest discover -s client/release -p 'test_peregrine.py' -v
+
+  p4-docs:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-docs')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/validate.py docs
+
+  p4-stage:
+    needs: p1-baseline
+    if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise isolated stage and checksums with synthetic packages
+        working-directory: client/release
+        run: python3 -m unittest -v test_release.CompleteBundleTest.test_staging_identity_and_inventory_without_publication

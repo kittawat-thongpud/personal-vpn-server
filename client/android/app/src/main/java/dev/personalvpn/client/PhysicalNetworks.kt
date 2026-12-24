@@ -38,6 +38,6 @@ internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> 
 
 @Suppress("UNUSED_PARAMETER")
 internal suspend fun resolveEndpoint(network: Network, host: String): InetAddress {
-    require(numeric(host) != null) { "ActionRequired · ServerIpRequired" }
+    require(numeric(host) != null) { "ActionRequired Â· ServerIpRequired" }
     return InetAddresses.parseNumericAddress(host)
 }

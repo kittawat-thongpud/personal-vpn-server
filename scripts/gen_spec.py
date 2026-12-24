@@ -28,8 +28,18 @@ def spec():
     def read(name):
         return json.loads((ROOT / "spec" / (name + ".json")).read_text(encoding="utf8"), object_pairs_hook=unique)
     c, r, t = read("contracts"), read("runtime_registry"), read("design_tokens")
+    if set(t) != {"layout","emblem","type","night_plumage","alabaster_breast","signals"}:
+        raise ValueError("Missing design tokens")
+    if c["schema_version"] != 1 or c["codename"] != "Peregrine" or c["generation"] != "1.x":
+        raise ValueError("Wrong profile metadata")
+    if c["actions"] != ["Block","TunnelOnly","Tunnel","Bypass"] or len(c["states"]) != 14:
+        raise ValueError("Policy or lifecycle drift")
     for k in ("policy_direct_recovery_ms", "cancel_limit_ms", "os_event_ui_limit_ms", "retry_cap",
-              "passive_veto_window_ms", "server_port", "log_max_bytes", "mtu", "backoff_base_ms", "backoff_max_ms"):
+              "passive_veto_window_ms", "server_port", "log_max_bytes", "mtu", "backoff_base_ms", "backoff_max_ms",
+              "jitter_percent", "log_max_entries", "health_timeout_ms", "core_close_ms", "soft_verify_rounds",
+              "android_mtu", "latency_timeout_ms", "xray_socks_port", "hysteria_socks_port",
+              "acme_port", "proxy_http_port", "proxy_socks_port", "upstream_port", "latency_refresh_ms",
+              "notification_interval_ms", "compose_timeout_s", "compose_start_s", "xray_id", "hysteria_id"):
         if k not in r:
             raise ValueError(k)
     if any(type(v) is not int or v <= 0 for v in r.values()) or r["backoff_max_ms"] < r["backoff_base_ms"]:
@@ -83,6 +93,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
+    if check:
+        # Reject new local copies of registry limits. Exempt generated files and
+        # the frozen 0.x code scheduled for replacement in its own phase.
+        keys = json.loads((ROOT/"spec/runtime_registry.json").read_text())
+        names = "|".join(re.escape(k).replace("_","_?") for k in keys)
+        copied = re.compile(r"(?i)\b(?:" + names + r")\s*(?::\s*(?:int|long))?\s*=\s*\d")
+        for folder in ("core","client/windows/app","client/android/app/src/main/java","scripts"):
+            for path in (ROOT/folder).rglob("*"):
+                if path.suffix not in (".py",".go",".cs",".kt") or path.name in (
+                        "NetworkRecoveryValidation.cs",  # synthetic adapter MTU for restore tests
+                        "PeregrineSpec.g.cs","PeregrineSpec.kt","peregrine_spec.py"):
+                    continue
+                if copied.search(path.read_text(encoding="utf8")):
+                    raise SystemExit("Local runtime override: " + path.name)
     for name, lines in render().items():
         target = ROOT / name
         text = "\n".join(lines) + "\n"

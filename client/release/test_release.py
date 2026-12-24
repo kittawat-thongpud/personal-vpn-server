@@ -22,6 +22,15 @@ class CompleteBundleTest(unittest.TestCase):
                      or (arch != "android" and (f"-{arch}.exe" in name or f"-{arch}-" in name))]
             (self.root / f"SHA256SUMS-{arch}.txt").write_text("\n".join(f"{publish.digest(self.root/name)}  {name}" for name in names))
 
+    def test_staging_identity_and_inventory_without_publication(self):
+        with patch("publish.gh", side_effect=AssertionError), patch("publish.subprocess.run", side_effect=AssertionError):
+            publish.stage(self.root,self.version,"a"*40,["reforge/v1-peregrine"])
+        manifest = json.loads((self.root/"CLIENT-RELEASE.json").read_text())
+        self.assertEqual(manifest["sourceCommit"],"a"*40)
+        self.assertEqual({a["name"] for a in manifest["assets"]}, publish.required_assets(self.version))
+        sums = (self.root/"SHA256SUMS.txt").read_text().splitlines()
+        self.assertEqual(set(sums), {publish.digest(p)+"  "+p.name for p in self.root.iterdir() if p.name!="SHA256SUMS.txt"})
+
     def test_all_platforms_are_manifested_and_checked(self):
         self.assertEqual(publish.required_assets(self.version), {item["name"] for item in publish.verify_bundle(self.root, self.version)})
 

@@ -87,7 +87,7 @@ internal sealed class ServerLatency : IDisposable
             await workers.WaitAsync(token);
             try
             {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(3000);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(PeregrineSpec.LATENCY_TIMEOUT_MS);
                 long? elapsed = null; string reason = "TCP connected";
                 try
                 {

@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from cryptography.x509.oid import NameOID
 
-from scripts.peregrine_spec import ACME_PORT, CODENAME, HYSTERIA_ID, SCHEMA_VERSION, SERVER_PORT, XRAY_ID
+from scripts.peregrine_spec import XRAY_SOCKS_PORT, HYSTERIA_SOCKS_PORT, ACME_PORT, CODENAME, HYSTERIA_ID, SCHEMA_VERSION, SERVER_PORT, XRAY_ID
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME_GROUPS = {"xray": XRAY_ID, "hysteria": HYSTERIA_ID}
@@ -281,7 +281,7 @@ def export_device(root: Path, state: dict, name: str) -> Path:
                "password": state["reality_public_key"], "shortId": d["short_id"]}
     client = {
         "log": {"loglevel": "warning", "access": "none"},
-        "inbounds": [{"listen": "127.0.0.1", "port": 10808, "protocol": "socks",
+        "inbounds": [{"listen": "127.0.0.1", "port": XRAY_SOCKS_PORT, "protocol": "socks",
                       "settings": {"auth": "noauth", "udp": True}}],
         "outbounds": [{"protocol": "vless", "settings": {"vnext": [{
             "address": s["endpoint"], "port": s["reality_port"], "users": [{
@@ -295,7 +295,7 @@ def export_device(root: Path, state: dict, name: str) -> Path:
         tls.update(insecure=True, pinSHA256=fingerprint(root))
     hy2 = {"server": authority(s["endpoint"], s["hy2_port"]),
            "auth": f"{name}:{d['hy2_password']}", "tls": tls,
-           "socks5": {"listen": "127.0.0.1:10809"}}
+           "socks5": {"listen": f"127.0.0.1:{HYSTERIA_SOCKS_PORT}"}}
     if s["obfs"] == "salamander":
         hy2["obfs"] = {"type": "salamander", "salamander": {"password": state["obfs_password"]}}
     vquery = {"encryption": "none", "flow": "xtls-rprx-vision", "security": "reality",

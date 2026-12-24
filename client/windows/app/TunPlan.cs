@@ -51,7 +51,7 @@ public static class TunPlan
             {
                 ["type"] = "tun", ["tag"] = "wintun", ["interface_name"] = interfaceName,
                 ["address"] = new JsonArray("172.28.255.1/30", "fd26:706e:1::1/126"),
-                ["mtu"] = 1400, ["auto_route"] = true, ["strict_route"] = true,
+                ["mtu"] = PeregrineSpec.MTU, ["auto_route"] = true, ["strict_route"] = true,
                 ["route_exclude_address"] = Strings(excluded), ["stack"] = "mixed"
             }),
             ["outbounds"] = new JsonArray(

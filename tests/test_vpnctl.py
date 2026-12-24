@@ -191,6 +191,11 @@ class ControlPlaneTests(unittest.TestCase):
         # invalid for Xray and equivalent to all IPv4 for some matchers.
         xray = self.read("runtime/xray/xray.json")
         hy2 = self.read("runtime/hysteria/hysteria.json")
+        from vpnctl import DENY_CIDRS
+        self.assertIn("::ffff:0:0/96", DENY_CIDRS)
+        template = (PROJECT/"scripts/vps_egress_firewall.nft").read_text()
+        for prefix in DENY_CIDRS:
+            self.assertIn(prefix,template)
         self.assertNotIn("::ffff:0:0/96", json.dumps(xray))
         self.assertNotIn("::ffff:0:0/96", json.dumps(hy2))
 

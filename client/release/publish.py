@@ -111,6 +111,25 @@ def preserve_previous_clients(repository: str) -> None:
             preserve_branch(repository, f"legacy/{tag}", source_sha(repository, f"tags/{tag}"))
 
 
+def stage(root: Path, version: str, sha: str, source_branches: list[str]) -> None:
+    """Stage only validated files. No credentials, network or Git refs required."""
+    client = Path(__file__).resolve().parents[1]
+    assets = verify_bundle(root, version)
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Expected exact source SHA")
+    for platform in ("Android", "Windows"):
+        shutil.copyfile(client / platform.lower() / "README.md", root / f"INSTALL-{platform}.md")
+    manifest = {"schema": 1, "version": version, "sourceCommit": sha,
+                "platforms": {"windows": ["x86", "x64"], "android": ["arm64-v8a", "x86_64"]},
+                "sourceBranches": source_branches, "assets": assets}
+    (root / "CLIENT-RELEASE.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Per-platform checksums were consumed above. Publish one unambiguous list.
+    for path in root.glob("SHA256SUMS-*.txt"):
+        path.unlink()
+    lines = [f"{digest(path)}  {path.name}" for path in sorted(root.iterdir()) if path.is_file()]
+    (root / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--assets", type=Path, required=True)
@@ -120,7 +139,7 @@ def main() -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-dev\.[1-9][0-9]?)?", version):
         raise ValueError("Invalid shared client version")
     root = args.assets.resolve()
-    assets = verify_bundle(root, version)
+    verify_bundle(root, version)
     repository = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
     branch = os.environ["GITHUB_REF_NAME"]
@@ -137,17 +156,7 @@ def main() -> None:
         source_branches = [f"{prefix}/client-v{version}" for prefix in ("base", "release")]
         for source_branch in source_branches:
             preserve_branch(repository, source_branch, sha)
-    for platform in ("Android", "Windows"):
-        shutil.copyfile(client / platform.lower() / "README.md", root / f"INSTALL-{platform}.md")
-    manifest = {"schema": 1, "version": version, "sourceCommit": sha,
-                "platforms": {"windows": ["x86", "x64"], "android": ["arm64-v8a", "x86_64"]},
-                "sourceBranches": source_branches, "assets": assets}
-    (root / "CLIENT-RELEASE.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    # Per-platform checksums were consumed above. Publish one unambiguous list.
-    for path in root.glob("SHA256SUMS-*.txt"):
-        path.unlink()
-    lines = [f"{digest(path)}  {path.name}" for path in sorted(root.iterdir()) if path.is_file()]
-    (root / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
+    stage(root, version, sha, source_branches)
     channel = ["--prerelease", "--latest=false"] if development else ["--latest"]
     subprocess.run(["gh", "release", "create", f"client-v{version}", "--repo", repository,
                     "--target", sha, *channel, "--title", f"Personal VPN Client {version}",

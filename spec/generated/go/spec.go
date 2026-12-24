@@ -65,6 +65,7 @@ const (
 )
 
 const ACME_PORT = 80
+const ANDROID_MTU = 1280
 const BACKOFF_BASE_MS = 2000
 const BACKOFF_MAX_MS = 30000
 const CANCEL_LIMIT_MS = 3000
@@ -82,8 +83,10 @@ const GUARD_PLANNED = "Cancel,Paused,Reconnect,PolicyChange"
 const GUARD_PROXY_DNS = "require_attribution_before_egress_or_refuse_switch"
 const HEALTH_TIMEOUT_MS = 9000
 const HYSTERIA_ID = 10002
+const HYSTERIA_SOCKS_PORT = 10809
 const JITTER_PERCENT = 20
 const LATENCY_REFRESH_MS = 300000
+const LATENCY_TIMEOUT_MS = 3000
 const LOG_MAX_BYTES = 1048576
 const LOG_MAX_ENTRIES = 1000
 const MTU = 1400
@@ -140,3 +143,4 @@ const UI_TYPE_MINIMUM_CONTRAST_X10 = 45
 const UI_TYPE_TITLE = 24
 const UPSTREAM_PORT = 7688
 const XRAY_ID = 10001
+const XRAY_SOCKS_PORT = 10808

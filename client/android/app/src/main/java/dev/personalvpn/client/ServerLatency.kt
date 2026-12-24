@@ -56,7 +56,7 @@ internal class ServerLatency(context: Context) {
         val observer=PhysicalNetworks { values -> owner.launch { observed=values;refresh(false) } }
         callback=observer
         manager.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),observer)
-        owner.launch { while(isActive) { refresh(false);delay(300_000) } }
+        owner.launch { while(isActive) { refresh(false);delay(PeregrineSpec.LATENCY_REFRESH_MS.toLong()) } }
     }
     fun stop() {
         callback?.let { runCatching { manager.unregisterNetworkCallback(it) } };callback=null
@@ -73,21 +73,21 @@ internal class ServerLatency(context: Context) {
         for(target in (only?.let { listOf(it) } ?: targets)) {
             val previous=mutable.value[target.key]
             if(running[target.key]?.isActive==true)continue
-            if(!force && previous!=null && previous.network==key && System.currentTimeMillis()-previous.checked<300_000)continue
+            if(!force && previous!=null && previous.network==key && System.currentTimeMillis()-previous.checked<PeregrineSpec.LATENCY_REFRESH_MS.toLong())continue
             mutable.value=mutable.value+(target.key to (previous?:LatencyResult()).copy(pending=true))
             running[target.key]=owner.launch {
                 try {
                     workers.withPermit {
                         var elapsed: Long?=null;var reason="TCP connected"
                         try {
-                            withTimeout(3000) {
+                            withTimeout(PeregrineSpec.LATENCY_TIMEOUT_MS.toLong()) {
                                 requireNotNull(network)
-                                val deadline=SystemClock.elapsedRealtime()+3000
+                                val deadline=SystemClock.elapsedRealtime()+PeregrineSpec.LATENCY_TIMEOUT_MS
                                 val address=resolveEndpoint(network,target.host)
                                 runInterruptible(Dispatchers.IO) {
                                     network.socketFactory.createSocket().use { socket ->
                                         val start=SystemClock.elapsedRealtimeNanos()
-                                        socket.connect(InetSocketAddress(address,target.port),(deadline-SystemClock.elapsedRealtime()).coerceIn(1,3000).toInt())
+                                        socket.connect(InetSocketAddress(address,target.port),(deadline-SystemClock.elapsedRealtime()).coerceIn(1,PeregrineSpec.LATENCY_TIMEOUT_MS.toLong()).toInt())
                                         elapsed=((SystemClock.elapsedRealtimeNanos()-start)/1_000_000).coerceAtLeast(1)
                                     }
                                 }

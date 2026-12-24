@@ -9,6 +9,9 @@ set -eu
 umask 077
 cd /opt/personal-vpn
 docker compose --profile hy2 ps
+cat VERSION 2>/dev/null || cat release.json
+docker compose --profile hy2 images -q | sort -u | xargs -r docker image inspect --format '{{.Id}} {{json .RepoDigests}}' > /root/personal-vpn-images-before.txt
+docker compose --profile hy2 images -q | sort -u | xargs docker image save -o /root/personal-vpn-0.1.1-images.tar
 .venv/bin/python vpnctl.py doctor
 test ! -e /opt/personal-vpn-0.1.1
 test -f /opt/peregrine-new/compose.yaml
@@ -18,6 +21,7 @@ tar -czf /root/vpn-0.1.1-rollback.tgz .state runtime compose.yaml
 mv /opt/personal-vpn /opt/personal-vpn-0.1.1
 mv /opt/peregrine-new /opt/personal-vpn
 cd /opt/personal-vpn
+python3 -c 'import json; assert json.load(open("release.json"))["version"] == "v1.0.0"'
 docker load -i /root/images-linux-amd64-v1.0.0.tar.gz
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -69,6 +73,21 @@ test ! -e /opt/personal-vpn-failed
 mv /opt/personal-vpn /opt/personal-vpn-failed
 mv /opt/personal-vpn-0.1.1 /opt/personal-vpn
 cd /opt/personal-vpn
+# Reconcile only active -> revoked transitions. Refuse unknown devices or key changes.
+.venv/bin/python - <<'PY'
+import json, subprocess, sys
+old = json.load(open(".state/server.json"))
+current = json.load(open("../personal-vpn-failed/.state/server.json"))
+assert old["reality_private_key"] == current["reality_private_key"]
+assert old["devices"].keys() == current["devices"].keys()
+for name, latest in current["devices"].items():
+    prior = old["devices"][name]
+    assert prior == dict(latest, active=prior["active"])
+    assert prior["active"] or not latest["active"]
+    if prior["active"] and not latest["active"]:
+        subprocess.run([sys.executable,"vpnctl.py","revoke-device",name],check=True)
+assert json.load(open(".state/server.json"))["devices"] == current["devices"]
+PY
 .venv/bin/python vpnctl.py render
 .venv/bin/python vpnctl.py doctor
 .venv/bin/python vpnctl.py start

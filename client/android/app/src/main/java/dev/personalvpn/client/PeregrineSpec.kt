@@ -8,6 +8,7 @@ enum class BypassMode { os_excluded, policy_direct }
 enum class ProbeStage { endpoint_dns, dns, dial, tls, ttfb, body }
 object PeregrineSpec {
     const val ACME_PORT = 80
+    const val ANDROID_MTU = 1280
     const val BACKOFF_BASE_MS = 2000
     const val BACKOFF_MAX_MS = 30000
     const val CANCEL_LIMIT_MS = 3000
@@ -25,8 +26,10 @@ object PeregrineSpec {
     const val GUARD_PROXY_DNS = "require_attribution_before_egress_or_refuse_switch"
     const val HEALTH_TIMEOUT_MS = 9000
     const val HYSTERIA_ID = 10002
+    const val HYSTERIA_SOCKS_PORT = 10809
     const val JITTER_PERCENT = 20
     const val LATENCY_REFRESH_MS = 300000
+    const val LATENCY_TIMEOUT_MS = 3000
     const val LOG_MAX_BYTES = 1048576
     const val LOG_MAX_ENTRIES = 1000
     const val MTU = 1400
@@ -83,4 +86,5 @@ object PeregrineSpec {
     const val UI_TYPE_TITLE = 24
     const val UPSTREAM_PORT = 7688
     const val XRAY_ID = 10001
+    const val XRAY_SOCKS_PORT = 10808
 }

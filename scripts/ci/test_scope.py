@@ -1,0 +1,48 @@
+from pathlib import Path
+import re
+import unittest
+from scope import BRANCH, ROLES, select, verdict
+
+
+class Admission(unittest.TestCase):
+    def test_scope(self):
+        dev = "1.0.0-dev.1"
+        self.assertEqual(select("push", BRANCH, dev, "reforge(p1): server", ["vpnctl.py"]),
+                         {"p1-baseline","p1-server-unit","p1-server-integration"})
+        self.assertEqual(select("pull_request", BRANCH, dev, "change", ["client/release/publish.py"]),
+                         {"p1-baseline","p1-release-policy"})
+        for phase in range(1,5):
+            self.assertEqual(select("push", BRANCH, dev, f"reforge(p{phase}): gate {phase}", []), ROLES)
+        for event,version in [("workflow_dispatch",dev),("push","1.0.0")]:
+            self.assertEqual(select(event,BRANCH,version,"",[]),ROLES)
+        with self.assertRaises(ValueError):
+            select("push","main",dev,"",[])
+        self.assertNotIn("p3-android-uid",select("push",BRANCH,dev,"reforge(p3): Windows",["client/windows/app/Model.cs"]))
+
+    def test_jobs_match_trigger_and_secret_boundary(self):
+        yaml = Path(".github/workflows/peregrine-ci.yml").read_text(encoding="utf8")
+        ids = re.findall(r"^  (p[1-4]-[a-z-]+):$",yaml,re.M)
+        self.assertEqual(set(ids), ROLES)
+        self.assertEqual(len(ids),24)
+        self.assertNotIn("pull_request_target",yaml)
+        self.assertNotIn("write-all",yaml)
+        self.assertNotIn("contents: write",yaml)
+        self.assertNotIn("continue-on-error",yaml)
+        for step in yaml.split("      - "):
+            if "secrets." in step:
+                self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine'",step)
+        for role in ROLES - {"p1-baseline"}:
+            self.assertIn("contains(fromJSON(needs.p1-baseline.outputs.jobs), '"+role+"')",yaml.split("  "+role+":\n")[1].split("    runs-on:")[0])
+
+    def test_gate_requires_exact_jobs_on_same_sha(self):
+        jobs = [dict(name=n,head_sha="a"*40,conclusion="success") for n in ROLES]
+        self.assertTrue(verdict(jobs,"a"*40))
+        self.assertFalse(verdict(jobs,"b"*40))
+        self.assertFalse(verdict(jobs[1:],"a"*40))
+        for result in ("skipped","cancelled","failure",None):
+            jobs[0]["conclusion"]=result
+            self.assertFalse(verdict(jobs,"a"*40))
+
+
+if __name__ == "__main__":
+    unittest.main()

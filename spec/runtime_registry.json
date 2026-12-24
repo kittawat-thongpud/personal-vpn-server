@@ -23,5 +23,9 @@
   "compose_timeout_s": 120,
   "compose_start_s": 30,
   "xray_id": 10001,
-  "hysteria_id": 10002
+  "hysteria_id": 10002,
+  "android_mtu": 1280,
+  "xray_socks_port": 10808,
+  "hysteria_socks_port": 10809,
+  "latency_timeout_ms": 3000
 }

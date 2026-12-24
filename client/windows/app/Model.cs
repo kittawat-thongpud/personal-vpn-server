@@ -57,9 +57,9 @@ public sealed class Settings
     public bool ChainReality { get; set; }
     public bool AllowIpv6Dns { get; set; }
     public bool SystemProxy { get; set; } = true;
-    public int UpstreamPort { get; set; } = 7688;
-    public int HttpPort { get; set; } = 17890;
-    public int SocksPort { get; set; } = 17891;
+    public int UpstreamPort { get; set; } = PeregrineSpec.UPSTREAM_PORT;
+    public int HttpPort { get; set; } = PeregrineSpec.PROXY_HTTP_PORT;
+    public int SocksPort { get; set; } = PeregrineSpec.PROXY_SOCKS_PORT;
     public CategoryRule Websites { get; set; } = new();
     public CategoryRule Networks { get; set; } = new();
     public TunnelPolicy? Sites { get; set; }
