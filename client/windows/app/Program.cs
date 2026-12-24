@@ -54,6 +54,9 @@ public static class Program
         if (arguments.Contains("--local-tun-integration")) return Tests.LocalProxyIntegration(arguments).GetAwaiter().GetResult();
         if (arguments.Contains("--proxy-lease-child")) return Tests.LeaseChild(arguments);
         if (arguments.Contains("--self-test")) return Tests.SelfTest(arguments);
+#if PEREGRINE_LAB
+        if (arguments.Contains("--peregrine-ui")) return MobileValidation.Peregrine(arguments);
+#endif
         if (arguments.Contains("--layout-test")) return MobileValidation.Run(arguments);
         if (arguments.Contains("--smoke-test")) return Tests.Smoke(arguments).GetAwaiter().GetResult();
         if (arguments.Contains("--system-proxy-test")) return Tests.ProxyTest(arguments).GetAwaiter().GetResult();

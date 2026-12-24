@@ -55,6 +55,7 @@ public sealed class TunnelPolicy
 
 public sealed class Settings
 {
+    public bool LightTheme { get; set; }
     public List<ServerProfile> Profiles { get; set; } = new();
     public string? SelectedId { get; set; }
     public string Protocol { get; set; } = "Hysteria 2";

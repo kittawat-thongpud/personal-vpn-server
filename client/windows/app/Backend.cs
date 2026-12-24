@@ -219,6 +219,39 @@ public sealed class Backend : IAsyncDisposable
     public SessionLog Log { get; } = new();
     public TrafficMeter Traffic { get; } = new();
     public string State { get; private set; } = "Disconnected";
+    public long? RetryDue { get; private set; }
+    public string Caption
+    {
+        get
+        {
+            string cause = Detail switch
+            {
+                "EndpointTls" => "Server TLS check failed",
+                "EndpointDial" => "Server connection failed",
+                "PinRejected" => "Server identity mismatch",
+                "AuthRejected" => "Authentication rejected",
+                "ServerIpRequired" => "Enter a server IP in Profiles",
+                "PolicyUnavailable" => "Tunnel protection unavailable",
+                "ConfigInvalid" => "Check the selected profile",
+                "LinkDown" => "Network disconnected",
+                "WanUnavailable" => "Internet unavailable",
+                "UserCancelled" => "Cancelled",
+                "ConnectivityUnknown" => "Checking Internet access",
+                "Revoked" => "VPN permission revoked",
+                "" or "Ready" => State switch
+                {
+                    "Verifying" => "Confirming the VPN exit",
+                    "Connecting" => "Opening the tunnel",
+                    "Connected" => "VPN exit verified",
+                    "Disconnected" => "Ready to connect",
+                    _ => "Waiting for service status"
+                },
+                _ => Detail
+            };
+            return State == "Reconnecting" && RetryDue is long due
+                ? $"{cause} · retry in {Math.Max(0, (due - Environment.TickCount64 + 999) / 1000)}s" : cause;
+        }
+    }
     public string Detail { get; private set; } = "Ready";
     public string ExitIp { get; private set; } = "—";
     public Settings? Active => active?.Snapshot();
@@ -288,7 +321,8 @@ public sealed class Backend : IAsyncDisposable
             _=>reply.Reason
         };
         if (state!=State || message!=Detail)
-            Log.Add("INFO","state."+state.ToLowerInvariant(),$"generation={reply.Generation} locks={reply.Locks} {reply.Reason}");
+            Log.Add("INFO","state."+state.ToLowerInvariant(),$"generation={reply.Generation} locks={reply.Locks} reason={reply.Reason}");
+        RetryDue=reply.Due;
         State=state;
         Detail=message;
         ExitIp=reply.ExitIp.Length==0 ? "—" : reply.ExitIp;

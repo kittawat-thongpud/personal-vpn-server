@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
     private Settings settings;
     private readonly ContentControl content;
     private readonly TextBlock subtitle;
-    private Button backButton = null!, homeNav = null!, settingsNav = null!;
+    private Button backButton = null!;
     private Grid layoutRoot = null!;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private string page = "Home";
@@ -58,7 +58,6 @@ public sealed partial class MainWindow : Window
     private TextBlock? draftNotice;
     private TextBlock? uploadRate, downloadRate, uploadTotal, downloadTotal, trafficStatus;
     private TrafficChart? trafficChart;
-    private static Brush Color(string hex) => new SolidColorBrush((System.Windows.Media.Color)ColorConverter.ConvertFromString(hex));
 
     public MainWindow(Settings initial, bool autoConnect = false, bool preview = false)
     {
@@ -70,9 +69,17 @@ public sealed partial class MainWindow : Window
         Width = Math.Min(438, SystemParameters.WorkArea.Width - 24); Height = Math.Min(800, SystemParameters.WorkArea.Height - 24);
         MinWidth = Math.Min(380, Width); MinHeight = Math.Min(640, Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(System.Windows.Media.Color.FromRgb(23,40,63),0),new GradientStop(System.Windows.Media.Color.FromRgb(11,20,36),.55),new GradientStop(System.Windows.Media.Color.FromRgb(16,29,48),1) },90); FontSize = 14;
+        themeButton = Action("", () =>
+        {
+            settings.LightTheme = !settings.LightTheme;
+            ApplyPalette();
+            if (!previewOnly) Store.Save(settings);
+            Navigate(page);
+        });
+        ApplyPalette();
+        FontSize = 14;
         UseLayoutRounding = true; SnapsToDevicePixels = true;
-        SourceInitialized += (_, _) => { int dark = 1; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int)); };
+        SourceInitialized += (_, _) => { int dark = settings.LightTheme ? 0 : 1; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int)); };
         if (!Application.Current.Resources.MergedDictionaries.Any(x => x.Source?.OriginalString.Contains("Theme.xaml") == true))
             Application.Current.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/PersonalVPN;component/Theme.xaml", UriKind.Relative) });
         SetResourceReference(FontFamilyProperty, "ClientFont");
@@ -86,21 +93,30 @@ public sealed partial class MainWindow : Window
         var heading = new Grid { Height = 46, Margin = new Thickness(0, 0, 0, 8) };
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) }); heading.ColumnDefinitions.Add(new ColumnDefinition()); heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
         backButton = Action("‹", () => Navigate(page == "Profiles" ? "Home" : "Settings")); backButton.FontSize = 28; backButton.Padding = new Thickness(0); backButton.Background = Brushes.Transparent; heading.Children.Add(backButton);
+        themeButton.Padding = new Thickness(0);
+        themeButton.Margin = new Thickness(0);
+        themeButton.FontSize = 18;
+        Grid.SetColumn(themeButton, 2);
+        heading.Children.Add(themeButton);
         subtitle = Text("Home", 21); subtitle.FontWeight = FontWeights.SemiBold; subtitle.VerticalAlignment = VerticalAlignment.Center; subtitle.HorizontalAlignment = HorizontalAlignment.Center;
         Grid.SetColumn(subtitle, 1); heading.Children.Add(subtitle); shell.Children.Add(heading);
         content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         Grid.SetRow(content, 1); shell.Children.Add(content);
         var navigation = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-        foreach (string name in new[] { "Home", "Settings" })
+        foreach (string name in new[] { "Home", "Settings", "Profiles", "Diagnostics" })
         {
             int column = navigation.ColumnDefinitions.Count; navigation.ColumnDefinitions.Add(new ColumnDefinition());
-            var button = Action(name, () => Navigate(name)); button.Tag = name;
+            var title = name switch { "Diagnostics" => "Inspector", "Settings" => "Smart Tunnel", _ => name };
+            var button = Action(title, () => Navigate(name)); button.Tag = name;
+            button.Padding = new Thickness(0);
+            button.Margin = new Thickness(1);
+            button.FontSize = 11;
             button.Height = 43;
-            if (name == "Home") homeNav = button; else settingsNav = button;
+            navigationButtons.Add(name, button);
             Grid.SetColumn(button, column); navigation.Children.Add(button);
         }
         Grid.SetRow(navigation, 2); shell.Children.Add(navigation);
-        layoutRoot = new Grid { Background = Background }; layoutRoot.Children.Add(shell); Content = layoutRoot;
+        layoutRoot = new Grid(); layoutRoot.SetResourceReference(BackgroundProperty, "Canvas"); layoutRoot.Children.Add(shell); Content = layoutRoot;
         timer.Tick += (_, _) => Refresh(); timer.Start();
         Closing += (_, args) =>
         {
@@ -110,7 +126,7 @@ public sealed partial class MainWindow : Window
         InitializeTray();
         SizeChanged += (_, _) =>
         {
-            if (page != "Home" || lastCompactHome == (Height < 680)) return;
+            if (page != "Home" || lastCompactHome == (Height / layoutRoot.LayoutTransform.Value.M22 < 680)) return;
             bool restorePowerFocus = connect?.IsKeyboardFocusWithin == true;
             Navigate("Home");
             if (restorePowerFocus && connect is { } button)
@@ -163,14 +179,14 @@ public sealed partial class MainWindow : Window
         }
         finally { connectionRequest = null; connectBusy = false; Refresh(); }
     }
-    private static TextBlock Text(string value, double size = 14, string color = "#EBEFF8") => new()
+    private static TextBlock Text(string value, double size = 14, string color = "Body") => new()
     {
         Text = value, FontSize = size, Foreground = Color(color), TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 3, 0, 5)
     };
     private static Border Card(UIElement child) => new()
     {
-        Background = new LinearGradientBrush((System.Windows.Media.Color)ColorConverter.ConvertFromString("#19263A"), (System.Windows.Media.Color)ColorConverter.ConvertFromString("#142034"), 90), BorderBrush = Color("#2D3A50"), BorderThickness = new Thickness(1),
+        Background = Color("Card"), BorderBrush = Color("Edge"), BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(18), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 0, 0, 10), Child = child
     };
     private Button Action(string name, Action action)
@@ -208,9 +224,17 @@ public sealed partial class MainWindow : Window
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
         CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
         proxyChoice = tunChoice = null;
-        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = null; logText = null; lastLogText = "";
+        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Inspector", "Settings" => "Smart Tunnel", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
-        homeNav.Background = Color(target is "Home" or "Profiles" ? "#244C68" : "#18263A"); settingsNav.Background = Color(target is not ("Home" or "Profiles") ? "#244C68" : "#18263A");
+        string selectedPage = navigationButtons.ContainsKey(target) ? target : "Settings";
+        foreach (var entry in navigationButtons)
+        {
+            var selected = entry.Key == selectedPage;
+            entry.Value.Background = Color(selected ? "Selected" : "Card");
+            entry.Value.Foreground = Color(selected ? "Link" : "Secondary");
+            entry.Value.FontWeight = selected ? FontWeights.Bold : FontWeights.Normal;
+        }
+        subtitle.Foreground = Color("Body");
         uploadRate = downloadRate = uploadTotal = downloadTotal = trafficStatus = null; trafficChart = null;
         if (target == "Diagnostics") { BuildLogs(); Refresh(); return; }
         content.Content = target switch { "Home" => MobileHome(), "Profiles" => Profiles(), "Settings" => SettingsPage(), "AppTunnel" => TunnelEditor(true), "SiteTunnel" => TunnelEditor(false), _ => ProtocolPage() };
@@ -218,14 +242,14 @@ public sealed partial class MainWindow : Window
     }
     private UIElement TrafficPanel(bool compact = false)
     {
-        var panel = Stack(); if (!compact) panel.Children.Add(Text("TUNNEL TRAFFIC", 10, "#9BAECD"));
+        var panel = Stack(); if (!compact) panel.Children.Add(Text("TUNNEL TRAFFIC", 10, "Secondary"));
         var values = new Grid(); values.ColumnDefinitions.Add(new ColumnDefinition()); values.ColumnDefinitions.Add(new ColumnDefinition());
-        var tx = Stack(); uploadRate = Text("↑ 0 B/s", 19, "#16C8A0"); tx.Children.Add(uploadRate); uploadTotal = Text("0 B sent", 10, "#9BAECD"); tx.Children.Add(uploadTotal); values.Children.Add(tx);
-        var rx = Stack(); downloadRate = Text("↓ 0 B/s", 19, "#64A8FF"); rx.Children.Add(downloadRate); downloadTotal = Text("0 B received", 10, "#9BAECD"); rx.Children.Add(downloadTotal); Grid.SetColumn(rx, 1); values.Children.Add(rx); panel.Children.Add(values);
+        var tx = Stack(); uploadRate = Text("↑ 0 B/s", 19, "Safe"); tx.Children.Add(uploadRate); uploadTotal = Text("0 B sent", 10, "Secondary"); tx.Children.Add(uploadTotal); values.Children.Add(tx);
+        var rx = Stack(); downloadRate = Text("↓ 0 B/s", 19, "Link"); rx.Children.Add(downloadRate); downloadTotal = Text("0 B received", 10, "Secondary"); rx.Children.Add(downloadTotal); Grid.SetColumn(rx, 1); values.Children.Add(rx); panel.Children.Add(values);
         if (compact) { uploadRate.FontSize = downloadRate.FontSize = 17; uploadTotal.Margin = downloadTotal.Margin = new Thickness(0, 0, 0, 3); }
         trafficChart = new TrafficChart { Height = compact ? 64 : 82, HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Last 60 seconds · shared upload/download scale · tunnel payload, including health checks" };
         foreach (var sample in backend.Traffic.History) trafficChart.Sample(sample);
-        panel.Children.Add(trafficChart); trafficStatus = Text("Session totals", 10, "#8395B2"); trafficStatus.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; panel.Children.Add(trafficStatus); var card = Card(panel); card.Margin = new Thickness(0); card.Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(14, 9, 14, 9); return card;
+        panel.Children.Add(trafficChart); trafficStatus = Text("Session totals", 10, "Secondary"); trafficStatus.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; panel.Children.Add(trafficStatus); var card = Card(panel); card.Margin = new Thickness(0); card.Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(14, 9, 14, 9); return card;
     }
     private static string Country(string code) => code switch { "JP" => "◉ JP", "SG" => "◒ SG", "US" => "★ US", "KR" => "◉ KR", "TH" => "▰ TH", _ => "◎ " + code };
     private UIElement Profiles()
@@ -233,14 +257,14 @@ public sealed partial class MainWindow : Window
         var body = PageRows(Auto, Star); var header = Stack();
         var tools = new Grid(); tools.ColumnDefinitions.Add(new ColumnDefinition()); tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         tools.Children.Add(Action("+  Import profile", Import)); var refresh = Action("↻", () => { if(CanMeasureLatency) latency.Refresh(); }); refresh.ToolTip = "Refresh selected endpoint latency"; refresh.MinWidth = 44; Grid.SetColumn(refresh,1); tools.Children.Add(refresh); header.Children.Add(tools);
-        header.Children.Add(Text("Import a device profile folder. Credentials stay encrypted on this Windows account.", 12, "#9BAECD")); Put(body, header, 0);
+        header.Children.Add(Text("Import a device profile folder. Credentials stay encrypted on this Windows account.", 12, "Secondary")); Put(body, header, 0);
         var list = Stack();
         foreach (var profile in settings.Profiles.ToArray())
         {
             var row = Stack(); var heading = new Grid(); heading.ColumnDefinitions.Add(new ColumnDefinition()); heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             heading.Children.Add(Text(Country(profile.Country) + "    " + profile.Name + (settings.SelectedId == profile.Id ? "   ✓" : ""), 15));
             var measured = LatencyLabel(profile); Grid.SetColumn(measured,1); heading.Children.Add(measured); row.Children.Add(heading);
-            row.Children.Add(Text(profile.Endpoint, 12, "#9BAECD")); var actions = new WrapPanel();
+            row.Children.Add(Text(profile.Endpoint, 12, "Secondary")); var actions = new WrapPanel();
             actions.Children.Add(Action("Select", () => { settings.SelectedId = profile.Id; Changed(); Navigate("Home"); }));
             actions.Children.Add(Action("Edit", () => EditProfile(profile)));
             actions.Children.Add(AsyncAction("Delete", async () =>
@@ -287,14 +311,36 @@ public sealed partial class MainWindow : Window
             "Check physical network once",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         await backend.DiagnoseOnce();
     }
+    private string logFilter = "All";
+    private TextBlock? appliedLine;
+    private TextBlock? stageLine;
+    private static string PreviewCause(string state) => state switch
+    {
+        "WaitingForInternet" => "Network connected, waiting for Internet",
+        "Reconnecting" => "Server check failed · retry in 10s",
+        "Degraded" => "Last check failed · outbound TLS",
+        "Paused" => "Cancelled · protection retained",
+        "ActionRequired" => "Enter a server IP in Profiles",
+        "Connected" => "VPN exit verified",
+        "Connecting" => "Opening the tunnel",
+        "Verifying" => "Confirming the VPN exit",
+        _ => "Ready to connect"
+    };
     private void BuildLogs()
     {
         var grid = new Grid(); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition());
-        var tools = new DockPanel { Margin = new Thickness(0, 10, 0, 10) };
+        var toolbar = Stack();
+        appliedLine = Text("", 12);
+        stageLine = Text("", 12, "Secondary");
+        toolbar.Children.Add(appliedLine);
+        toolbar.Children.Add(stageLine);
+        toolbar.Children.Add(Combo(new[] { "All", "Health", "Routing", "State" }, logFilter,
+            value => { logFilter = value; Refresh(); }));
+        var tools = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
         var clear = Action("Clear", ClearSessionLogs); tools.Children.Add(clear);
         tools.Children.Add(Action("Export", ExportSessionLogs));
         diagnose=AsyncAction("Diagnose",ConfirmDiagnosis);
-        tools.Children.Add(diagnose); Grid.SetRow(tools, 0); grid.Children.Add(tools);
+        tools.Children.Add(diagnose); toolbar.Children.Add(tools); grid.Children.Add(toolbar);
         logText = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono,Consolas"), FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, AcceptsReturn = true, MinHeight = 0 };
         Grid.SetRow(logText, 1); grid.Children.Add(logText); content.Content = grid;
         var initialView = logText;
@@ -317,12 +363,19 @@ public sealed partial class MainWindow : Window
         if (status != null)
         {
             status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state;
-            status.Foreground = Color(action is ConnectionAction.Cancel or ConnectionAction.Stopping ? "#AFD5FF" : state == "Connected" ? "#57DCB5" : "#D7E4F8");
+            status.Foreground = Color(state switch
+            {
+                "Connected" => "Safe",
+                "Error" or "ActionRequired" => "Bad",
+                "WaitingForNetwork" or "WaitingForInternet" or "CaptivePortal" or "Degraded" or "Proxy conflict" => "Caution",
+                "Paused" or "Disconnected" => "Secondary",
+                _ => "Link"
+            });
         }
         if (detail != null)
         {
-            detail.Text = backend.Detail;
-            detail.Visibility=string.IsNullOrWhiteSpace(backend.Detail) ? Visibility.Collapsed : Visibility.Visible;
+            detail.Text = previewConnection == null ? backend.Caption : PreviewCause(state);
+            detail.Visibility = Visibility.Visible;
         }
         if(signIn!=null) signIn.Visibility=state=="CaptivePortal" ? Visibility.Visible : Visibility.Collapsed;
         if (status != null) status.ToolTip = backend.Detail;
@@ -335,7 +388,7 @@ public sealed partial class MainWindow : Window
         bool paused=state=="Paused";
         if (exit != null)
         {
-            exit.Text = "Exit IP: " + backend.ExitIp;
+            exit.Text = state == "Connected" ? "Exit IP: " + backend.ExitIp : backend.CaptureStatus;
             exit.Visibility=paused || checkPath ? Visibility.Collapsed : Visibility.Visible;
         }
         if (releaseProtection != null)
@@ -347,16 +400,16 @@ public sealed partial class MainWindow : Window
         if (uploadRate != null)
         {
             var sample = backend.Traffic.Snapshot;
-            uploadRate.Text = sample.Available ? "↑ " + TrafficMeter.Format(sample.UploadRate) + "/s" : "↑ —";
-            downloadRate!.Text = sample.Available ? "↓ " + TrafficMeter.Format(sample.DownloadRate) + "/s" : "↓ —";
+            uploadRate.Text = state == "Connected" && sample.Available ? "↑ " + TrafficMeter.Format(sample.UploadRate) + "/s" : "↑ —";
+            downloadRate!.Text = state == "Connected" && sample.Available ? "↓ " + TrafficMeter.Format(sample.DownloadRate) + "/s" : "↓ —";
             uploadTotal!.Text = TrafficMeter.Format(sample.Upload) + " sent"; downloadTotal!.Text = TrafficMeter.Format(sample.Download) + " received";
-            trafficStatus!.Text = sample.Available ? "Live · 1s · this connection" : backend.Running ? "Counters unavailable" : "Session totals · connect to see traffic";
+            trafficStatus!.Text = state == "Connected" && sample.Available ? "Live · 1s · this connection" : backend.Running ? "Counters unavailable" : "Session totals · connect to see traffic";
             trafficChart?.Sample(sample);
         }
         if (connect != null)
         {
             bool pending = action is ConnectionAction.Cancel or ConnectionAction.Stopping;
-            string tint = pending ? "PowerPending" : state == "Connected" ? "PowerConnected" : state is "Error" or "Failed" ? "PowerError" : "PowerReady";
+            string tint = pending ? "PowerPending" : state == "Connected" ? "PowerConnected" : state is "Error" or "Failed" or "ActionRequired" ? "PowerError" : "PowerReady";
             if (connect.Tag as string != tint)
             {
                 connect.SetResourceReference(BackgroundProperty, tint);
@@ -381,7 +434,21 @@ public sealed partial class MainWindow : Window
         }
         if (page == "Diagnostics" && logText != null)
         {
-            var records = backend.Log.Snapshot(); string next = string.Join(Environment.NewLine, records.Select(x => $"{x.Time:HH:mm:ss}  {x.Level}  {x.Event}\n{x.Message}"));
+            var all = backend.Log.Snapshot();
+            var active = backend.Active;
+            appliedLine!.Text = active == null ? backend.Caption :
+                $"{active.Protocol} · {backend.CaptureStatus} · {backend.Caption}";
+            var trace = all.LastOrDefault(x => x.Event == "backend.health.trace");
+            stageLine!.Text = trace == null ? "No health trace yet" :
+                string.Join("  ", InspectorExport.Redact(trace).Message.Split(' ').Where(v => v.Contains("_ms=")));
+            var records = all.Where(x => logFilter switch
+            {
+                "Health" => x.Event.StartsWith("backend.health") || x.Event.StartsWith("backend.diagnose"),
+                "Routing" => x.Event.StartsWith("backend.inspector"),
+                "State" => x.Event.StartsWith("state."),
+                _ => true
+            });
+            string next = string.Join(Environment.NewLine, records.Select(x => $"{x.Time:HH:mm:ss}  {x.Level}  {x.Event}\n{x.Message}"));
             if (next != lastLogText)
             {
                 double offset = logText.VerticalOffset;

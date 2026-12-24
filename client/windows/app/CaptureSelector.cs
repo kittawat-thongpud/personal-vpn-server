@@ -31,7 +31,7 @@ public sealed partial class MainWindow
             choice.Click += (_, _) => RequestCaptureMode(mode);
             Grid.SetColumn(choice, mode == "Proxy" ? 0 : 1); columns.Children.Add(choice);
         }
-        return new Border { Child = columns, CornerRadius = new CornerRadius(12), Background = Color("#101D30"), Padding = new Thickness(3, 2, 3, 0) };
+        return new Border { Child = columns, CornerRadius = new CornerRadius(12), Background = Color("Card"), Padding = new Thickness(3, 2, 3, 0) };
     }
     private Window CaptureConfirmation(string requested)
     {
@@ -42,15 +42,15 @@ public sealed partial class MainWindow
         var body = PageRows(Auto, Star, Auto); body.Margin = new Thickness(20);
         Put(body, Text("Switch to " + requested + "?", 21), 0);
         var message = Stack();
-        message.Children.Add(Text(requested == "TUN" ? "TUN captures apps and services and applies executable rules before site rules." : "Proxy captures apps that follow Windows HTTP / HTTPS proxy settings. App Tunnel will be disabled.", 13, "#B8C9DF"));
-        if (available && requested == "TUN") message.Children.Add(Text("Windows DNS will use the VPN adapter. TunnelOnly rules stay locked until you disconnect.", 12, "#F1C77A"));
-        if (!available) message.Children.Add(Text(CaptureCapabilities.TunNotice, 12, "#F1C77A"));
-        else if (backend.Running) message.Children.Add(Text("Your Personal VPN connection will restart after confirmation.", 12, "#F1C77A"));
+        message.Children.Add(Text(requested == "TUN" ? "TUN captures apps and services and applies executable rules before site rules." : "Proxy captures apps that follow Windows HTTP / HTTPS proxy settings. App Tunnel will be disabled.", 13, "Secondary"));
+        if (available && requested == "TUN") message.Children.Add(Text("Windows DNS will use the VPN adapter. TunnelOnly rules stay locked until you disconnect.", 12, "Caution"));
+        if (!available) message.Children.Add(Text(CaptureCapabilities.TunNotice, 12, "Caution"));
+        else if (backend.Running) message.Children.Add(Text("Your Personal VPN connection will restart after confirmation.", 12, "Caution"));
         Put(body, message, 1);
         var actions = new Grid(); actions.ColumnDefinitions.Add(new ColumnDefinition()); actions.ColumnDefinitions.Add(new ColumnDefinition());
         var cancel = Action("Cancel", () => dialog.DialogResult = false); cancel.IsCancel = true; actions.Children.Add(cancel);
         var confirm = Action("Confirm " + requested, () => dialog.DialogResult = true); confirm.Name = "ConfirmCaptureMode";
-        confirm.IsEnabled = available; confirm.IsDefault = available; confirm.Background = Color("#207B70"); Grid.SetColumn(confirm, 1); actions.Children.Add(confirm);
+        confirm.IsEnabled = available; confirm.IsDefault = available; confirm.Background = Color("Selected"); Grid.SetColumn(confirm, 1); actions.Children.Add(confirm);
         Put(body, actions, 2); dialog.Content = body; return dialog;
     }
     private async void RequestCaptureMode(string requested)

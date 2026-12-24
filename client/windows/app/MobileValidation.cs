@@ -106,6 +106,106 @@ public static class MobileValidation
         Assert(System.Text.RegularExpressions.Regex.IsMatch(@"c:\APPS\BROWSER.EXE", TunPlan.PathPattern(@"C:\Apps\browser.exe")), "Windows executable matching must ignore path casing.");
         checks.Add("Wintun plan app-before-site precedence, transport exclusions, Proxy ignores app drafts, full executable paths"); return checks;
     }
+#if PEREGRINE_LAB
+    private static double Luma(Brush brush)
+    {
+        var c = ((SolidColorBrush)brush).Color;
+        double Component(double x) => x <= .04045 ? x / 12.92 : Math.Pow((x+.055)/1.055,2.4);
+        return .2126*Component(c.R/255d)+.7152*Component(c.G/255d)+.0722*Component(c.B/255d);
+    }
+    private static double Contrast(Brush a, Brush b)
+    {
+        var x = Luma(a); var y = Luma(b);
+        return (Math.Max(x,y)+.05)/(Math.Min(x,y)+.05);
+    }
+    public static int Peregrine(string[] args)
+    {
+        string output = Path.GetFullPath(Program.Option(args, "--output")!);
+        Directory.CreateDirectory(output);
+        string report = Path.Combine(output,"results.txt");
+        void Log(string line) => File.AppendAllText(report, line + Environment.NewLine);
+        try
+        {
+            _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var clean = InspectorExport.Redact(new(DateTime.Now,"INFO","backend.health.trace",
+                "server=192.0.2.5 path=private.example secret=Data failed_stage=tls stages_ms={\"tls\":73} bypass_mode=policy_direct trigger=explicit_user"));
+            Assert(clean.Message == "failed_stage=tls bypass_mode=policy_direct trigger=explicit_user tls_ms=73", "Unexpected export fields");
+            var actual = new SessionLog();
+            for(int i=0;i<1400;i++) actual.Add("INFO","backend.retry",new string('測',700));
+            Assert(actual.Bytes <= 1048576 && actual.Snapshot().Length is >0 and <=1000, "Log limits exceeded");
+            Log("P4-08/09 bounded log and allowlisted export passed");
+            foreach(bool light in new[] {false,true})
+            {
+                var p = new ServerProfile { Name = "Fixture profile with a deliberately long name to test compact windows",
+                    Hysteria = """{"server":"127.0.0.1:443","auth":"fixture","tls":{"sni":"fixture.test"}}""" };
+                var settings = new Settings { LightTheme = light, Profiles = new() {p}, SelectedId = p.Id };
+                var window = new MainWindow(settings, preview:true) { WindowStyle = WindowStyle.None,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000, Top = -30000,
+                    MinWidth=0, MinHeight=0, ShowInTaskbar=false, ShowActivated=false };
+                window.Show();
+                try
+                {
+                    Assert(window.HiddenCloseForTest(), "Taskbar or tray visibility lost");
+                    foreach(int pct in new[]{100,150,200})
+                    {
+                        double factor = pct/100d;
+                        foreach(var state in Enum.GetNames<VpnState>())
+                        {
+                            var action = state switch {
+                                "Connected"=>ConnectionAction.Disconnect,
+                                "Disconnected" or "Error" or "ActionRequired"=>ConnectionAction.Connect,
+                                "Paused"=>ConnectionAction.Retry,
+                                "Disconnecting"=>ConnectionAction.Stopping,
+                                _=>ConnectionAction.Cancel };
+                            var size = new Size(380,590);
+                            var root = window.HomeForTest(size,1,action,state);
+                            // Scale the real visual tree within an equally enlarged HWND. Keep the
+                            // logical viewport fixed and test transformed pixel bounds at each DPI.
+                            root.LayoutTransform = new ScaleTransform(factor,factor);
+                            window.Width = size.Width * factor; window.Height = size.Height * factor;
+                            window.UpdateLayout();
+                            window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                            var elements = Elements(root).ToArray();
+                            var button = elements.OfType<Button>().Single(x=>x.Name=="ConnectButton");
+                            var label = elements.OfType<TextBlock>().Single(x=>x.Name=="PowerLabel");
+                            var cause = elements.OfType<TextBlock>().Single(x=>x.Name=="CauseText");
+                            foreach(var control in new FrameworkElement[]{button,label,cause})
+                            {
+                                var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
+                                Assert(control.IsVisible && bounds.Left>=-1 && bounds.Top>=-1 && bounds.Height>0 &&
+                                    bounds.Bottom<=window.ActualHeight+1 && bounds.Right<=window.ActualWidth+1,
+                                    $"Clipping {control.Name} {state} {pct}% {bounds}");
+                            }
+                            Assert(!string.IsNullOrWhiteSpace(cause.Text) && label.Text==ConnectionActions.Label(action), "Cause/action missing");
+                            Assert(cause.ActualHeight+1>=cause.DesiredSize.Height-cause.Margin.Top-cause.Margin.Bottom, "Cause cut short");
+                            var ratio = Math.Min(Contrast(button.Foreground,button.Background), Contrast(cause.Foreground,window.Background));
+                            Assert(ratio >= 4.5,$"Insufficient contrast {ratio}");
+                            Log($"P4-03 light={light} scale={pct} state={state} contrast={ratio:F3} cause={cause.Text}");
+                            if(state is "Verifying" or "Reconnecting" or "Paused" or "Connected")
+                                SavePreview(root, new Size(size.Width*factor,size.Height*factor),Path.Combine(output,$"{light}-{pct}-{state}.png"));
+                            root.LayoutTransform=Transform.Identity;
+                        }
+                    }
+                    window.FillPreviewLogs();
+                    var inspector = window.LayoutForTest("Diagnostics",new Size(438,750));
+                    var log = Elements(inspector).OfType<TextBox>().Single(t=>t.IsReadOnly && t.AcceptsReturn);
+                    Assert(log.VerticalOffset>0 && log.VerticalOffset>=log.ExtentHeight-log.ViewportHeight-2,"Inspector did not start at latest");
+                    log.ScrollToHome(); window.UpdateLayout();
+                    window.UpdatePreviewLogs();
+                    Assert(log.VerticalOffset<1,"Reading position moved after appending");
+                    foreach (string page in new[]{"Settings","Profiles","AppTunnel","SiteTunnel"})
+                        SavePreview(window.LayoutForTest(page,new Size(438,750)),new Size(438,750),Path.Combine(output,$"{light}-{page}.png"));
+                }
+                finally { window.StopPreview(); }
+            }
+            var tray = TrayValidation.Checks();
+            foreach (string line in tray) Log(line);
+            Assert(tray.Any(x=>x.StartsWith("native input: single-request")), "Native tray interaction missing");
+            return 0;
+        }
+        catch(Exception ex) { Log(ex.ToString()); return 1; }
+    }
+#endif
     public static int Run(string[] args)
     {
         MainWindow? window = null; var checks = new List<string>();

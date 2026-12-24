@@ -38,9 +38,10 @@ public sealed partial class MainWindow
     private TrayState TraySnapshot()
     {
         var profile = settings.Profiles.FirstOrDefault(x => x.Id == settings.SelectedId);
-        return new(backend.State, settings.Protocol, settings.CaptureMode, backend.Running, connectBusy,
+        var applied = backend.Active ?? settings;
+        return new(backend.State, applied.Protocol, applied.CaptureMode, backend.Running, connectBusy,
             dirty, IsVisible, backend.ExitIp, profile?.Xray != null, profile?.Hysteria != null,
-            settings.Profiles.Select(x => new TrayProfile(x.Id, x.Name, x.Id == settings.SelectedId)).ToArray(), stopBusy || quitInProgress);
+            settings.Profiles.Select(x => new TrayProfile(x.Id, x.Name, x.Id == settings.SelectedId)).ToArray(), stopBusy || quitInProgress, backend.Caption);
     }
     private void RestoreFromTray()
     {
@@ -133,7 +134,7 @@ public sealed partial class MainWindow
     private void ExportSessionLogs()
     {
         var picker = new SaveFileDialog { FileName = "personal-vpn-session.json", Filter = "JSON|*.json" };
-        if (picker.ShowDialog(this) == true) File.WriteAllText(picker.FileName, JsonSerializer.Serialize(backend.Log.Snapshot(), Store.JsonOptions));
+        if (picker.ShowDialog(this) == true) File.WriteAllText(picker.FileName, JsonSerializer.Serialize(backend.Log.Snapshot().Select(InspectorExport.Redact), Store.JsonOptions));
     }
     internal bool HiddenCloseForTest()
     {

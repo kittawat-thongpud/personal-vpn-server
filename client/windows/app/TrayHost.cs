@@ -11,7 +11,7 @@ namespace PersonalVpn;
 public sealed record TrayProfile(string Id, string Name, bool Selected);
 public sealed record TrayState(string Status, string Protocol, string CaptureMode, bool Running,
     bool Busy, bool Dirty, bool WindowVisible, string ExitIp, bool HasReality, bool HasHysteria,
-    IReadOnlyList<TrayProfile> Profiles, bool Stopping = false);
+    IReadOnlyList<TrayProfile> Profiles, bool Stopping = false, string Cause = "");
 
 // WinForms provides the native shell notification icon. WPF owns connection state
 // and all actions run on its UI thread; this class never changes network settings.
@@ -70,7 +70,7 @@ public sealed class TrayHost : IDisposable
     {
         foreach (var item in menu.Items.Cast<Forms.ToolStripItem>().ToArray()) item.Dispose(); menu.Items.Clear();
         var s = state();
-        menu.Items.Add(Item("status", "Personal VPN · " + s.Status, false));
+        menu.Items.Add(Item("status", "Personal VPN · " + s.Status + (s.Cause.Length == 0 ? "" : " · " + s.Cause), false));
         menu.Items.Add(Item("open", s.WindowVisible ? "Show Personal VPN" : "Open Personal VPN"));
         if (s.WindowVisible) menu.Items.Add(Item("hide", "Hide to tray"));
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -107,7 +107,7 @@ public sealed class TrayHost : IDisposable
     public void Update()
     {
         if (disposed) return; var s = state();
-        string text = "Personal VPN · " + s.Status + " · " + s.Protocol; icon.Text = text.Length > 63 ? text[..63] : text;
+        string text = "Personal VPN · " + s.Status + " · " + s.Protocol + " · " + s.Cause; icon.Text = text.Length > 63 ? text[..63] : text;
         icon.Icon = icons[s.Status == "Connected" ? "#16C8A0" : s.Running ? "#F1C77A" : "#8395B2"];
         if (s.Status != lastStatus && (s.Status is "Reconnecting" or "Proxy conflict") && DateTime.UtcNow - lastNotice > TimeSpan.FromSeconds(30))
         { lastNotice = DateTime.UtcNow; icon.ShowBalloonTip(4000, "Personal VPN · " + s.Status, "Open Backend logs for the connection result. No automatic Direct fallback.", Forms.ToolTipIcon.Warning); }

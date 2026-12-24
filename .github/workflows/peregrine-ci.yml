@@ -490,6 +490,27 @@ jobs:
           persist-credentials: false
       - name: Measure real DPI of a monitor-aware HWND
         run: ./scripts/ci/dpi.ps1
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: P4 WPF layout, contrast, native shell and bounded Inspector
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-Content client/windows/app/app.manifest -Raw) -notmatch 'PerMonitorV2') { throw 'Missing monitor awareness' }
+          dotnet build client/windows/app -c Release -p:PeregrineLab=true
+          if ($LASTEXITCODE) { throw 'WPF compile failed' }
+          $p = Start-Process client/windows/app/bin/Release/net10.0-windows/PersonalVPN.exe -ArgumentList '--peregrine-ui --output win-ui' -PassThru
+          if (-not $p.WaitForExit(120000)) { throw 'WPF test timeout' }
+          Get-Content win-ui/results.txt
+          if ($p.ExitCode) { throw "WPF test exit $($p.ExitCode)" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wpf-${{ github.sha }}-${{ github.run_attempt }}
+          path: win-ui
+          retention-days: 7
+          if-no-files-found: error
+
 
   p4-android-ui:
     needs: [p1-baseline, p1-android-abi]
