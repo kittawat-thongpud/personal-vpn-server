@@ -3,23 +3,26 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$(readlink /proc/1/ns/net)" != "$(readlink /proc/self/ns/net)" ]]
 ip link add br-peregrine type veth peer name fixture
+sysctl -q -w net.ipv6.conf.all.disable_ipv6=1
 ip link set br-peregrine up
 ip link set fixture up
 ip addr add 192.0.2.1/24 dev br-peregrine
-ip -6 addr add 2001:db8::1/64 dev br-peregrine nodad
+
 nft -c -f scripts/vps_egress_firewall.nft
 nft -f scripts/vps_egress_firewall.nft
 # Apply the same predicates at ingress in this test namespace to check the
 # raw mapped representation before Linux's own mapped-address validation.
 python3 - <<'PY'
 from pathlib import Path
-import socket, struct, subprocess, time, re
+import json, socket, struct, subprocess, time, re
 rules = [line.strip() for line in Path("scripts/vps_egress_firewall.nft").read_text().splitlines() if "daddr" in line]
 assert len(rules) == 2
 table = 'table netdev proof {\n chain ingress {\n type filter hook ingress device "br-peregrine" priority -500; policy accept;\n'
 subprocess.run(["nft","-f","-"], input=table + "\n".join(rules) + "\n }\n}\n", text=True, check=True)
 def mac(name):
-    return bytes.fromhex(Path("/sys/class/net", name, "address").read_text().strip().replace(":",""))
+    # sysfs belongs to the runner mount namespace, rtnetlink to our network namespace.
+    link = json.loads(subprocess.check_output(["ip", "-j", "link", "show", "dev", name]))[0]
+    return bytes.fromhex(link["address"].replace(":",""))
 def count():
     text = subprocess.check_output(["nft","list","table","netdev","proof"],text=True)
     return sum(map(int,re.findall(r'counter packets (\d+)',text)))

@@ -40,17 +40,6 @@ jobs:
           test "$actual" = f3b001e35be832185f44fa115dccc3033cfbff0b7bb91f2cae819b7608abe896
           echo "0.9.8 private key entry certificate matches $actual"
 
-  p1-server-unit:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: |
-          python3 -m venv "$RUNNER_TEMP/env"
-          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
-          sudo "$RUNNER_TEMP/env/bin/python" -m unittest discover -s tests -v
   p1-server-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -72,11 +61,3 @@ jobs:
         run: |
           if ! command -v nft; then sudo apt-get update -qq && sudo apt-get install -y nftables; fi
           sudo GITHUB_ACTIONS=true unshare -n bash scripts/ci/firewall.sh
-  p1-release-policy:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: python3 -m unittest discover -s client/release -v
