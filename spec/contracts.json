@@ -91,6 +91,8 @@
     "physical_probe": "explicit_user",
     "endpoint": "ip_literal_only",
     "proxy_dns": "require_attribution_before_egress_or_refuse_switch",
-    "child_processes": "creation_events_with_snapshot_repair"
-  }
+    "child_processes": "creation_events_with_snapshot_repair",
+    "crash_budget_approved": "policy_direct_recovery_ms"
+  },
+  "sing_box_revision": "c005f35300ce76427dc285481ec5695f5b179cd2"
 }

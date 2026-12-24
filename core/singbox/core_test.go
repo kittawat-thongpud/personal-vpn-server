@@ -38,3 +38,15 @@ func TestConcurrentCloseCancelsAndJoinsProbeBeforeClosingInstance(t *testing.T){
  if b.earlyClose.Load()||b.closes.Load()!=1{t.Fatal("instance lifetime overlapped a probe or closed twice")}
  if _,err:=c.Verify();err==nil{t.Fatal("closed core accepted a new probe")}
 }
+
+type stuck struct { blockedProbe; release chan struct{} }
+func (b *stuck) Close(){<-b.release; b.closes.Add(1)}
+func TestCloseDeadlineFencesInstance(t *testing.T){
+ b:=&stuck{release:make(chan struct{})}
+ c:=&Core{instance:b}
+ start:=time.Now()
+ if c.CloseWithin(50)||time.Since(start)>time.Second{t.Fatal("native close exceeded deadline or reported false success")}
+ if c.Upload()!=0||c.Download()!=0{t.Fatal("stale instance visible")}
+ close(b.release)
+ if !c.CloseWithin(1000)||b.closes.Load()!=1{t.Fatal("late completion not joined")}
+}

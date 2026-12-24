@@ -8,6 +8,7 @@ enum class BypassMode { os_excluded, policy_direct }
 enum class ProbeStage { endpoint_dns, dns, dial, tls, ttfb, body }
 object PeregrineSpec {
     const val ACME_PORT = 80
+    const val ADAPTER_READY_TIMEOUT_MS = 15000
     const val ANDROID_MTU = 1280
     const val BACKOFF_BASE_MS = 2000
     const val BACKOFF_MAX_MS = 30000
@@ -15,11 +16,15 @@ object PeregrineSpec {
     const val CODENAME = "Peregrine"
     const val COMPOSE_START_S = 30
     const val COMPOSE_TIMEOUT_S = 120
+    const val CORE_BOOT_TIMEOUT_MS = 6500
     const val CORE_CLOSE_MS = 2000
+    const val CORE_CRASH_BACKOFF_MS = 250
+    const val CORE_MAX_COMMAND_BYTES = 2097152
     const val EVENTS = "probe_scope,stages_ms,failed_stage,http_status,bypass_mode,trigger,generation"
     const val GENERATION = "1.x"
     const val GUARD_CHILD_PROCESSES = "creation_events_with_snapshot_repair"
     const val GUARD_CRASH_BUDGET = "policy_direct_recovery_ms"
+    const val GUARD_CRASH_BUDGET_APPROVED = "policy_direct_recovery_ms"
     const val GUARD_ENDPOINT = "ip_literal_only"
     const val GUARD_PHYSICAL_PROBE = "explicit_user"
     const val GUARD_PLANNED = "Cancel,Paused,Reconnect,PolicyChange"
@@ -36,14 +41,21 @@ object PeregrineSpec {
     const val NOTIFICATION_INTERVAL_MS = 2000
     const val OS_EVENT_UI_LIMIT_MS = 3000
     const val PASSIVE_VETO_WINDOW_MS = 15000
+    const val PIPE_MAX_BYTES = 1048576
+    const val PIPE_TIMEOUT_MS = 1800
     const val POLICY_DIRECT_RECOVERY_MS = 10000
     const val PRECEDENCE = "internal_control,Block,TunnelOnly,app,site_longest,app_default,site_default,Tunnel"
+    const val PROBE_BODY_BYTES = 128
+    const val PROBE_STAGE_TIMEOUT_MS = 5000
     const val PROXY_HTTP_PORT = 17890
     const val PROXY_SOCKS_PORT = 17891
     const val RETRY_CAP = 5
     const val SCHEMA_VERSION = 1
     const val SERVER_PORT = 443
+    const val SERVICE_COMMAND_TIMEOUT_MS = 2400
+    const val SERVICE_POLL_MS = 500
     const val SHARED_UID = "Block,TunnelOnly,Tunnel,Bypass"
+    const val SING_BOX_REVISION = "c005f35300ce76427dc285481ec5695f5b179cd2"
     const val SOFT_VERIFY_ROUNDS = 1
     const val UI_ALABASTER_BREAST_ACTIVE = "#0284C7"
     const val UI_ALABASTER_BREAST_ATTENTION = "#D97706"

@@ -27,5 +27,15 @@
   "android_mtu": 1280,
   "xray_socks_port": 10808,
   "hysteria_socks_port": 10809,
-  "latency_timeout_ms": 3000
+  "latency_timeout_ms": 3000,
+  "probe_stage_timeout_ms": 5000,
+  "probe_body_bytes": 128,
+  "pipe_max_bytes": 1048576,
+  "pipe_timeout_ms": 1800,
+  "service_poll_ms": 500,
+  "adapter_ready_timeout_ms": 15000,
+  "service_command_timeout_ms": 2400,
+  "core_crash_backoff_ms": 250,
+  "core_boot_timeout_ms": 6500,
+  "core_max_command_bytes": 2097152
 }

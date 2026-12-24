@@ -9,6 +9,7 @@ public enum ProbeStage { endpoint_dns, dns, dial, tls, ttfb, body }
 public static class PeregrineSpec
 {
     public const int ACME_PORT = 80;
+    public const int ADAPTER_READY_TIMEOUT_MS = 15000;
     public const int ANDROID_MTU = 1280;
     public const int BACKOFF_BASE_MS = 2000;
     public const int BACKOFF_MAX_MS = 30000;
@@ -16,11 +17,15 @@ public static class PeregrineSpec
     public const string CODENAME = "Peregrine";
     public const int COMPOSE_START_S = 30;
     public const int COMPOSE_TIMEOUT_S = 120;
+    public const int CORE_BOOT_TIMEOUT_MS = 6500;
     public const int CORE_CLOSE_MS = 2000;
+    public const int CORE_CRASH_BACKOFF_MS = 250;
+    public const int CORE_MAX_COMMAND_BYTES = 2097152;
     public const string EVENTS = "probe_scope,stages_ms,failed_stage,http_status,bypass_mode,trigger,generation";
     public const string GENERATION = "1.x";
     public const string GUARD_CHILD_PROCESSES = "creation_events_with_snapshot_repair";
     public const string GUARD_CRASH_BUDGET = "policy_direct_recovery_ms";
+    public const string GUARD_CRASH_BUDGET_APPROVED = "policy_direct_recovery_ms";
     public const string GUARD_ENDPOINT = "ip_literal_only";
     public const string GUARD_PHYSICAL_PROBE = "explicit_user";
     public const string GUARD_PLANNED = "Cancel,Paused,Reconnect,PolicyChange";
@@ -37,14 +42,21 @@ public static class PeregrineSpec
     public const int NOTIFICATION_INTERVAL_MS = 2000;
     public const int OS_EVENT_UI_LIMIT_MS = 3000;
     public const int PASSIVE_VETO_WINDOW_MS = 15000;
+    public const int PIPE_MAX_BYTES = 1048576;
+    public const int PIPE_TIMEOUT_MS = 1800;
     public const int POLICY_DIRECT_RECOVERY_MS = 10000;
     public const string PRECEDENCE = "internal_control,Block,TunnelOnly,app,site_longest,app_default,site_default,Tunnel";
+    public const int PROBE_BODY_BYTES = 128;
+    public const int PROBE_STAGE_TIMEOUT_MS = 5000;
     public const int PROXY_HTTP_PORT = 17890;
     public const int PROXY_SOCKS_PORT = 17891;
     public const int RETRY_CAP = 5;
     public const int SCHEMA_VERSION = 1;
     public const int SERVER_PORT = 443;
+    public const int SERVICE_COMMAND_TIMEOUT_MS = 2400;
+    public const int SERVICE_POLL_MS = 500;
     public const string SHARED_UID = "Block,TunnelOnly,Tunnel,Bypass";
+    public const string SING_BOX_REVISION = "c005f35300ce76427dc285481ec5695f5b179cd2";
     public const int SOFT_VERIFY_ROUNDS = 1;
     public const string UI_ALABASTER_BREAST_ACTIVE = "#0284C7";
     public const string UI_ALABASTER_BREAST_ATTENTION = "#D97706";

@@ -1,14 +1,24 @@
 param([ValidateSet('x64','x86')][string]$Architecture, [string]$Destination)
 $ErrorActionPreference = 'Stop'
 $patchRoot = Join-Path $PSScriptRoot 'native'
-$commit = 'c005f35300ce76427dc285481ec5695f5b179cd2'
+$shared = (Resolve-Path "$PSScriptRoot/../../core/singbox").Path
+$spec = (Resolve-Path "$PSScriptRoot/../../spec").Path
+$commit = (Get-Content "$spec/contracts.json" -Raw | ConvertFrom-Json).sing_box_revision
 $source = Join-Path $env:RUNNER_TEMP ('personal-vpn-sing-box-' + $Architecture)
-git clone --filter=blob:none https://github.com/SagerNet/sing-box.git $source
+git -c core.autocrlf=false clone --config core.autocrlf=false --filter=blob:none https://github.com/SagerNet/sing-box.git $source
 if ($LASTEXITCODE -ne 0) { throw 'Source clone failed' }
 Push-Location $source
 try {
     git checkout --detach $commit
     if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $commit) { throw 'Source revision mismatch' }
+    python "$shared/check_patch.py"
+    if ($LASTEXITCODE -ne 0) { throw 'Pinned TLS anchors failed' }
+    New-Item -ItemType Directory -Force -Path experimental/peregrinespec,experimental/personalvpn,cmd/peregrine | Out-Null
+    Copy-Item "$spec/generated/go/spec.go" experimental/peregrinespec/
+    Copy-Item "$shared/personal*.go" experimental/libbox/
+    Copy-Item "$shared/health_test.go" experimental/libbox/personal_health_test.go
+    Copy-Item "$shared/core*.go" experimental/personalvpn/
+    Copy-Item "$shared/windows.go" cmd/peregrine/
     go mod vendor
     if ($LASTEXITCODE -ne 0) { throw 'Verified dependency download failed' }
     $file = Join-Path $source 'vendor/github.com/sagernet/sing-tun/tun_windows.go'
@@ -46,8 +56,11 @@ try {
     Copy-Item $file (Join-Path (Split-Path $Destination) 'TUN-SOURCE.txt')
     foreach ($name in @('personalvpn_route_windows.go','tun_bind_windows.go')) { Copy-Item (Join-Path $native $name) (Join-Path (Split-Path $Destination) ($name + '.txt')) }
     $env:GOOS='windows'; $env:GOARCH=if ($Architecture -eq 'x86') { '386' } else { 'amd64' }; $env:CGO_ENABLED='0'
-    go test -mod=vendor -tags with_gvisor ./vendor/github.com/sagernet/sing-tun -run TestPersonalVPN -count=1 -v
+    $tags = 'with_gvisor,with_quic,with_utls'
+    go test -mod=vendor -tags $tags -ldflags '-checklinkname=0' ./experimental/personalvpn ./experimental/libbox -run 'Test(PersonalTrace|PersonalHealthHysteria|ProbeCancellation|ConcurrentClose|CloseDeadline)' -count=1 -v
+    if ($LASTEXITCODE -ne 0) { throw "Native wrapper qualification failed ($Architecture)" }
+    go test -mod=vendor -tags $tags ./vendor/github.com/sagernet/sing-tun -run TestPersonalVPN -count=1 -v
     if ($LASTEXITCODE -ne 0) { throw 'Windows native egress regression tests failed' }
-    go build -mod=vendor -trimpath -tags with_gvisor -ldflags '-s -w -X github.com/sagernet/sing-box/constant.Version=1.14.4-personalvpn.2' -o $Destination ./cmd/sing-box
+    go build -mod=vendor -trimpath -tags $tags -ldflags '-checklinkname=0 -s -w -X github.com/sagernet/sing-box/constant.Version=1.14.4-peregrine' -o $Destination ./cmd/peregrine
     if ($LASTEXITCODE -ne 0) { throw 'TUN core build failed' }
 } finally { Pop-Location }

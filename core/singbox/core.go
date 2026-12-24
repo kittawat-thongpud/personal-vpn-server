@@ -3,6 +3,8 @@ package personalvpn
 
 import (
  "context"
+ "time"
+ "github.com/sagernet/sing-box/experimental/peregrinespec"
  "encoding/json"
  "errors"
  "sync"
@@ -22,17 +24,42 @@ type coreInstance interface {
 }
 type Core struct { instance coreInstance; platform *mobilePlatform; mu sync.Mutex; probes sync.WaitGroup; pending map[uint64]context.CancelFunc; nextProbe uint64; closeDone chan struct{} }
 func Start(root, config string, platform Platform) (*Core,error) {
- p := &mobilePlatform{callback:platform}
- instance, err := libbox.PersonalStart(root, config, p)
+ var p *mobilePlatform
+ var adapter libbox.PlatformInterface
+ if platform!=nil {p=&mobilePlatform{callback:platform};adapter=p}
+ instance, err := libbox.PersonalStart(root, config, adapter)
  if err != nil { return nil,err }
  return &Core{instance:instance,platform:p,closeDone:make(chan struct{})},nil
 }
-func (c *Core) Close() {
- c.mu.Lock();instance:=c.instance
- if instance==nil { done:=c.closeDone;c.mu.Unlock();if done!=nil{<-done};return }
- c.instance=nil;if c.closeDone==nil{c.closeDone=make(chan struct{})};done:=c.closeDone
- pending:=c.cancellationsLocked();c.mu.Unlock();for _,cancel:=range pending{cancel()}
- instance.CancelPending();c.probes.Wait();instance.Close();close(done)
+func (c *Core) Close() { c.CloseWithin(spec.CORE_CLOSE_MS) }
+
+// A timeout fences the instance immediately. Do not reopen its adapter until
+// the owner receives completion or the Windows process has been reaped.
+func (c *Core) CloseWithin(milliseconds int32) bool {
+ if milliseconds <= 0 || milliseconds > spec.CORE_CLOSE_MS {milliseconds=spec.CORE_CLOSE_MS}
+ deadline:=time.NewTimer(time.Duration(milliseconds)*time.Millisecond)
+ defer deadline.Stop()
+ c.mu.Lock()
+ if c.closeDone==nil {c.closeDone=make(chan struct{})}
+ done:=c.closeDone
+ instance:=c.instance
+ if instance!=nil{
+  c.instance=nil
+  pending:=c.cancellationsLocked()
+  go func(){
+   for _,cancel:=range pending{cancel()}
+   instance.CancelPending()
+   c.probes.Wait()
+   instance.Close()
+   close(done)
+  }()
+ }
+ c.mu.Unlock()
+ select {case <-done:return true; case <-deadline.C:return false}
+}
+func (c *Core) Trace()string{
+ c.mu.Lock();instance:=c.instance;c.mu.Unlock()
+ if v,ok:=instance.(interface{Trace()string});ok{return v.Trace()};return "{}"
 }
 func (c *Core) cancellationsLocked() []context.CancelFunc { pending:=make([]context.CancelFunc,0,len(c.pending));for _,cancel:=range c.pending{pending=append(pending,cancel)};return pending }
 func (c *Core) CancelPending() { c.mu.Lock();pending:=c.cancellationsLocked();c.mu.Unlock();for _,cancel:=range pending{cancel()} }
@@ -42,11 +69,11 @@ func (c *Core) beginProbe() (coreInstance,context.Context,func(),error) {
  ctx,cancel:=context.WithCancel(context.Background());if c.pending==nil{c.pending=make(map[uint64]context.CancelFunc)};c.nextProbe++;id:=c.nextProbe;c.pending[id]=cancel;c.probes.Add(1)
  done:=func(){cancel();c.mu.Lock();delete(c.pending,id);c.mu.Unlock();c.probes.Done()};return c.instance,ctx,done,nil
 }
-func (c *Core) VerifyAt(address, certificate string) (string,error) { instance,ctx,done,err:=c.beginProbe();if err!=nil{return "",err};defer done();return instance.VerifyAtContext(ctx,address,certificate) }
-func (c *Core) VerifyCapturedAt(address, certificate string) (string,error) { instance,ctx,done,err:=c.beginProbe();if err!=nil{return "",err};defer done();return instance.VerifyCapturedAtContext(ctx,address,certificate) }
+func (c *Core) VerifyAt(address, certificate string) (string,error) { instance,ctx,done,err:=c.beginProbe();if err!=nil{return "",err};defer done();result,err:=instance.VerifyAtContext(ctx,address,certificate);if ctx.Err()!=nil{return "",ctx.Err()};return result,err }
+func (c *Core) VerifyCapturedAt(address, certificate string) (string,error) { instance,ctx,done,err:=c.beginProbe();if err!=nil{return "",err};defer done();result,err:=instance.VerifyCapturedAtContext(ctx,address,certificate);if ctx.Err()!=nil{return "",ctx.Err()};return result,err }
 func (c *Core) Upload() int64 { c.mu.Lock(); defer c.mu.Unlock(); if c.instance==nil { return 0 }; return c.instance.Upload() }
 func (c *Core) Download() int64 { c.mu.Lock(); defer c.mu.Unlock(); if c.instance==nil { return 0 }; return c.instance.Download() }
-func (c *Core) NetworkChanged() { c.mu.Lock(); defer c.mu.Unlock(); if c.instance!=nil { c.platform.update() } }
+func (c *Core) NetworkChanged() { c.mu.Lock();active:=c.instance!=nil;p:=c.platform;c.mu.Unlock();if active && p!=nil{p.update()} }
 func Check(config string) error { return libbox.CheckConfig(config) }
 type stringsIterator struct { values []string; index int }
 func (i *stringsIterator) Len() int32 { return int32(len(i.values)-i.index) }

@@ -4,6 +4,7 @@ package libbox
 
 import (
  "context"
+ "github.com/sagernet/sing-box/experimental/peregrinespec"
  "crypto/tls"
  "crypto/x509"
  "fmt"
@@ -28,7 +29,7 @@ import (
 
 type PersonalInstance struct {
  box *box.Box; ctx context.Context; cancel context.CancelFunc; up, down atomic.Int64
- probeMu sync.Mutex; probes map[uint64]context.CancelFunc; nextProbe uint64
+ lastTrace atomic.Pointer[string]; probeMu sync.Mutex; probes map[uint64]context.CancelFunc; nextProbe uint64
 }
 
 func PersonalStart(root, config string, platform PlatformInterface) (*PersonalInstance, error) {
@@ -36,9 +37,11 @@ func PersonalStart(root, config string, platform PlatformInterface) (*PersonalIn
  // file. Configs remain in memory and backend events are bounded by the app.
  sBasePath = root; sWorkingPath = root; sTempPath = root; sUserID = os.Getuid(); sGroupID = os.Getgid()
  ctx, cancel := context.WithCancel(baseContext(platform))
+ if platform != nil {
  power := powerreport.NewManager()
  service.MustRegister[*powerreport.Manager](ctx, power)
  service.MustRegister[adapter.PlatformInterface](ctx, &platformInterfaceWrapper{iif: platform, powerManager: power})
+ }
  options, err := parseConfig(ctx, config)
  if err != nil { cancel(); return nil, err }
  instance, err := box.New(box.Options{Options: options, Context: ctx})
@@ -56,7 +59,7 @@ func (c *PersonalInstance) CancelPending() {
 }
 func (c *PersonalInstance) probeContext(parent context.Context) (context.Context,func()) {
  base:=c.ctx;if base==nil { base=context.Background() }
- ctx,cancel:=context.WithTimeout(base,8*time.Second)
+ ctx,cancel:=context.WithTimeout(base,time.Duration(spec.HEALTH_TIMEOUT_MS)*time.Millisecond)
  stop:=context.AfterFunc(parent,cancel)
  if parent.Err()!=nil { cancel() }
  c.probeMu.Lock();if c.probes==nil { c.probes=make(map[uint64]context.CancelFunc) };c.nextProbe++;id:=c.nextProbe;c.probes[id]=cancel;c.probeMu.Unlock()
@@ -99,7 +102,7 @@ func (c *PersonalInstance) VerifyCapturedAt(address, certificate string) (string
 }
 func (c *PersonalInstance) VerifyCapturedAtContext(parent context.Context,address, certificate string) (string,error) {
  resolver:=&net.Resolver{PreferGo:true,Dial:func(ctx context.Context, network, _ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,network,"172.29.255.2:53")}}
- dialer:=&net.Dialer{Resolver:resolver,Timeout:5*time.Second}
+ dialer:=&net.Dialer{Resolver:resolver,Timeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond}
  return c.verifyHTTP(parent,address,certificate,dialer.DialContext)
 }
 func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificate string, dial func(context.Context,string,string)(net.Conn,error)) (string, error) {
@@ -108,7 +111,10 @@ func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificat
  ctx,done:=c.probeContext(parent);defer done()
  // Read the authenticated response before closing its transport. Requesting
  // Connection: close can race the upstream QUIC stream's buffered final data.
- transport := &http.Transport{DialContext:dial,TLSHandshakeTimeout:5*time.Second,ResponseHeaderTimeout:5*time.Second}
+ trace := newProbeTrace()
+ defer func(){ data:=trace.snapshot(); c.lastTrace.Store(&data) }()
+ ctx = trace.attach(ctx)
+ transport := &http.Transport{DialContext:trace.dial(dial),TLSHandshakeTimeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond,ResponseHeaderTimeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond}
  if certificate != "" {
   roots := x509.NewCertPool()
   if !roots.AppendCertsFromPEM([]byte(certificate)) { return "", os.ErrInvalid }
@@ -120,11 +126,15 @@ func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificat
  response, err := client.Do(request)
  if err != nil { return "", err }
  defer response.Body.Close()
- body, err := io.ReadAll(io.LimitReader(response.Body, 129))
+ trace.begin("body")
+ body, err := io.ReadAll(io.LimitReader(response.Body, spec.PROBE_BODY_BYTES+1))
  if err != nil { return "", err }
+ trace.end("body")
  value := strings.TrimSpace(string(body))
  if response.StatusCode != 200 { return "",fmt.Errorf("health HTTP status %d",response.StatusCode) }
- if len(body)>128 || net.ParseIP(value) == nil { return "",errorsHealthResponse }
+ if len(body)>spec.PROBE_BODY_BYTES || net.ParseIP(value) == nil { return "",errorsHealthResponse }
  return value, nil
 }
 var errorsHealthResponse = fmt.Errorf("health response invalid")
+
+func (c *PersonalInstance) Trace()string{if data:=c.lastTrace.Load();data!=nil{return *data};return "{}"}
