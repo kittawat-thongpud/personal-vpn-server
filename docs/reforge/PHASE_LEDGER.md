@@ -1,5 +1,7 @@
 # Peregrine 1.0.0 • Phase 1
 
+**Gate 1 • GO for Phase 1 only** · [24 of 24 passed](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105) on [8be0321096de7bcc409ed41d1134599e5908e02b](https://github.com/kittawat-thongpud/personal-vpn-server/commit/8be0321096de7bcc409ed41d1134599e5908e02b). Phase 2 awaits separate authorization.
+
 Owner authorization ends at Gate 1. No public release, main update or VPS operation.
 
 - Base commit `f536226ed9264ec9c32eedd220a06a830ee56898` (server 0.1.1 and client 0.9.8). Clean detached worktree verified before creating `reforge/v1-peregrine`. Original worktree and untracked files left in place.
@@ -37,4 +39,41 @@ Only git push --no-follow-tags origin HEAD:refs/heads/reforge/v1-peregrine is us
 
 The 17 future-phase roles are regression checks only. Windows uses real builds, path and model fixtures, health and recovery mocks, and a monitor-aware HWND. Android roles check selected executed JVM test cases in the exact run's XML, tied to the source SHA. Other roles compile Go bindings, run loopback cores, verify design tokens and inspect synthetic release inputs. None certify production kill switches, actual UI clicks, ETW, network transitions, physical DPI switching, emulator behavior or installed upgrades.
 
-Gate 1 awaits full-run evidence. Stop here for owner review before Phase 2.
+## Gate 1 evidence • 25 December 2026 (Asia/Shanghai)
+
+[Run 51637132105](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105) on 8be0321096de7bcc409ed41d1134599e5908e02b completed successfully on attempt 1. The watcher exited 0. The Actions jobs API returned all 24 distinct expected IDs on the same SHA with success and no missing, skipped or cancelled jobs. The following receipt is documentation only. [Changed files from the frozen base](https://github.com/kittawat-thongpud/personal-vpn-server/compare/f536226ed9264ec9c32eedd220a06a830ee56898...8be0321096de7bcc409ed41d1134599e5908e02b).
+
+- Ubuntu ran all 20 server tests, including POSIX group enforcement. The actual scratch containers used separate read-only config directories. Hysteria switched from pinned UDP 443 to the ACME profile's UDP 443 plus TCP 80 and back to UDP 443. The test used ephemeral host loopback bindings.
+- During revoke-device --apply, both service start timestamps advanced. The revoked device lost data transfer on both existing streams and could not authenticate again. Timed from the start of the command, the other device reconnected within **707 ms on Xray** and **759 ms on Hysteria**. These are upper bounds on this fixture, including client launch, with no production SLA implied. Rollback retained denial.
+- Both tunnel cores denied a private mapped target and private IPv4 fixtures. Go normalizes mapped addresses. The raw mapped prefix is in DENY_CIDRS and the optional nft template, excluded from the core CIDR array to avoid blocking ordinary IPv4. The isolated ingress test recorded one drop for each of two mapped representations, ULA, LAN and metadata and zero drops for the allowed control. A normalized public IPv4 destination is subject to IPv4 rules. No claim of preserving its original address notation after normalization.
+- The C# console exercised all shared cases on windows-2025. The Android job executed the JVM golden suite and built a debug APK. Each AAR/APK contained both ARM64 and x86_64 ELF objects. All eight missing/wrong-architecture negatives failed as expected. The signed 0.9.8 upgrade remains a separate device test. The preflight certificate and 96 DPI result repeated on this SHA.
+- No manual production deployment, signed release or Phase 2 runtime changes. The first Gate 1 run passed with no gate retries after the development fixture correction documented above.
+
+| Job and logs | Result | Scope |
+|---|---|---|
+| [p1-android-abi](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585246) | success | Phase 1 |
+| [p1-baseline](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610498205) | success | Phase 1 |
+| [p1-policy-import](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585274) | success | Phase 1 |
+| [p1-release-policy](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585263) | success | Phase 1 |
+| [p1-server-integration](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585136) | success | Phase 1 |
+| [p1-server-unit](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585449) | success | Phase 1 |
+| [p1-spec-version](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585388) | success | Phase 1 |
+| [p2-android-runtime](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159611439234) | success | Baseline only |
+| [p2-core-unit](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585437) | success | Baseline only |
+| [p2-leak-cancel](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159611439273) | success | Baseline only |
+| [p2-platform-unit](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585266) | success | Baseline only |
+| [p2-windows-runtime](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585371) | success | Baseline only |
+| [p3-android-uid](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159611439250) | success | Baseline only |
+| [p3-app-family](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585661) | success | Baseline only |
+| [p3-diagnostics](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585441) | success | Baseline only |
+| [p3-failure-live](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585071) | success | Baseline only |
+| [p3-recovery-unit](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585393) | success | Baseline only |
+| [p4-android-ui](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159611439245) | success | Baseline only |
+| [p4-click-cancel](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159611439213) | success | Baseline only |
+| [p4-docs](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585682) | success | Baseline only |
+| [p4-stage](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585762) | success | Baseline only |
+| [p4-token-surface](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585651) | success | Baseline only |
+| [p4-upgrade-package](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585614) | success | Baseline only |
+| [p4-windows-ui](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585605) | success | Baseline only |
+
+**Stop at Gate 1.** Await owner approval before Phase 2.
