@@ -5,12 +5,18 @@ dotnet publish "$PSScriptRoot/guard-test.csproj" -o $out --no-self-contained -r 
 if ($LASTEXITCODE) { throw 'Guard fixture build failed' }
 $zone = '.pvn-' + [Guid]::NewGuid().ToString('N') + '.test'
 $rule = Add-DnsClientNrptRule -Namespace $zone -NameServers '127.0.0.53' -PassThru
+$labAddress = $null
 try {
+    if (-not (Get-NetIPAddress -AddressFamily IPv6 | Where-Object { $_.IPAddress -like '2001:db8:*' })) {
+        $loop = (Get-NetIPAddress -IPAddress '::1').InterfaceIndex
+        $labAddress = New-NetIPAddress -IPAddress '2001:db8::65' -PrefixLength 64 -InterfaceIndex $loop -PolicyStore ActiveStore
+    }
     Start-Sleep -Seconds 2
     Get-Service Dnscache | Select-Object Name,Status
     python -u "$PSScriptRoot/guard.py" $zone $out
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
+    if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }
     Remove-DnsClientNrptRule -Name $rule.Name -Force
     if (Get-DnsClientNrptRule | Where-Object Name -eq $rule.Name) { throw 'Lab policy cleanup failed' }
 }
