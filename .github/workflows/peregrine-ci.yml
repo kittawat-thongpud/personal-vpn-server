@@ -212,6 +212,8 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Existing Windows regression · NetworkRecoveryPolicy
         run: dotnet run --project client/windows/baseline -- NetworkRecoveryPolicy
+      - name: P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks
+        run: ./client/windows/guard-test/guard.ps1
 
   p2-windows-runtime:
     needs: p1-baseline

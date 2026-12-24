@@ -1,0 +1,16 @@
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $IsWindows) { throw 'CI only' }
+$out = Join-Path $env:RUNNER_TEMP 'p2-guard'
+dotnet publish "$PSScriptRoot/guard-test.csproj" -o $out --no-self-contained -r win-x64
+if ($LASTEXITCODE) { throw 'Guard fixture build failed' }
+$zone = '.pvn-' + [Guid]::NewGuid().ToString('N') + '.test'
+$rule = Add-DnsClientNrptRule -Namespace $zone -NameServers '127.0.0.53' -PassThru
+try {
+    Start-Sleep -Seconds 2
+    Get-Service Dnscache | Select-Object Name,Status
+    python -u "$PSScriptRoot/guard.py" $zone $out
+    if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
+} finally {
+    Remove-DnsClientNrptRule -Name $rule.Name -Force
+    if (Get-DnsClientNrptRule | Where-Object Name -eq $rule.Name) { throw 'Lab policy cleanup failed' }
+}

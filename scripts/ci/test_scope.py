@@ -18,6 +18,10 @@ class Admission(unittest.TestCase):
         with self.assertRaises(ValueError):
             select("push","main",dev,"",[])
         self.assertNotIn("p3-android-uid",select("push",BRANCH,dev,"reforge(p3): Windows",["client/windows/app/Model.cs"]))
+        guard = select("push",BRANCH,dev,"reforge(p2): guard",["client/windows/guard-test/Program.cs"])
+        self.assertIn("p2-platform-unit",guard)
+        self.assertFalse(guard & {"p1-android-abi","p2-leak-cancel","p2-windows-runtime"})
+        self.assertIn("p2-windows-runtime",select("push",BRANCH,dev,"reforge(p2): build",["client/windows/build-tun-core.ps1"]))
 
     def test_jobs_match_trigger_and_secret_boundary(self):
         yaml = Path(".github/workflows/peregrine-ci.yml").read_text(encoding="utf8")

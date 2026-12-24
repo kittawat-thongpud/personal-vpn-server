@@ -57,10 +57,19 @@ def select(event, branch, version, subject, paths):
             selected.add("p1-release-policy")
         if path.startswith("docs/"):
             selected.add("p4-docs")
-    # Later-phase development only opts into corresponding paths. Future jobs
-    # are baseline evidence until the owner authorizes each runtime phase.
+    # Scope development by platform. Full gates still require every role.
     phase = re.match(r"^reforge\(p([23])\)", subject)
-    if phase:
+    if phase and phase[1] == "2":
+        for path in paths:
+            if path.startswith(("spec/", "core/")):
+                selected.update(role for role in ROLES if role.startswith("p2-"))
+            if path.startswith("client/windows/"):
+                selected.add("p2-platform-unit")
+                if not path.startswith(("client/windows/guard-test/", "client/windows/app/PhysicalGuard.cs")):
+                    selected.add("p2-windows-runtime")
+            if path.startswith("client/android/"):
+                selected.update(("p2-android-runtime", "p2-leak-cancel"))
+    elif phase:
         for role in ROLES:
             if not role.startswith("p"+phase[1]+"-"):
                 continue
