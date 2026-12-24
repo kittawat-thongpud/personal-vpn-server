@@ -68,7 +68,13 @@ public sealed partial class MainWindow
 
     private async Task ToggleConnection()
     {
-        if (quitInProgress || previewOnly) return;
+        if (quitInProgress) return;
+#if PEREGRINE_LAB
+        // Only a real attached session may drive Cancel from the isolated UI harness.
+        if (previewOnly && (!backend.Running || PrimaryConnectionAction() != ConnectionAction.Cancel)) return;
+#else
+        if (previewOnly) return;
+#endif
         switch (PrimaryConnectionAction())
         {
             case ConnectionAction.Cancel:

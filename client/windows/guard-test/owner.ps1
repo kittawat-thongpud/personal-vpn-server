@@ -24,11 +24,18 @@ try {
     $proof = Join-Path $env:RUNNER_TEMP 'pvn-owner.txt'
     $diagnostics = Join-Path $env:RUNNER_TEMP 'pvn-owner-errors.txt'
     $proc = Start-Process -FilePath "$app\guard-test.exe" -ArgumentList 'standard-owner' -WindowStyle Hidden -Credential $creds -LoadUserProfile -WorkingDirectory $app -PassThru -RedirectStandardOutput $proof -RedirectStandardError $diagnostics
-    if (!$proc.WaitForExit(50000)) { throw 'Standard user check timed out' }
+    if (!$proc.WaitForExit(155000)) { throw 'Standard user check timed out' }
     $proc.WaitForExit()
     Get-Content -LiteralPath $proof
     Get-Content -LiteralPath $diagnostics
     if ($proc.ExitCode -ne 0 -or !(Select-String -Path $proof -SimpleMatch 'Standard owner, strict frames')) { throw 'Standard user checks failed' }
+    $profile = Get-CimInstance Win32_UserProfile | Where-Object SID -eq $user.SID.Value
+    if (!$profile.LocalPath) { throw 'Cannot find standard owner outputs' }
+    $shots = @(Get-ChildItem -Path (Join-Path $profile.LocalPath 'AppData/Local/Temp/click-*.png') -File)
+    if ($shots.Count -ne 8) { throw 'Missing P4-06 click evidence' }
+    $folder = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/click-windows"
+    Copy-Item -LiteralPath $shots.FullName -Destination $folder
+    Copy-Item -LiteralPath $proof -Destination $folder
     & "$OutDir\guard-test.exe" foreign-owner
     if ($LASTEXITCODE) { throw 'Former owner ACL retained' }
     & "$OutDir\guard-test.exe" scm-stop

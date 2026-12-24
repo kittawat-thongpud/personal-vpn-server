@@ -470,7 +470,7 @@ internal sealed class PersonalVpnService
     private bool failRelease;
     private async Task HoldForCancellation(Settings config, string stage, CancellationToken stop)
     {
-        if (config.Selected.Name!="Hold-"+stage) return;
+        if (config.Selected.Name!="Hold-"+stage && config.Selected.Name!="Click-"+stage) return;
         var clock=Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds<PeregrineSpec.ADAPTER_READY_TIMEOUT_MS)
         {
@@ -487,7 +487,7 @@ internal sealed class PersonalVpnService
         {
 #if PEREGRINE_LAB
             failRelease=config.Selected.Name=="Hold-cleanup";
-            await HoldForCancellation(config,"Preparing",stop);
+            if (config.Selected.Name=="Hold-Preparing") await HoldForCancellation(config,"Preparing",stop);
 #endif
             var local=LocalPaths.Read(config.AllowIpv6Dns);
             var json=PeregrinePlan.Build(config,local,out var selected,out var policyDirect).ToJsonString();
@@ -500,6 +500,9 @@ internal sealed class PersonalVpnService
                 lock (gate) { protection = guard; locked = paths.Length; }
                 PhysicalGuard.FlushDns();
                 AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");
+#if PEREGRINE_LAB
+                if (config.Selected.Name=="Click-Preparing") await HoldForCancellation(config,"Preparing",stop);
+#endif
             }
 #if !PEREGRINE_LAB
             using var monitor=new PhysicalEvents(System.Net.IPAddress.Parse(LatencyTarget.From(config.Selected,config.Protocol)!.Host),eventData=>ObservePath(eventData,stop));
@@ -567,6 +570,13 @@ internal sealed class PersonalVpnService
                             {
                                 case "ready":
                                     boot.CancelAfter(Timeout.Infinite);
+#if PEREGRINE_LAB
+                                    if (config.Selected.Name=="Click-Reconnecting" && attempts==0)
+                                    {
+                                        process.Kill();
+                                        break;
+                                    }
+#endif
                                     ready = true;
                                     paths=local;
                                     excluded=selected;
@@ -639,7 +649,7 @@ internal sealed class PersonalVpnService
 #if PEREGRINE_LAB
                 // Widen the crash gap to exercise both address families. This
                 // delay counts against the same recovery deadline.
-                if (config.Selected.Name=="Hold-Reconnecting") await HoldForCancellation(config,"Reconnecting",stop);
+                if (config.Selected.Name is "Hold-Reconnecting" or "Click-Reconnecting") await HoldForCancellation(config,"Reconnecting",stop);
                 else await Task.Delay(PeregrineSpec.PIPE_TIMEOUT_MS, stop);
 #else
                 await Task.Delay(PeregrineSpec.CORE_CRASH_BACKOFF_MS, stop);

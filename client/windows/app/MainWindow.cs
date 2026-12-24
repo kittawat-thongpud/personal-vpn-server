@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private readonly Backend backend = new();
 #if PEREGRINE_LAB
     internal Task ObserveLabSession() => backend.AttachAsync(settings);
+    internal Button LabButton => connect ?? throw new InvalidOperationException("Home control missing");
     internal string DisplayedStatus => status?.IsVisible==true ? status.Text : "";
     internal async Task EndLabSession()
     {

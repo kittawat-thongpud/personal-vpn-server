@@ -113,6 +113,7 @@ internal static class OwnerChecks
         }
         if (System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
             .Any(x=>x.Port==config.HttpPort)) throw new InvalidDataException("Orphan proxy listener");
+        ClickChecks.Run();
         Console.WriteLine("Standard owner, strict frames, Proxy rejection, loopback and HKCU restore passed");
     }
 

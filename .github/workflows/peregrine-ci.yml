@@ -264,6 +264,12 @@ jobs:
           key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
       - name: P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks
         run: ./client/windows/guard-test/guard.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: click-windows-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/click-windows
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build and qualify x64 in-place Windows installer
         if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage') || contains(github.event.head_commit.message, 'qualify installers')
