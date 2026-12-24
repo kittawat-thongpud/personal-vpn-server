@@ -29,7 +29,7 @@ function Install([string]$Installer, [string]$Name, [string]$Directory='') {
     if ($Directory) { $arguments += '/DIR="'+$Directory+'"' }
     $process = Start-Process -FilePath $Installer -ArgumentList $arguments -PassThru -WindowStyle Hidden
     if (-not $process.WaitForExit(240000)) { $process.Kill(); throw "$Name installer timed out" }
-    if ($process.ExitCode -ne 0) { Get-Content (Join-Path $env:RUNNER_TEMP ($Name+'.log')) -Tail 65; throw "$Name installer exit: $($process.ExitCode)" }
+    if ($process.ExitCode -ne 0) { Select-String -LiteralPath (Join-Path $env:RUNNER_TEMP ($Name+'.log')) -Pattern 'preparation|RestartManager found|failed|error|result code' | ForEach-Object Line; Get-Content (Join-Path $env:RUNNER_TEMP ($Name+'.log')) -Tail 35; throw "$Name installer exit: $($process.ExitCode)" }
     Select-String -LiteralPath (Join-Path $env:RUNNER_TEMP ($Name+'.log')) -Pattern 'Previous user shortcut:|Mapped Program Files shortcut' | ForEach-Object { Write-Output $_.Line }
 }
 function LaunchIdle([string]$Exe) {
@@ -49,6 +49,7 @@ function VerifyInstalled {
     $driverReport = Get-Content (Join-Path $root 'driver-install.json') -Raw | ConvertFrom-Json
     if ($driverReport.result -ne 'PASS' -or $driverReport.bootstrapAttempts -notin @(1,2)) { throw 'Installed driver not ready' }
     Write-Output "Adapter bootstrap attempts: $($driverReport.bootstrapAttempts); recovery: $($driverReport.bootstrapRecovery)"
+    if (Get-Service PersonalVPNAdapter -ErrorAction SilentlyContinue) { throw 'Legacy service still registered' }
     if ((Get-Service PersonalVpnService).Status -ne 'Running') { throw 'Installed adapter service is not running' }
     if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\PersonalVpnService').ImagePath -ne ('"'+$exe+'" --adapter-service')) { throw 'Adapter service points to an old installation' }
     foreach ($obsolete in @("xray.exe","hysteria.exe")) {
@@ -119,7 +120,12 @@ VerifyInstalled
 if (Test-Path -LiteralPath (Join-Path $oldRoot 'PersonalVPN.exe')) { throw 'Old versioned application was not retired' }
 if (-not (Test-Path -LiteralPath $note)) { throw 'Migration removed an unowned legacy file' }
 if ($stableSetup) {
+    # Establish the genuine 0.9.8 baseline before the forward migration.
+    # 0.x knows only its own service and cannot remove a newer SCM registration.
+    $retire = Start-Process -FilePath (Join-Path $root 'PersonalVPN.exe') -ArgumentList '--uninstall-adapter' -PassThru -WindowStyle Hidden -Wait
+    if ($retire.ExitCode -ne 0 -or (Get-Service PersonalVpnService -ErrorAction SilentlyContinue)) { throw 'Candidate service still present before legacy setup' }
     Install $stableSetup 'install-stable-baseline'
+    if ((Get-Service PersonalVPNAdapter).Status -ne 'Running') { throw 'Missing legacy adapter service before stable upgrade' }
     if ((Get-Content (Join-Path $root 'CLIENT-VERSION.txt') -Raw).Trim() -ne $stableVersion) { throw 'Stable baseline was not installed' }
     if ((Get-FileHash $settings).Hash -ne $settingsHash) { throw 'Stable baseline changed the saved profile or rule' }
     $stableGui = LaunchIdle (Join-Path $root 'PersonalVPN.exe')

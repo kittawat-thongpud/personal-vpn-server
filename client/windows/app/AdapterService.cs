@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -204,14 +205,46 @@ public static class AdapterService
         }
         finally { if (service != IntPtr.Zero) CloseServiceHandle(service); CloseServiceHandle(manager); }
     }
-    public static void StopForUpgrade()
+    private const string LegacyName = "PersonalVPNAdapter";
+    private static void StopLegacy(IntPtr manager, bool retire)
+    {
+        // Do not operate on a service based on its name alone. Validate the
+        // registered, quoted executable, fixed arguments and 0.x package.
+        IntPtr legacy=OpenService(manager,LegacyName,retire ? 0x10024U : 0x24U);
+        if (legacy==IntPtr.Zero)
+        {
+            int code=Marshal.GetLastWin32Error();
+            if(code==1060) return;
+            throw new Win32Exception(code);
+        }
+        try
+        {
+            string? cmd=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\"+LegacyName,"ImagePath",null) as string;
+            const string suffix="\" --adapter-service";
+            if(cmd==null || !cmd.StartsWith('"') || !cmd.EndsWith(suffix,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unrecognized legacy service registration");
+            var exe=cmd[1..^suffix.Length];
+            var folder=Path.GetDirectoryName(exe);
+            if(folder==null || !Path.IsPathFullyQualified(exe) ||
+                !string.Equals(Path.Combine(Path.GetFullPath(folder),"PersonalVPN.exe"),exe,StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(exe) || !File.Exists(Path.Combine(folder,"cores","wintun.dll")) ||
+                !File.ReadAllText(Path.Combine(folder,"CLIENT-VERSION.txt")).Trim().StartsWith("0.",StringComparison.Ordinal))
+                throw new InvalidOperationException("Cannot verify legacy adapter service ownership");
+            StopService(legacy);
+            if(retire && !DeleteService(legacy)) throw new Win32Exception();
+        }
+        finally { CloseServiceHandle(legacy); }
+    }
+    public static void StopForUpgrade(bool retireLegacy=false)
     {
         if (RuntimeSession.Present || HasActiveCapture) throw new InvalidOperationException("Disconnect the active Personal VPN TUN session before updating its service.");
         IntPtr manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) throw new Win32Exception();
-        IntPtr service = OpenService(manager, ServiceName, 0x24);
+        IntPtr service=IntPtr.Zero;
         try
         {
+            StopLegacy(manager,retireLegacy);
+            service=OpenService(manager,ServiceName,0x24);
             if (service == IntPtr.Zero) { if (Marshal.GetLastWin32Error() != 1060) throw new Win32Exception(); return; }
             StopService(service);
         }

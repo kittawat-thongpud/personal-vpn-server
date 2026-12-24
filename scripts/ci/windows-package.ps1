@@ -33,7 +33,7 @@ $uninstaller=Get-ChildItem "$env:ProgramFiles/PersonalVPN/unins*.exe"
 if ($uninstaller.Count -ne 1) { throw 'Expected one registered uninstaller' }
 $result=Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru -WindowStyle Hidden
 if ($result.ExitCode -ne 0) { throw 'Uninstall failed' }
-if (Get-Service PersonalVpnService -ErrorAction SilentlyContinue) { throw 'Service left after uninstall' }
+if (Get-Service -Name PersonalVpnService,PersonalVPNAdapter -ErrorAction SilentlyContinue) { throw 'Service left after uninstall' }
 if (Get-NetRoute -ErrorAction Stop | Where-Object InterfaceAlias -eq 'PersonalVPN') { throw 'Route left after uninstall' }
 if ((Get-ProxySnapshot) -ne $before) { throw 'Proxy changed during installation' }
 $stage=(New-Item -ItemType Directory -Path "stage-$Architecture").FullName

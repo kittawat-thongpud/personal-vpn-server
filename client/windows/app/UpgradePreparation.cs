@@ -36,7 +36,7 @@ internal static class UpgradePreparation
             if (!AdapterService.HasActiveCapture) break;
             Thread.Sleep(100); // Allow an older owned guard to finish restoring.
         }
-        AdapterService.StopForUpgrade();
+        AdapterService.StopForUpgrade(retireLegacy:!allowLegacyRunning);
         return true;
     }
     private static bool GuiRunning()
