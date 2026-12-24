@@ -230,7 +230,7 @@ internal sealed class PersonalVpnService
     {
         var parents=config.Apps.Entries.Where(e=>e.IncludeFamily).ToArray();
         if(config.CaptureMode!="TUN" || config.Apps.Mode=="Disabled" || parents.Length==0) return null;
-        return new LiveProcessDiscovery(parents.Select(p=>p.Value),(image,parent)=>
+        void Follow(string path,string? parent,bool started)
         {
             if(parent==null) return;
             lock(gate)
@@ -238,8 +238,8 @@ internal sealed class PersonalVpnService
                 if(stop.IsCancellationRequested || settings==null || protection==null || state=="Disconnecting") return;
                 var rules=settings.Apps.Entries;
                 var root=rules.FirstOrDefault(e=>e.IncludeFamily && AppFamilyMatcher.Paths.Equals(parent,e.Value));
-                if(root==null || rules.Any(e=>e.Action==root.Action && AppFamilyMatcher.Paths.Equals(e.Value,image.Path))) return;
-                AdapterService.Trace("Family image outside pre-admitted set. First socket unverified.");
+                if(root==null || rules.Any(e=>e.Action==root.Action && AppFamilyMatcher.Paths.Equals(e.Value,path))) return;
+                AdapterService.Trace(started ? "Family process observed outside image set" : "Family file notification");
                 if(root.Action=="TunnelOnly")
                 {
                     // Protect future direct connects even when the helper did
@@ -247,13 +247,15 @@ internal sealed class PersonalVpnService
                     try
                     {
                         var next=settings.Snapshot();
-                        next.Apps.Entries.Add(new TunnelException{Kind="App",Value=image.Path,ParentImage=parent,Action=root.Action});
+                        next.Apps.Entries.Add(new TunnelException{Kind="App",Value=path,ParentImage=parent,Action=root.Action});
                         Policy.ValidateTunnel(next.Apps,true);
                         var targets=next.Apps.Entries.Where(e=>e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
-                        new RuntimeSession(owner.Value,session,next,generation,true).Save();
+                        new RuntimeSession(owner.Value,session,next,generation,started || paused).Save();
                         protection=new PhysicalGuard(targets,luid,session,stop);
                         settings=next;
                         locked=targets.Length;
+                        AdapterService.Trace("Family WFP transaction committed. Locks="+locked);
+                        if(!started) return;
                     }
                     catch(Exception err)
                     {
@@ -269,7 +271,27 @@ internal sealed class PersonalVpnService
                     if(ready) Send("cancel");
                 }
             }
-        });
+        }
+        var feed=new LiveProcessDiscovery(parents.Select(p=>p.Value),(image,parent)=>Follow(image.Path,parent,true));
+        try
+        {
+            foreach(var app in parents.Where(e=>e.Action=="TunnelOnly"))
+                feed.ObserveInstall(app.Value,path=>Follow(path,app.Value,false),()=>
+                {
+                    lock(gate)
+                    {
+                        if(stop.IsCancellationRequested || settings==null || state=="Disconnecting") return;
+                        paused=true;
+                        state="ActionRequired";
+                        reason="App folder changes could not be verified. Review protection.";
+                        if(ready) Send("cancel");
+                        try { Checkpoint(); } catch(Exception ex) { AdapterService.Trace("Family checkpoint failed "+ex.GetType().Name); }
+                    }
+                });
+            feed.Repair();
+            return feed;
+        }
+        catch { feed.Dispose(); throw; }
     }
 
     private void Verify()

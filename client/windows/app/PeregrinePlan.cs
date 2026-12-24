@@ -110,6 +110,13 @@ internal static class PeregrinePlan
             var rule=new JsonObject {
                 [app ? "process_path_regex" : e.Kind=="Domain" ? "domain_suffix" : "ip_cidr"]=new JsonArray(target)
             };
+            if(app && e.IncludeFamily && e.Action is "TunnelOnly" or "Block")
+            {
+                // Also constrain images appearing in this folder after the
+                // snapshot when they arrive via TUN, even before attribution.
+                var folder=TunPlan.PathPattern(Path.GetDirectoryName(e.Value)!);
+                rule["process_path_regex"]=new JsonArray(target,folder[..^1]+@"\\.*\.exe$");
+            }
             if (e.Action=="Block") rule["action"]="reject";
             else { rule["action"]="route"; rule["outbound"]=Policy.Tag(e.Action); }
             rules.Add(rule);

@@ -544,6 +544,12 @@ try:
     sink.check(False)
     inventory(36)
     print("P3-16 late helper protected from first socket",flush=True)
+    # Hold the parent running before materializing the executable. Do not
+    # inadvertently give the monitor a head start from launching the parent.
+    family("TunnelOnly","sink",image="instant.exe")
+    sink.check(False)
+    inventory(44)
+    print("P3-16 running launcher, immediate child protected",flush=True)
 finally:
     try:
         if connected:

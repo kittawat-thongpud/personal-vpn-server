@@ -102,6 +102,7 @@ internal sealed class AppFamilyMatcher
 // Subscribe before the first snapshot. A stop cannot remove a newer PID.
 internal sealed class LiveProcessDiscovery : IDisposable
 {
+    private readonly List<FileSystemWatcher> folders=new();
     private readonly ManagementEventWatcher start=new("SELECT * FROM Win32_ProcessStartTrace");
     private readonly ManagementEventWatcher stop=new("SELECT * FROM Win32_ProcessStopTrace");
     private readonly object gate=new();
@@ -148,6 +149,29 @@ internal sealed class LiveProcessDiscovery : IDisposable
         }
         return result;
     }
+    internal void ObserveInstall(string executable,Action<string> onNew,Action onLoss)
+    {
+        string directory=Path.GetDirectoryName(Path.GetFullPath(executable))!;
+        if(directory.StartsWith(@"\\",StringComparison.Ordinal) || directory==Path.GetPathRoot(directory) ||
+            directory.AsSpan(2).Contains(':')) throw new InvalidOperationException("Local app folder required.");
+        for(var dir=new DirectoryInfo(directory);dir!=null;dir=dir.Parent)
+            if((dir.Attributes&FileAttributes.ReparsePoint)!=0) throw new InvalidOperationException("Choose a local directory without links.");
+        var watcher=new FileSystemWatcher(directory)
+        {
+            Filter="*.exe",IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName,
+            InternalBufferSize=64*1024
+        };
+        folders.Add(watcher);
+        void Protect(string path)
+        {
+            if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || !path.StartsWith(directory+"\\",StringComparison.OrdinalIgnoreCase)) return;
+            try { onNew(path); } catch(Exception) { onLoss(); }
+        }
+        watcher.Created+=(_,e)=>Protect(e.FullPath);
+        watcher.Renamed+=(_,e)=>Protect(e.FullPath);
+        watcher.Error+=(_,_)=>onLoss();
+        watcher.EnableRaisingEvents=true;
+    }
     internal void Repair()
     {
         foreach(var image in Snapshot().OrderBy(x=>x.Key.Created)) Record(image);
@@ -188,6 +212,7 @@ internal sealed class LiveProcessDiscovery : IDisposable
     public void Dispose()
     {
         lock(gate) disposed=true;
+        foreach(var item in folders) item.Dispose();
         start.Dispose(); stop.Dispose();
     }
 }

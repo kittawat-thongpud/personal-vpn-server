@@ -44,6 +44,8 @@ if (args is ["scm-stop"])
 }
 if (args is ["launch", var helper, .. var childArgs])
 {
+    if(Path.GetFileName(helper)=="instant.exe")
+        File.Copy(Environment.ProcessPath!,helper);
     var startInfo=new System.Diagnostics.ProcessStartInfo(helper) { UseShellExecute=false };
     foreach(var arg in childArgs) startInfo.ArgumentList.Add(arg);
     using var launched=System.Diagnostics.Process.Start(startInfo)!;
