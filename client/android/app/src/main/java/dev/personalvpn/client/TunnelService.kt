@@ -294,7 +294,7 @@ class TunnelService : VpnService() {
         while(networkEpoch.generation==epoch.generation &&
             (reason==VpnState.Paused || networkEpoch.signal(true)==epoch.signal(true))) wake.receive()
         currentCoroutineContext().ensureActive()
-        if(networkEpoch.generation==epoch.generation && core?.setPaused(false)==false)
+        if(networkEpoch.physical?.choice?.path==corePath && core?.setPaused(false)==false)
             throw SessionBlocked("capture_unavailable")
     }
     private fun checkEpoch(expected: NetworkEpoch) {
@@ -345,7 +345,10 @@ class TunnelService : VpnService() {
                 }
                 // A real path change uses one controlled transport replacement.
                 // Do not notify the interface monitor AND reset the core again.
-                if (appliedPath != physical.choice.path) { closeCore(); appliedPath = null }
+                if (appliedPath != physical.choice.path || (core!=null && !canRetain(config))) {
+                    if(core!=null) Repository.log("INFO","network.rebind","Changed network binding or compiled policy")
+                    closeCore(); appliedPath = null
+                }
                 var phase = "core_start"
                 try {
                     coroutineScope {
@@ -535,6 +538,13 @@ class TunnelService : VpnService() {
                     else->ReasonCode.ProbeUnavailable
                 }
                 val decision=recovery.probe(epoch.generation,networkEpoch.signal(true),failure)
+                if(decision.state==VpnState.Connected) {
+                    // A verified session with current payload must not fall
+                    // through the error path and mark the physical path failed.
+                    Repository.log("INFO","health.passive","Authenticated receive activity retained this session")
+                    delay(PeregrineSpec.PASSIVE_VETO_WINDOW_MS.toLong()/2)
+                    continue
+                }
                 if(decision.state!=VpnState.Degraded) {
                     // Preserve the existing two-round tolerance. Once that
                     // threshold rejects this path, try an eligible alternative
@@ -593,7 +603,12 @@ class TunnelService : VpnService() {
             val choice = selection.choice
             val selected = physicalNetworks.firstOrNull { it.choice == choice }
             val candidates = physicalNetworks.count { !it.choice.suspended }
-            val changed = previous?.generationKey != choice?.generationKey
+            val dnsChanged=before.physical?.links?.dns!=selected?.links?.dns
+            // Re-verify address/route changes without destroying a core
+            // that still binds the same Network with the same policy.
+            val addressing=before.physical?.links?.addresses?.toSet()!=selected?.links?.addresses?.toSet() ||
+                before.physical?.links?.routes?.toSet()!=selected?.links?.routes?.toSet()
+            val changed = previous?.generationKey != choice?.generationKey || dnsChanged || addressing
             val epoch = NetworkEpoch(before.generation + if (changed) 1 else 0, selected)
             networkEpoch = epoch
             if (changed && desired && networkRecoveryStarted == 0L) networkRecoveryStarted = now
@@ -613,6 +628,7 @@ class TunnelService : VpnService() {
                     previous == null -> "available"
                     previous.id != choice.id -> "handover"
                     previous.suspended != choice.suspended -> if (choice.suspended) "suspended" else "resumed"
+                    dnsChanged -> "resolvers"
                     else -> "path"
                 }
                 Repository.log("INFO", "network.changed",

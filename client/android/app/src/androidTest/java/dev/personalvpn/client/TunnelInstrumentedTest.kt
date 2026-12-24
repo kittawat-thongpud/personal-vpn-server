@@ -177,12 +177,12 @@ class TunnelInstrumentedTest {
             services.none { it.service.className==TunnelService::class.java.name }
     }
     private fun slowRequests(): Int = runCatching {
-        val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
-        val network=cm.allNetworks.first { cm.getNetworkCapabilities(it)?.let { cap -> cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) && !cap.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) }==true }
-        val request=network.openConnection(java.net.URL("https://10.0.2.2:18445/slow-count")) as javax.net.ssl.HttpsURLConnection
+        // Read the server's actual outstanding request count through adb
+        // reverse. It must remain observable while a radio or the VPN stalls.
+        val request=java.net.URL("https://127.0.0.1:18446/slow-count").openConnection(java.net.Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
         request.sslSocketFactory=fixtureTrust(fixture().getString("ca"));request.connectTimeout=1000;request.readTimeout=1000;request.useCaches=false
         try { request.inputStream.bufferedReader().use { it.readText().trim().toInt() } } finally { request.disconnect() }
-    }.getOrDefault(-1)
+    }.onFailure { println("Lab counter unavailable "+it.javaClass.simpleName) }.getOrDefault(-1)
     @Test fun protocolAlignmentAndLauncherBackgroundGuidance() {
         val original=Repository.config.value
         val preferences=BackgroundPreferences(context);val previousShown=preferences.manualShown()
@@ -453,6 +453,12 @@ class TunnelInstrumentedTest {
     @Test fun bulkInstalledAppSelectionAndExceptionEditing() {
         val original = Repository.config.value
         val ids = listOf("dev.personalvpn.probe", "dev.personalvpn.client.test")
+        val expected=(ids+"dev.personalvpn.probe.alias").toSet()
+        fun savedAll(action:Action):Boolean {
+            val rules=Repository.config.value.apps.rules
+            return rules.size==expected.size && rules.map { it.target }.toSet()==expected &&
+                rules.all { it.action==action }
+        }
         Repository.save(original.copy(apps = Policy(Action.Tunnel)))
         try {
             launchHome().use { activity ->
@@ -488,13 +494,13 @@ class TunnelInstrumentedTest {
                 clickFresh(By.text("Choose action"))
                 clickFresh(By.text("Block"))
                 clickFresh(By.text("Apply to 2 apps"))
-                waitFor("Bulk App Block saved", 10) { Repository.config.value.apps.rules.size == 2 && Repository.config.value.apps.rules.all { it.action == Action.Block } }
+                waitFor("Bulk App Block saved", 10) { savedAll(Action.Block) }
                 device.takeScreenshot(java.io.File(context.filesDir, "app-tunnel.png"))
                 selectBoth()
                 clickFresh(By.text("Choose action"))
                 clickFresh(By.text("Bypass"))
                 clickFresh(By.text("Apply to 2 apps"))
-                waitFor("Bulk App Bypass replaces rules", 10) { Repository.config.value.apps.rules.size == 2 && Repository.config.value.apps.rules.all { it.action == Action.Bypass } }
+                waitFor("Bulk App Bypass replaces rules", 10) { savedAll(Action.Bypass) }
                 selectBoth()
                 clickFresh(By.text("Choose action"))
                 clickFresh(By.text("Use default"))
@@ -563,6 +569,9 @@ class TunnelInstrumentedTest {
                 if (protocol == "Hysteria 2") {
                     Repository.instrumentedHealthFailure = 2
                     waitFor("Repeated failure enters degraded before restarting", 40) { Repository.state.value.status == "Degraded" }
+                    println("Recovery sequence "+Repository.logs.value.takeLast(36).filter {
+                        it.code.startsWith("network.") || it.code.startsWith("core.") || it.code.startsWith("health.") || it.code=="backend.retry"
+                    }.joinToString { it.code+" "+it.detail })
                     assertEquals("First complete health failure retains core", stopped, Repository.logs.value.count { it.code == "core.stopped" })
                     waitFor("Consecutive failure restarts transport", 30) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
                     Repository.instrumentedHealthFailure = 0

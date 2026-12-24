@@ -58,17 +58,19 @@ import androidx.compose.ui.unit.sp
     } }
     val rules = remember(policy.rules) { policy.rules.associateBy { it.target } }
     val apps = remember(catalog, policy.rules) {
-        val known = catalog.apps.map { it.packageName }.toSet()
+        val known = catalog.apps.flatMap { it.packages }.toSet()
         catalog.apps + policy.rules.filter { it.target !in known }.map { InstalledApp(it.target, it.target, false, false) }
     }
     val shown = remember(apps, showSystem, exceptionsOnly, search, rules) {
-        apps.filter { app -> (showSystem || !app.system || app.packageName in rules) &&
-            (!exceptionsOnly || app.packageName in rules) &&
-            (search.isBlank() || app.name.contains(search, true) || app.packageName.contains(search, true)) }
+        apps.filter { app -> (showSystem || !app.system || app.packages.any(rules::containsKey)) &&
+            (!exceptionsOnly || app.packages.any(rules::containsKey)) && app.matches(search) }
     }
     val duplicateNames = remember(apps) { apps.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
-    val chosen = selected.toSet()
-    fun select(id: String) { saved = false; selected = ArrayList(if (id in chosen) selected.filterNot { it == id } else selected + id) }
+    val checked = selected.toSet()
+    val chosen = apps.filter { it.packageName in checked }.flatMap { it.packages }.toSet()
+    val limited = apps.any { it.packageName in checked && it.incomplete }
+    LaunchedEffect(catalog) { selected=arrayListOf();actionsOpen=false;enableRules=false;details=null }
+    fun select(id: String) { saved = false; selected = ArrayList(if (id in checked) selected.filterNot { it == id } else selected + id) }
     fun apply(base: Policy = policy) { if(changed(AppRules.apply(base,chosen,action))) { selected=arrayListOf();actionsOpen=false;saved=true } }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,9 +107,11 @@ import androidx.compose.ui.unit.sp
                             Column(Modifier.weight(1f)) {
                                 Text(app.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (!app.installed) Text("Not installed",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                else if (app.incomplete) Text("Limited package visibility", fontSize=11.sp)
+                                else if (app.packages.size>1) Text("Shared UID · "+app.packages.size+" apps",fontSize=11.sp)
                                 else if (app.name in duplicateNames) Text(app.packageName,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
-                            rules[app.packageName]?.let { rule ->
+                            app.effective(rules)?.let { rule ->
                                 val tint=if(policy.mode==Action.Disabled) MaterialTheme.colorScheme.onSurfaceVariant else when(rule.action) { Action.Block->androidx.compose.ui.graphics.Color(0xFFF29C9F);Action.Bypass->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.primary }
                                 Surface(color=tint.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)) { Text(rule.action.name,Modifier.padding(6.dp),fontSize=11.sp,color=tint) }
                             }
@@ -137,12 +141,23 @@ import androidx.compose.ui.unit.sp
     }
     if (expanded) VpnSheet("Default app action",{ expanded=false }) { Action.entries.filterNot { it == Action.TunnelOnly }.forEach { mode -> TextButton(onClick={ changed(policy.copy(mode=mode));expanded=false },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(modeLabel(mode)) } } }
     if (actionsOpen && selected.isNotEmpty()) VpnSheet("${selected.size} selected apps",{ actionsOpen=false }) {
+        if (chosen.size>selected.size) Text("Changes affect all "+chosen.size+" visible packages in the selected groups.")
+        if (limited) Text("Android hid some package information. OS exclusion is unavailable.")
         Text("App exceptions take priority over site rules.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         RuleActionPicker(action) { action=it }
         Button(onClick={ if(policy.mode==Action.Disabled) { actionsOpen=false;enableRules=true } else apply() },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Apply to ${selected.size} apps") }
         OutlinedButton(onClick={ if(changed(AppRules.remove(policy,chosen))) { selected=arrayListOf();actionsOpen=false;saved=true } },enabled=chosen.any { it in rules },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Use default") }
     }
-    details?.let { app -> VpnSheet(app.name,{details=null}) { Text(app.packageName); Text(if(app.installed) "Installed app" else "App is not installed"); Text("Action: ${rules[app.packageName]?.action?.name ?: "Use default"}") } }
+    details?.let { app -> VpnSheet(app.name,{details=null}) {
+        if (!app.installed) Text("Not installed or not visible")
+        if (app.incomplete) Text("Android cannot confirm all packages. OS exclusion is unavailable.")
+        if (app.packages.size>1) {
+            Text("Shared UID "+app.uid)
+            Text("Priority is Block, TunnelOnly, Tunnel, then Bypass. A change applies to the entire group.")
+        }
+        Text("Group action · "+(app.effective(rules)?.action?.name ?: "Use default"))
+        app.packages.forEach { name -> Text(name+" · "+(rules[name]?.action?.name ?: "Default"),fontSize=12.sp) }
+    } }
     if (enableRules) AlertDialog(onDismissRequest = { enableRules = false }, title = { Text("Enable App Tunnel rules?") }, text = { Text("Tunnel other apps by default and apply ${action.name} to the ${selected.size} selected apps. Site exceptions still apply to other apps.") }, confirmButton = { TextButton(onClick = { apply(policy.copy(mode = Action.Tunnel)); enableRules = false }) { Text("Enable & apply") } }, dismissButton = { TextButton(onClick = { enableRules = false }) { Text("Cancel") } })
 }
 

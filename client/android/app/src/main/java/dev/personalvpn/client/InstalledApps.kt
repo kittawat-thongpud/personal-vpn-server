@@ -12,7 +12,24 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-data class InstalledApp(val packageName: String, val name: String, val system: Boolean, val installed: Boolean = true)
+data class InstalledApp(val packageName: String, val name: String, val system: Boolean, val installed: Boolean = true,
+    val uid: Int? = null, val packages: List<String> = listOf(packageName),
+    val labels: List<String> = listOf(name), val incomplete: Boolean = false) {
+    fun effective(rules: Map<String, Rule>): Rule? =
+        AppOwnership.orderedRules(packages.mapNotNull(rules::get)).firstOrNull()
+    fun matches(query: String) = query.isBlank() || (labels + packages).any { it.contains(query,true) }
+}
+
+// Never collapse packages whose UID is unavailable. Android makes one
+// networking decision per UID, even when there are several app labels.
+internal fun groupApps(apps: List<InstalledApp>): List<InstalledApp> = apps
+    .groupBy { it.uid?.takeIf { n -> n>=0 }?.toString() ?: "missing-"+it.packageName }
+    .values.map { group ->
+        val members=group.sortedWith(compareBy<InstalledApp> { it.system }.thenBy { it.packageName })
+        members.first().copy(packages=members.map { it.packageName }, labels=members.map { it.name },
+            incomplete=members.any { it.incomplete })
+    }.sortedWith(compareBy<InstalledApp> { it.name.lowercase() }.thenBy { it.packageName })
+
 data class AppList(val apps: List<InstalledApp> = emptyList(), val loaded: Boolean = false, val failed: Boolean = false)
 
 // Package enumeration and labels are loaded once per process, outside the UI
@@ -33,10 +50,20 @@ object InstalledApps {
                 @Suppress("DEPRECATION")
                 val apps = manager.getInstalledApplications(0)
                     .filter { it.packageName != EngineConfig.APP }
-                    .map { InstalledApp(it.packageName, runCatching { it.loadLabel(manager).toString() }.getOrDefault(it.packageName), it.flags and ApplicationInfo.FLAG_SYSTEM != 0 && it.packageName !in launchable) }
+                    .map { InstalledApp(it.packageName, runCatching { it.loadLabel(manager).toString() }.getOrDefault(it.packageName), it.flags and ApplicationInfo.FLAG_SYSTEM != 0 && it.packageName !in launchable, uid=it.uid) }
                     .sortedWith(compareBy<InstalledApp> { it.name.lowercase() }.thenBy { it.packageName })
                 if (refresh) icons.evictAll()
-                cached = AppList(apps, loaded = true)
+                val grouped=groupApps(apps).map { row ->
+                    val uid=row.uid ?: return@map row.copy(incomplete=true)
+                    @Suppress("DEPRECATION")
+                    val known=runCatching {
+                        val names=manager.getPackagesForUid(uid)?.toSet().orEmpty()
+                        names==row.packages.toSet() && (names.size>1 ||
+                            manager.getPackageInfo(row.packageName,0).sharedUserId==null)
+                    }.getOrDefault(false)
+                    row.copy(incomplete=!known)
+                }
+                cached = AppList(grouped, loaded = true)
                 cached
             } catch (_: Exception) { cached.copy(failed = true) }
         }

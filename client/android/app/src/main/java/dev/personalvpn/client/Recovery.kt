@@ -39,6 +39,8 @@ internal suspend fun superviseRecovery(desired: () -> Boolean, run: suspend () -
     }
 }
 
+internal fun physicalBinding(network:String,iface:String) = network+"/"+iface
+
 internal data class NetworkChoice(val id: String, val path: String, val validated: Boolean,
     val suspended: Boolean, val wifi: Boolean, val metered: Boolean) {
     // Android's internet validation can fluctuate without changing the route.

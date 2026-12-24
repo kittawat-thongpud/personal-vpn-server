@@ -106,6 +106,7 @@ adb shell appops set dev.personalvpn.client ACTIVATE_VPN allow
 adb shell pm grant dev.personalvpn.client android.permission.POST_NOTIFICATIONS
 fixture=$(base64 -w 0 "$RUNNER_TEMP/fixture.json")
 mkdir -p "$project/app/build/emulator"
+adb reverse tcp:18446 tcp:18445
 instrument_status=0
 timeout 570 "$adb_binary" shell am instrument -w -r -e fixture "$fixture" dev.personalvpn.client.test/androidx.test.runner.AndroidJUnitRunner | tee "$project/app/build/emulator/result.txt" || instrument_status=$?
 # The test-only recovery progress is written to Android's System.out log.

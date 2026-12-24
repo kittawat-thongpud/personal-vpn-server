@@ -42,7 +42,10 @@ internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> 
             val caps = entry.caps ?: return@mapNotNull null
             val links = entry.links ?: return@mapNotNull null
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) || links.interfaceName.isBlank()) return@mapNotNull null
-            val path = "${entry.network}/${links.interfaceName}/${links.addresses.sorted()}/${links.routes.sorted()}/${links.dns.sorted()}/${links.mtu}"
+            // Sockets bind to Network, not a snapshot of every local address
+            // and route. A privacy IPv6 address or an unrelated route may
+            // change while the actual path and authenticated stream stay up.
+            val path = physicalBinding(entry.network.toString(),links.interfaceName)
             PhysicalNetwork(entry.network, caps, links, NetworkChoice(entry.network.toString(), path,
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)))

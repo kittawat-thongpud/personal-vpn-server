@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun bindingIncludesBothNetworkAndInterface() {
+        val initial=physicalBinding("101","wlan0")
+        assertNotEquals(initial,physicalBinding("101","rmnet0"))
+        assertNotEquals(initial,physicalBinding("102","wlan0"))
+        val link=NetworkChoice("101",initial,true,false,true,false)
+        assertEquals(link.generationKey,link.copy(validated=false,metered=true).generationKey)
+        assertNotEquals(link.generationKey,link.copy(suspended=true).generationKey)
+    }
     @Test fun supervisorRecoversFailureUnexpectedCompletionAndChildCancellation() = runBlocking {
         var desired = true; var runs = 0; val failed = mutableListOf<Int>()
         superviseRecovery({ desired }, {
