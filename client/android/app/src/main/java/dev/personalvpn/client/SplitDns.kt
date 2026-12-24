@@ -38,6 +38,18 @@ internal class SplitDns(config: Config, apps: List<Rule>, linkDns: List<String>)
         return id
     }
 
+    // Exact health lookups are part of the tunnel probe, including when
+    // the ordinary app policy is direct. Insert after hard refusals and
+    // before Bypass. This changes DNS only and never exempts app traffic.
+    fun protectHealthNames(fixture: Boolean) {
+        val names=if (fixture) listOf("fixture.local") else PROBE_NAMES
+        rules.put(JSONObject().put("domain",JSONArray(names)).put("server","remote"))
+    }
+
+    companion object {
+        val PROBE_NAMES=listOf("api.ipify.org","checkip.amazonaws.com")
+    }
+
     fun add(domain: String, action: Action) {
         val entry=JSONObject().put("domain_suffix",JSONArray().put(domain))
         val target=when {

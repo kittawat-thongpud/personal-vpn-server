@@ -321,7 +321,9 @@ class TunnelService : VpnService() {
     private fun healthTargets(): List<HealthTarget> = if (Repository.instrumentedCertificate != null) listOf(
         HealthTarget("primary", "https://fixture.local:18445/" + if (Repository.instrumentedSlowHealth) "slow" else if (Repository.instrumentedHealthFailure > 0) "fail" else "ip"),
         HealthTarget("secondary", "https://fixture.local:18445/" + if (Repository.instrumentedSlowHealth) "slow" else if (Repository.instrumentedHealthFailure > 1) "fail" else "ip")
-    ) else listOf(HealthTarget("primary", "https://api.ipify.org/"), HealthTarget("secondary", "https://checkip.amazonaws.com/"))
+    ) else SplitDns.PROBE_NAMES.mapIndexed { index, host ->
+        HealthTarget(if (index==0) "primary" else "secondary", "https://$host/")
+    }
     private suspend fun verifyNetwork(config: Config, epoch: NetworkEpoch, attempt: Int, healthy: () -> Unit) {
         val failures = HealthFailures()
         var connected = false

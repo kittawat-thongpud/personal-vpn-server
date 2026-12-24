@@ -168,6 +168,7 @@ object EngineConfig {
         }.sortedByDescending { it.third }
         val split = SplitDns(config,apps,if (fixtureDns) emptyList() else linkDns)
         for (tier in listOf(setOf(Action.Block),setOf(Action.TunnelOnly),setOf(Action.Tunnel, Action.Bypass))) {
+            if (Action.Tunnel in tier) split.protectHealthNames(fixtureDns)
             apps.filter { it.action in tier }.forEach { rules.put(rule(it,"package_name")) }
             for ((site,field,_) in destinations) {
                 if (site.action !in tier) continue

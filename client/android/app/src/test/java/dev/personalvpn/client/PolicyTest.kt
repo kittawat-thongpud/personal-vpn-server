@@ -104,7 +104,7 @@ class PolicyTest {
             JSONObject(EngineConfig.compile(config,"192.0.2.1",linkDns=link)).getJSONObject("dns")
         fun decision(d:JSONObject,name:String):String {
             val r=d.getJSONArray("rules").objects().first { rule ->
-                rule.getJSONArray("domain_suffix").strings().any { name==it || name.endsWith("."+it) } }
+                rule.optJSONArray("domain_suffix").strings().any { name==it || name.endsWith("."+it) } }
             return if(r.has("rcode")) r.getString("rcode") else r.getString("server")
         }
         val d=dns(c)
@@ -120,6 +120,23 @@ class PolicyTest {
             listOf(Rule("org.example.private",Action.TunnelOnly,"App")))))) {
             assertEquals("remote",decision(dns(restricted),"public.example"))
             assertEquals(1,dns(restricted).getJSONArray("servers").length())
+        }
+    }
+    @Test fun capturedHealthDnsStaysInTheTunnelWithoutOverridingBlockOrPayloadPolicy() {
+        val p=profile()
+        for (instrumented in listOf(false,true)) {
+            val host=if(instrumented) "fixture.local" else "api.ipify.org"
+            val c=Config(listOf(p),p.id,sites=Policy(Action.Bypass,listOf(
+                Rule(host,Action.Bypass),Rule("blocked.example",Action.Block))))
+            val doc=JSONObject(EngineConfig.compile(c,"192.0.2.1",instrumented,listOf("192.168.2.1")))
+            val dns=doc.getJSONObject("dns").getJSONArray("rules").objects()
+            assertEquals("REFUSED",dns.first().getString("rcode"))
+            val reserved=dns.indexOfFirst { host in it.optJSONArray("domain").strings() }
+            assertTrue(reserved>0)
+            assertEquals("remote",dns[reserved].getString("server"))
+            assertTrue(reserved < dns.indexOfFirst { host in it.optJSONArray("domain_suffix").strings() })
+            val data=doc.getJSONObject("route").getJSONArray("rules").objects()
+            assertEquals("direct",data.first { host in it.optJSONArray("domain_suffix").strings() }.getString("outbound"))
         }
     }
     @Test fun fullCertificatePinIsPreserved() {

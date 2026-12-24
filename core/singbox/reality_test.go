@@ -33,9 +33,12 @@ func TestPersonalRealityXray(t *testing.T) {
  der,err:=x509.CreateCertificate(rand.Reader,cert,cert,&key.PublicKey,key);if err!=nil{t.Fatal(err)}
  certPEM:=string(pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der}))
  listener,err:=net.Listen("tcp","127.0.0.1:0");if err!=nil{t.Fatal(err)}
+ var startupClosed atomic.Int32
  var deliveries atomic.Int32
  echo:=newDatagramEndpoint(t)
- target:=&http.Server{TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{{Certificate:[][]byte{der},PrivateKey:key}}},Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){if r.URL.Path=="/ip"{deliveries.Add(1)};w.Write([]byte("198.18.0.1"))})}
+ target:=&http.Server{ConnState:func(_ net.Conn,state http.ConnState){
+  if state==http.StateClosed{startupClosed.Add(1)}
+ },TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{{Certificate:[][]byte{der},PrivateKey:key}}},Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){if r.URL.Path=="/ip"{deliveries.Add(1)};w.Write([]byte("198.18.0.1"))})}
  go target.ServeTLS(listener,"","");t.Cleanup(func(){target.Close()})
  socket,err:=net.Listen("tcp","127.0.0.1:0");if err!=nil{t.Fatal(err)};port:=socket.Addr().(*net.TCPAddr).Port;socket.Close()
  reality,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
@@ -47,7 +50,17 @@ func TestPersonalRealityXray(t *testing.T) {
   map[string]any{"action":"allow","network":"udp","ip":[]string{"127.0.0.1/32"},"port":echo.LocalAddr().(*net.UDPAddr).Port}}}}}
  raw,_:=json.Marshal(server);path:=filepath.Join(t.TempDir(),"xray.json");if err=os.WriteFile(path,raw,0600);err!=nil{t.Fatal(err)}
  command:=exec.Command(executable,"run","-c",path);command.Stdout=os.Stdout;command.Stderr=os.Stderr;if err=command.Start();err!=nil{t.Fatal(err)};t.Cleanup(func(){command.Process.Kill();command.Wait()})
+ // The pinned Xray server starts two asynchronous target checks per ALPN
+ // (xtls/reality at 83f621788ca8, record_detect.go). A listening socket
+ // alone is not readiness: an unfinished check can put the first REALITY
+ // stream into tls.go's five-second wait. Observe all six fixture closes
+ // before dialing. No client traffic counts toward this requirement.
  deadline:=time.Now().Add(5*time.Second)
+ for startupClosed.Load()<6{
+  if time.Now().After(deadline){t.Fatalf("Xray target preflight incomplete: %d/6",startupClosed.Load())}
+  time.Sleep(10*time.Millisecond)
+ }
+ t.Logf("Xray target preflight ready before first request: %d closes",startupClosed.Load())
  for { connection,e:=net.DialTimeout("tcp",net.JoinHostPort("127.0.0.1",strconv.Itoa(port)),100*time.Millisecond);if e==nil{connection.Close();break};if time.Now().After(deadline){t.Fatal("Xray did not listen")};time.Sleep(50*time.Millisecond) }
  for _,mode:=range []string{"valid","short_id","public_key","wrong_sni"} {
   shortID:="0123456789abcdef";publicKey:=reality.PublicKey().Bytes()
