@@ -71,7 +71,11 @@ func main() {
  uuid:="10000000-0000-4000-8000-000000000001";authBytes:=make([]byte,24);rand.Read(authBytes);auth:=base64.RawURLEncoding.EncodeToString(authBytes)
  config:=map[string]any{"log":map[string]any{"level":"debug","timestamp":true},"inbounds":[]any{
   map[string]any{"type":"hysteria2","listen":"0.0.0.0","listen_port":18443,"users":[]any{map[string]any{"password":auth}},"tls":map[string]any{"enabled":true,"certificate":[]string{certPEM},"key":[]string{keyPEM}}},
- },"outbounds":[]any{map[string]any{"type":"direct","tag":"direct"}},"dns":map[string]any{"servers":[]any{map[string]any{"type":"local","tag":"system"}}},"route":map[string]any{"final":"direct","default_domain_resolver":"system"}}
+ },"outbounds":[]any{map[string]any{"type":"direct","tag":"direct"}},"dns":map[string]any{"servers":[]any{map[string]any{"type":"local","tag":"system"}}}, "route":map[string]any{
+  // Only the emulator can use its local 10.0.2.2 alias. Never try to
+  // forward a negative control to a similarly numbered runner network.
+  "rules":[]any{map[string]any{"ip_cidr":[]string{"10.0.2.2/32"},"action":"reject"}},
+  "final":"direct","default_domain_resolver":"system"}}
  ctx:=box.Context(context.Background(),include.InboundRegistry(),include.OutboundRegistry(),include.EndpointRegistry(),include.DNSTransportRegistry(),include.ServiceRegistry(),include.CertificateProviderRegistry())
  raw,_:=json.Marshal(config);options,err:=sj.UnmarshalExtendedContext[option.Options](ctx,raw);if err!=nil{panic(err)}
  instance,err:=box.New(box.Options{Context:ctx,Options:options});if err!=nil{panic(err)};if err=instance.Start();err!=nil{panic(err)};defer instance.Close()

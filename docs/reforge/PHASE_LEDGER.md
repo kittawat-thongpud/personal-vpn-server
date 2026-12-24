@@ -202,3 +202,11 @@ Watch platform package events only while the service is alive. Only the current 
 In addition to the existing probes, measure 20 independent HTTPS exchanges per path and check both the companion UID's VPN transport and a fixture-server local address marker. The emulator host loopback and the VPN server's reserved destination must be distinguishable. Timing includes DNS where applicable and HTTPS setup, excluding Activity launch. These measurements are for the hosted lab only.
 
 Full gate invocations now skip restored native binaries and AARs, forcing the actual upstream qualification on each gate SHA. Path-scoped development jobs can still reuse exact recipe matches.
+
+### Gate 2 candidate · scoped evidence before full run
+
+[37e0ef9547493a13cd30d6b8973d6ae0cbbf1e31](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51669614714/job/159718532441) passed. The Windows lab saw EOF on the Block control, 384 consecutive policy_direct responses with a 90.2 ms maximum gap during pause, retry, lock promotion and refused downgrade. A separate core loss recovered in 2,737 ms. Service losses in Verifying and Paused recovered in 3,277 and 3,289 ms. Both locks survived the second service loss, with 28 filters. The SCM trace checker accepted this run and rejected altered stop control, exit status and checkpoint fixtures. The new full run enforces these trace assertions.
+
+[1c34fc36e87226c16beb03493aa36f10b8ccdfd1](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51668953096/job/159717094682) passed all nine Android instrumentation tests, including the separate UID's successful policy_direct requests during a stalled health probe, pause and retry, without an interface change or core stop.
+
+The candidate also compares the complete compiled Android plan in memory when configuration identifiers differ. The same network path, exact active UID exclusions and byte-identical compiled policy are required for reuse. A rule that changes the compiled plan or OS capture must go through the replacement path. The negative control address 10.0.2.2 is confined to the emulator side. Windows uses the same echo receiver and measures 20 fresh TCP exchanges with and without policy_direct. The timing units and workload differ from Android HTTPS. The two measurements must not be ranked against one another.

@@ -110,6 +110,33 @@ if (args is ["sink"])
     }
     return;
 }
+if (args is ["sample",var sampleMode,var samplePort])
+{
+    var endpoint=sampleMode switch {
+        "baseline" => IPAddress.Loopback,
+        "policy_direct" => IPAddress.Parse("198.18.0.2"),
+        _ => throw new InvalidDataException("Unexpected sample mode")
+    };
+    // The lab's direct outbound maps the synthetic TUN destination to the
+    // exact same one-byte echo server used before activation.
+    var durations=new double[20];
+    for (int i=0;i<durations.Length;i++)
+    {
+        using var probe=new TcpClient { NoDelay=true };
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        await probe.ConnectAsync(endpoint,int.Parse(samplePort),deadline.Token);
+        var socketStream=probe.GetStream();
+        await socketStream.WriteAsync(new byte[]{42},deadline.Token);
+        var buffer=new byte[1];
+        await socketStream.ReadExactlyAsync(buffer.AsMemory(),deadline.Token);
+        if (buffer[0]!=43) throw new InvalidDataException("Bad sample receipt");
+        durations[i]=timer.Elapsed.TotalMicroseconds;
+    }
+    Array.Sort(durations);
+    Console.WriteLine($"Windows benchmark={sampleMode} success=20/20 median_us={(durations[9]+durations[10])/2:F1} p95_us={durations[18]:F1}");
+    return;
+}
 if (args is ["must-reject",var blockedPort])
 {
     using var testClient=new TcpClient();

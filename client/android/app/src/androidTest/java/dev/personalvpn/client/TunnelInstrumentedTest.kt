@@ -316,10 +316,12 @@ class TunnelInstrumentedTest {
             assertNotEquals(excluded,captureName())
             checkPath("block",false,true,false)
             assertTrue(Repository.logs.value.any { it.code=="policy.bypass" && it.detail.contains("bypass_mode=policy_direct previous=os_excluded") })
-            apply(safe.copy(sites=Policy(Action.Tunnel)))
+            val direct=safe.copy(sites=Policy(Action.Tunnel))
+            val sibling="dev.personalvpn.probe"
+            fun policy(a:Action)=direct.copy(apps=apps.copy(rules=listOf(Rule(sibling,a,"App"))+apps.rules))
+            apply(policy(Action.Tunnel))
             checkPath("policy_direct",false,true,true)
             val captured=captureName()
-            val applied=Repository.state.value.appliedConfig
             val stopped=Repository.logs.value.count { it.code=="core.stopped" }
             Repository.instrumentedSlowHealth=true
             try {
@@ -335,7 +337,14 @@ class TunnelInstrumentedTest {
             checkPath("resumed",false,true,true)
             assertEquals(captured,captureName())
             assertEquals(stopped,Repository.logs.value.count { it.code=="core.stopped" })
-            assertTrue(Repository.logs.value.count { it.code=="core.reused" }>=2)
+            apply(policy(Action.TunnelOnly))
+            val applied=Repository.state.value.appliedConfig
+            checkPath("strengthened",false,true,true)
+            assertTrue("TunnelOnly sibling must reach the tunnel endpoint",probe())
+            assertFalse("TunnelOnly sibling cannot reach the direct-only address",probe(direct=true))
+            assertEquals(captured,captureName())
+            assertEquals(stopped,Repository.logs.value.count { it.code=="core.stopped" })
+            assertTrue(Repository.logs.value.count { it.code=="core.reused" }>=3)
             Repository.instrumentedRejectHandover=true
             try {
                 Repository.save(safe)

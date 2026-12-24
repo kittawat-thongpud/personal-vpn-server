@@ -222,6 +222,10 @@ def transfer():
     if reply.strip()!="receipt":
         raise RuntimeError("Missing policy_direct response")
 
+def benchmark(mode):
+    subprocess.run([exe,"sample",mode,str(echo.getsockname()[1])],timeout=35,check=True)
+
+
 def denied():
     result=subprocess.check_output([blocked,"must-reject",str(echo.getsockname()[1])],text=True,timeout=6)
     if not result.startswith("denied "):
@@ -384,6 +388,7 @@ sink = Sink(root)
 connected = False
 try:
     subprocess.run([exe,"paths"],check=True,timeout=10)
+    benchmark("baseline")
     positive("before",locked)
     held_flows.start()
     subprocess.run([locked,"sink"],check=True,timeout=6)
@@ -408,6 +413,7 @@ try:
     held_flows.send(2)
     held_flows.denied()
     denied()
+    benchmark("policy_direct")
     original = core_pid()
     subprocess.run(["powershell.exe","-NoProfile","-Command",
         "$ids=@("+str(original)+","+str(service)+"); "

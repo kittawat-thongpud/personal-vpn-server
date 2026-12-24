@@ -54,6 +54,8 @@ try {
             }
             if ($complete) {
                 & "$PSScriptRoot/owner.ps1" -OutDir $out
+                python "$PSScriptRoot/verify_scm.py" "$out/scm-trace.txt"
+                if ($LASTEXITCODE) { throw 'Service lifecycle validation failed' }
                 $service.Dispose()
                 $removed = Start-Process -FilePath $path -ArgumentList '--uninstall-adapter' -WindowStyle Hidden -PassThru -Wait
                 if ($removed.ExitCode -ne 0) { throw 'Service uninstallation failed' }

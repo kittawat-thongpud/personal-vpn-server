@@ -42,7 +42,23 @@ class TunnelService : VpnService() {
     // Read and written only by the lifecycle owner. A repeated Connect may
     // reuse transport state only on the path that actually started it.
     private var corePath: String? = null
-    private var coreConfig: String? = null
+    private var corePlan: ByteArray? = null
+    private fun planDigest(config: String): ByteArray =
+        java.security.MessageDigest.getInstance("SHA-256").digest(config.toByteArray(Charsets.UTF_8))
+
+    private fun canRetain(config: Config): Boolean {
+        val link = networkEpoch.physical ?: return false
+        val runningPlan = corePlan ?: return false
+        if (core == null || corePath != link.choice.path) return false
+        val outside = choices(config).filter { it.mode==BypassMode.os_excluded }.associate { it.target to it.uid }
+        if (outside != previouslyExcluded) return false
+        // Compare the actual ordered rules, DNS, outbound and credentials.
+        // Equivalent edits may have different UI fingerprints. Never infer
+        // equality from the number of rules or the selected server ID.
+        val endpoint = InetAddresses.parseNumericAddress(config.selectedProfile().endpoint(config.protocol)).hostAddress!!
+        val candidate = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,link.links.dns)
+        return runningPlan.contentEquals(planDigest(candidate))
+    }
     @Volatile private var tun: ParcelFileDescriptor? = null
     @Volatile private var appRulesEnabled = false
     @Volatile private var ownerNotices = OwnerNotices()
@@ -142,10 +158,7 @@ class TunnelService : VpnService() {
             ownerNotices = OwnerNotices()
             while (currentCoroutineContext().isActive && desired && !destroyed) { try {
                 try { EngineConfig.validate(config) } catch (_: Exception) { throw SessionBlocked("configuration") }
-                val reuse = core != null && coreConfig == config.fingerprint() &&
-                    corePath != null && corePath == networkEpoch.physical?.choice?.path &&
-                    choices(config).filter { it.mode==BypassMode.os_excluded }
-                        .associate { it.target to it.uid } == previouslyExcluded
+                val reuse = canRetain(config)
                 if (!reuse) closeCore()
                 else if (core?.setPaused(true) != true) closeCore()
                 try { prepareCapture(config) }
@@ -157,7 +170,10 @@ class TunnelService : VpnService() {
                 currentCoroutineContext().ensureActive()
                 if (core != null) {
                     if (core?.setPaused(false) != true) closeCore()
-                    else Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
+                    else {
+                        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
+                        Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
+                    }
                 }
                 superviseRecovery({ desired && !destroyed && ownsSession && command == commandGeneration.get() }, { runSession(config, command) }, { attempt, error ->
                     Repository.log("ERROR", "worker.restarting", "Attempt $attempt; reason=${Repository.cause(error)}; capture retained.")
@@ -208,7 +224,7 @@ class TunnelService : VpnService() {
                     val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty())
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
                     corePath = link?.choice?.path
-                    coreConfig = config.fingerprint()
+                    corePlan = planDigest(content)
                     mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
                 }
                 check(tun != null && core?.setPaused(true)==true)
@@ -330,7 +346,7 @@ class TunnelService : VpnService() {
                                     checkEpoch(epoch)
                                     core = Personalvpn.start(noBackupFilesDir.absolutePath, content, platform)
                                     corePath = physical.choice.path
-                                    coreConfig = config.fingerprint()
+                                    corePlan = planDigest(content)
                                 }
                                 currentCoroutineContext().ensureActive(); checkEpoch(epoch)
                                 appliedPath = physical.choice.path
@@ -537,7 +553,7 @@ class TunnelService : VpnService() {
         }
     }
     private fun closeCore() {
-        val previous = core; core = null; corePath = null; coreConfig = null
+        val previous = core; core = null; corePath = null; corePlan = null
         if (previous != null) {
             var closed = false
             try {
