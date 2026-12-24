@@ -54,7 +54,10 @@ public static class PeregrineSpec
     public const int SCHEMA_VERSION = 1;
     public const int SERVER_PORT = 443;
     public const int SERVICE_COMMAND_TIMEOUT_MS = 2400;
+    public const int SERVICE_FAILURE_RESET_S = 86400;
     public const int SERVICE_POLL_MS = 500;
+    public const int SERVICE_RESTART_MS = 1800;
+    public const int SERVICE_STOP_TIMEOUT_MS = 30000;
     public const string SHARED_UID = "Block,TunnelOnly,Tunnel,Bypass";
     public const string SING_BOX_REVISION = "c005f35300ce76427dc285481ec5695f5b179cd2";
     public const int SOFT_VERIFY_ROUNDS = 1;
@@ -98,6 +101,9 @@ public static class PeregrineSpec
     public const int UI_TYPE_MINIMUM_CONTRAST_X10 = 45;
     public const int UI_TYPE_TITLE = 24;
     public const int UPSTREAM_PORT = 7688;
+    public const string WFP_FILTER_NAMESPACE_GUID = "b7e49ed0-e448-4bb8-8a31-cede00000000";
+    public const string WFP_PROVIDER_GUID = "bf947c5b-999c-41b6-abca-3158b2e53c81";
+    public const string WFP_SUBLAYER_GUID = "4d7e81e6-b3db-426a-8de3-881f8740f36e";
     public const int XRAY_ID = 10001;
     public const int XRAY_SOCKS_PORT = 10808;
 }

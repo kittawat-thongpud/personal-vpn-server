@@ -30,6 +30,11 @@ public static class Program
             try { bool ready = UpgradePreparation.Prepare(arguments.Contains("--allow-legacy-running")); return Tests.Report(arguments, new { result = ready ? "PASS" : "LEGACY_WAIT", ownedRecoveryOnly = true }, 0); }
             catch (Exception error) { return Tests.Report(arguments, new { result = "FAIL", reason = error.Message }, 1); }
         }
+        if (arguments is ["--reset-wfp"])
+        {
+            try { AdapterService.ResetWfp(); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+        }
         if (arguments.Contains("--uninstall-adapter")) { AdapterService.Uninstall(); return 0; }
         if (arguments.Contains("--adapter-service")) return AdapterService.Run();
         if (arguments.Contains("--tun-guard")) return TunLease.Watch(Option(arguments, "--tun-guard")!);

@@ -1,4 +1,10 @@
 {
+  "wfp_provider_guid": "bf947c5b-999c-41b6-abca-3158b2e53c81",
+  "wfp_sublayer_guid": "4d7e81e6-b3db-426a-8de3-881f8740f36e",
+  "wfp_filter_namespace_guid": "b7e49ed0-e448-4bb8-8a31-cede00000000",
+  "service_restart_ms": 1800,
+  "service_stop_timeout_ms": 30000,
+  "service_failure_reset_s": 86400,
   "policy_direct_recovery_ms": 10000,
   "cancel_limit_ms": 3000,
   "os_event_ui_limit_ms": 3000,

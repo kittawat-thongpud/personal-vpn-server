@@ -23,26 +23,50 @@ public static class AdapterService
     private static readonly ControlCallback control = HandleControl;
     private static IntPtr statusHandle;
     private static readonly object Controls = new();
+    private const uint Stopped=1, StartPending=2, StopPending=3, Running=4, ResetPolicy=128;
+    private static readonly AutoResetEvent reset = new(false);
     private static bool protectedSession;
+    private static uint phase, checkpoint;
+    internal static void Trace(string message)
+    {
+#if PEREGRINE_LAB
+        lock (stop)
+            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"scm-trace.txt"),
+                $"{DateTime.UtcNow:O} pid={Environment.ProcessId} {message}{Environment.NewLine}");
+#endif
+    }
     internal static void Retain(bool retain)
     {
         lock (Controls)
         {
             if (retain && stop.WaitOne(0)) throw new InvalidOperationException("Service stopping");
             protectedSession = retain;
-            if (!stop.WaitOne(0)) SetStatus(4);
+            if (phase==Running && !stop.WaitOne(0)) SetStatus(Running);
         }
     }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void MainCallback(uint argc, IntPtr argv);
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void ControlCallback(uint command);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate uint ControlCallback(uint command, uint eventType, nint eventData, nint context);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct Entry
     { [MarshalAs(UnmanagedType.LPWStr)] public string? Name; public IntPtr Main; }
     [StructLayout(LayoutKind.Sequential)] private struct Status
     { public uint Type, State, Accepted, Exit, SpecificExit, Checkpoint, WaitHint; }
     private static void SetStatus(uint state, uint error = 0)
     {
-        var status = new Status { Type = 0x10, State = state, Accepted = state == 4 ? protectedSession ? 4u : 5u : 0u, Exit = error, WaitHint = state is 2 or 3 ? 30000u : 0u };
-        SetServiceStatus(statusHandle, ref status);
+        lock (Controls)
+        {
+            if (phase==Stopped || (phase==StopPending && state==Running)) return;
+            bool pending=state is StartPending or StopPending;
+            checkpoint = pending ? phase==state ? checkpoint+1 : 1 : 0;
+            var status = new Status {
+                Type=0x10, State=state, Accepted=state==Running ? protectedSession ? 4u : 5u : 0u,
+                Exit=error, Checkpoint=checkpoint, WaitHint=state switch {
+                    StartPending => PeregrineSpec.ADAPTER_READY_TIMEOUT_MS,
+                    StopPending => PeregrineSpec.SERVICE_STOP_TIMEOUT_MS, _ => 0 }
+            };
+            Trace($"status={state} accepted={status.Accepted} checkpoint={checkpoint} hint={status.WaitHint} exit={error}");
+            if (!SetServiceStatus(statusHandle, ref status)) throw new Win32Exception();
+            phase=state;
+        }
     }
     public static int Run()
     {
@@ -57,41 +81,81 @@ public static class AdapterService
     }
     private static void ServiceMain(uint argc, IntPtr argv)
     {
-        statusHandle = RegisterServiceCtrlHandler(ServiceName, control);
-        if (statusHandle == IntPtr.Zero) return;
-        // Wintun may start its kernel driver through SCM. Release the SCM start
-        // lock before making that system call; readiness is checked by opening it.
-        SetStatus(4);
-        WintunAdapter? adapter = null;
+        statusHandle = RegisterServiceCtrlHandlerEx(ServiceName, control, 0);
+        if (statusHandle==0) return;
+        WintunAdapter? adapter=null;
+        uint exit=0;
         try
         {
-            adapter = OpenOrCreate();
+            SetStatus(StartPending);
+            // SCM may also be needed by Wintun's driver installation. Release
+            // the SCM startup lock before opening the device. The authenticated
+            // pipe, rather than the SCM state, indicates session readiness.
+            if (RuntimeSession.Present) protectedSession=true;
+            SetStatus(Running);
+            var opening=Stopwatch.StartNew();
+            while (adapter==null)
+            {
+                try { adapter=OpenOrCreate(); }
+                catch (Win32Exception ex) when (opening.ElapsedMilliseconds < PeregrineSpec.ADAPTER_READY_TIMEOUT_MS)
+                {
+                    Trace("waiting for adapter " + ex.NativeErrorCode);
+                    Thread.Sleep(PeregrineSpec.CORE_CRASH_BACKOFF_MS);
+                }
+            }
             using var stopping = new CancellationTokenSource();
             var host = new PersonalVpnService(adapter.Luid);
             var pipe = host.Listen(stopping.Token);
-            stop.WaitOne();
-            SetStatus(3);
+            while (WaitHandle.WaitAny(new WaitHandle[] { stop,reset })==1) host.Reset();
             stopping.Cancel();
             try { pipe.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
-            host.Disconnect().GetAwaiter().GetResult();
-            adapter.Dispose(); adapter = null; SetStatus(1);
+            SetStatus(StopPending);
+            host.StopForScm().GetAwaiter().GetResult();
+            SetStatus(StopPending);
         }
         catch (Exception error)
         {
-#if PEREGRINE_LAB
-            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"lab-errors.txt"), error.ToString());
-#endif
-            adapter?.Dispose(); SetStatus(1, error is Win32Exception ex ? (uint)ex.NativeErrorCode : 31);
+            Trace("shutdown/start error " + error.GetType().Name + " hr=" + error.HResult);
+            exit=error is Win32Exception ex && ex.NativeErrorCode!=0 ? (uint)ex.NativeErrorCode : 31;
         }
+        try { adapter?.Dispose(); }
+        catch { exit=31; }
+        SetStatus(Stopped,exit);
     }
-    private static void HandleControl(uint command)
+    private static uint HandleControl(uint command,uint eventType,nint eventData,nint context)
     {
         lock (Controls)
         {
-            if (command == 1 && protectedSession) { SetStatus(4); return; }
-            if (command is 1 or 5) { SetStatus(3); stop.Set(); }
-            else if (command == 4) SetStatus(4);
+            Trace($"control={command} previous={phase} retained={protectedSession}");
+            if (command==4) return 0; // INTERROGATE must never change phase.
+            if (phase!=Running) return 1061;
+            if (command==ResetPolicy) { reset.Set(); return 0; }
+            if (command is not (1 or 5)) return 120;
+            if (command==1 && protectedSession) return 1052;
+            SetStatus(StopPending);
+            stop.Set();
+            return 0;
         }
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct FailureActions
+    {
+        internal uint ResetPeriod;
+        internal nint RebootMessage, Command;
+        internal uint Count;
+        internal nint Actions;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct RecoveryAction { internal uint Type, Delay; }
+    private static void ConfigureRecovery(nint service)
+    {
+        // SCM repeats the last action on subsequent unexpected exits.
+        nint action=Marshal.AllocHGlobal(Marshal.SizeOf<RecoveryAction>());
+        try
+        {
+            Marshal.StructureToPtr(new RecoveryAction { Type=1, Delay=PeregrineSpec.SERVICE_RESTART_MS },action,false);
+            var failure=new FailureActions { ResetPeriod=PeregrineSpec.SERVICE_FAILURE_RESET_S,Count=1,Actions=action };
+            if (!ChangeServiceConfig2(service,2,ref failure)) throw new Win32Exception();
+        }
+        finally { Marshal.FreeHGlobal(action); }
     }
     public static uint InstallAndStart()
     {
@@ -122,6 +186,7 @@ public static class AdapterService
                 }
                 if (!ChangeServiceConfig(service, 0xffffffff, 2, 0xffffffff, path, null, IntPtr.Zero, null, null, null, null)) throw new Win32Exception();
             }
+            ConfigureRecovery(service);
             using var installer = WindowsIdentity.GetCurrent();
             if (!installer.IsSystem)
                 Registry.SetValue(PersonalVpnService.Key, "OwnerSid", installer.User!.Value);
@@ -141,7 +206,7 @@ public static class AdapterService
     }
     public static void StopForUpgrade()
     {
-        if (HasActiveCapture) throw new InvalidOperationException("Disconnect the active Personal VPN TUN session before updating its service.");
+        if (RuntimeSession.Present || HasActiveCapture) throw new InvalidOperationException("Disconnect the active Personal VPN TUN session before updating its service.");
         IntPtr manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) throw new Win32Exception();
         IntPtr service = OpenService(manager, ServiceName, 0x24);
@@ -162,34 +227,98 @@ public static class AdapterService
             return false;
         }
     }
+    private static ProcessStatus Query(nint service)
+    {
+        if (!QueryServiceStatusEx(service,0,out var status,Marshal.SizeOf<ProcessStatus>(),out _))
+            throw new Win32Exception();
+        return status;
+    }
     private static void StopService(IntPtr service)
     {
-        uint previousPid = 0;
-        if (QueryServiceStatusEx(service, 0, out var processStatus, Marshal.SizeOf<ProcessStatus>(), out _)) previousPid = processStatus.Pid;
-        bool requested = false;
-        for (int i = 0; i < 600; i++)
+        var clock=Stopwatch.StartNew();
+        bool requested=false;
+        uint previousPid=0;
+        while (clock.ElapsedMilliseconds < PeregrineSpec.SERVICE_STOP_TIMEOUT_MS)
         {
-            if (!QueryServiceStatus(service, out var status)) throw new Win32Exception();
-            if (status.State == 1)
+            var current=Query(service);
+            var status=current.Status;
+            if (current.Pid!=0 && status.State==Running)
             {
-                // A stopped status can precede process teardown. Release the old
-                // native device owner completely before starting its replacement.
-                if (previousPid != 0)
-                    try { using var process = Process.GetProcessById((int)previousPid); if (!process.WaitForExit(10000)) throw new InvalidOperationException("Previous adapter service process did not exit."); } catch (ArgumentException) { }
+                if (previousPid!=0 && previousPid!=current.Pid)
+                    throw new InvalidOperationException("Unexpected service restart during stop");
+                previousPid=current.Pid;
+            }
+            if (status.State==Stopped)
+            {
+                if (status.Exit!=0 || status.SpecificExit!=0)
+                    throw new InvalidOperationException($"Service stopped with error {status.Exit}/{status.SpecificExit}");
+                if (previousPid!=0)
+                {
+                    try
+                    {
+                        using var process=Process.GetProcessById((int)previousPid);
+                        int left=Math.Max(0,PeregrineSpec.SERVICE_STOP_TIMEOUT_MS-(int)clock.ElapsedMilliseconds);
+                        if (!process.WaitForExit(left)) throw new TimeoutException("SCM process exit timed out");
+                    }
+                    catch (ArgumentException) { } // process already reaped
+                }
                 return;
             }
-            if (!requested && status.State is 4 or 7)
+            if (status.State==StopPending) requested=true;
+            else if (status.State==Running && !requested && (status.Accepted&1)!=0)
             {
-                if (!ControlService(service, 1, out _))
+                if (!ControlService(service,1,out _))
                 {
-                    int code = Marshal.GetLastWin32Error();
-                    if (code != 1061 && code != 1062) throw new Win32Exception(code);
+                    int code=Marshal.GetLastWin32Error();
+                    if (code is not (1061 or 1062)) throw new Win32Exception(code);
+                    var raced=Query(service).Status;
+                    Console.WriteLine($"SCM STOP returned {code}, observed state={raced.State}");
+                    if (raced.State is not (StopPending or Stopped)) throw new Win32Exception(code);
                 }
-                requested = true;
+                requested=true;
             }
+            else if (status.State is not (Running or StartPending))
+                throw new InvalidOperationException($"Unexpected SCM state {status.State}");
             Thread.Sleep(100);
         }
-        throw new InvalidOperationException("Adapter service stop timed out.");
+        throw new TimeoutException("Service did not stop cleanly within its deadline");
+    }
+
+    // Admin-only reset. An active service serializes teardown with start and
+    // retry. Never delete locks from under a running core.
+    public static void ResetWfp()
+    {
+        if (!WintunAdapter.IsAdministrator) throw new UnauthorizedAccessException();
+        IntPtr manager=OpenSCManager(null,null,1);
+        if (manager==0) throw new Win32Exception();
+        IntPtr service=0;
+        try
+        {
+            service=OpenService(manager,ServiceName,0x104);
+            if (service==0 && Marshal.GetLastWin32Error()!=1060) throw new Win32Exception();
+            var clock=Stopwatch.StartNew();
+            bool requested=false;
+            while (service!=0)
+            {
+                if (clock.ElapsedMilliseconds>=PeregrineSpec.SERVICE_STOP_TIMEOUT_MS)
+                    throw new TimeoutException("WFP reset not acknowledged");
+                var current=Query(service).Status;
+                if (current.State==Stopped) break;
+                if (current.State==Running)
+                {
+                    if (!requested)
+                    {
+                        if (!ControlService(service,ResetPolicy,out _)) throw new Win32Exception();
+                        requested=true;
+                    }
+                    else if ((current.Accepted&1)!=0 && !RuntimeSession.Present && PhysicalGuard.InstalledCount()==0) return;
+                }
+                Thread.Sleep(100);
+            }
+            RuntimeSession.Forget();
+            PhysicalGuard.Clear();
+        }
+        finally { if (service!=0) CloseServiceHandle(service); CloseServiceHandle(manager); }
     }
     public static void Uninstall()
     {
@@ -198,7 +327,7 @@ public static class AdapterService
         IntPtr manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) throw new Win32Exception();
         IntPtr service = OpenService(manager, ServiceName, 0x10024);
-        try { if (service == IntPtr.Zero) throw new Win32Exception(); StopService(service); if (!DeleteService(service)) throw new Win32Exception(); }
+        try { if (service == IntPtr.Zero) throw new Win32Exception(); ResetWfp(); StopService(service); if (!DeleteService(service)) throw new Win32Exception(); }
         finally { if (service != IntPtr.Zero) CloseServiceHandle(service); CloseServiceHandle(manager); }
     }
     public static void EnsureRunning()
@@ -261,7 +390,8 @@ public static class AdapterService
         return adapter.AdapterId;
     }
     [DllImport("advapi32.dll", EntryPoint = "StartServiceCtrlDispatcherW", CharSet = CharSet.Unicode, SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool StartServiceCtrlDispatcher([In] Entry[] entries);
-    [DllImport("advapi32.dll", EntryPoint = "RegisterServiceCtrlHandlerW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr RegisterServiceCtrlHandler(string name, ControlCallback callback);
+    [DllImport("advapi32.dll", EntryPoint = "RegisterServiceCtrlHandlerExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)] private static extern IntPtr RegisterServiceCtrlHandlerEx(string name, ControlCallback callback, nint context);
+    [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", ExactSpelling = true, SetLastError = true)] private static extern bool ChangeServiceConfig2(nint service, uint level, ref FailureActions info);
     [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetServiceStatus(IntPtr handle, ref Status status);
     [DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr OpenSCManager(string? machine, string? database, uint access);
     [DllImport("advapi32.dll", EntryPoint = "OpenServiceW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr OpenService(IntPtr manager, string name, uint access);

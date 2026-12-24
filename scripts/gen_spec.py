@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,13 @@ def spec():
               "notification_interval_ms", "compose_timeout_s", "compose_start_s", "xray_id", "hysteria_id"):
         if k not in r:
             raise ValueError(k)
-    if any(type(v) is not int or v <= 0 for v in r.values()) or r["backoff_max_ms"] < r["backoff_base_ms"]:
+    guid_keys = {"wfp_provider_guid", "wfp_sublayer_guid", "wfp_filter_namespace_guid"}
+    guids = [r[k] for k in guid_keys]
+    if len(set(guids)) != 3 or any(str(uuid.UUID(g)) != g or not uuid.UUID(g).int for g in guids):
+        raise ValueError("invalid WFP identity")
+    if not r["wfp_filter_namespace_guid"].endswith("00000000") or not 1000 <= r["service_restart_ms"] <= 2000:
+        raise ValueError("invalid service recovery contract")
+    if any(type(v) is not int or v <= 0 for k,v in r.items() if k not in guid_keys) or r["backoff_max_ms"] < r["backoff_base_ms"]:
         raise ValueError("invalid runtime limit")
     if c["actions"] != c["shared_uid"] or c["guard"]["crash_budget"] not in r:
         raise ValueError("invalid policy")

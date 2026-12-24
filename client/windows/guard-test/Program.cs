@@ -10,6 +10,16 @@ if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
     Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
     throw new InvalidOperationException("Disposable hosted VM required");
 
+if (args is ["inventory"])
+{
+    Console.WriteLine(PhysicalGuard.InstalledCount());
+    return;
+}
+if (args is ["scm-stop"])
+{
+    AdapterService.StopForUpgrade();
+    return;
+}
 if (args is ["command", var op, var session])
 {
     Settings? settings = null;
@@ -69,12 +79,13 @@ foreach (var (ip, port) in new[] { (IPAddress.Loopback,v4), (IPAddress.IPv6Loopb
     }
     catch (SocketException e) { Console.WriteLine($"{ip.AddressFamily} {e.SocketErrorCode}"); }
 }
-foreach (var family in new[]{ AddressFamily.InterNetwork, AddressFamily.InterNetworkV6 })
+void Lookup(AddressFamily family)
 {
     // No AI_ADDRCONFIG. A hosted VM can have only loopback IPv6.
     var hints = new Winsock.Info { Family = (int)family, SocketType = (int)SocketType.Stream };
+    Console.WriteLine($"issuing GetAddrInfoW {family}");
     int result = Winsock.GetAddrInfoW(name, null, ref hints, out var head);
-    if (result != 0) { Console.WriteLine($"GetAddrInfo {family} {(SocketError)result}"); continue; }
+    if (result != 0) { Console.WriteLine($"GetAddrInfo {family} {(SocketError)result}"); return; }
     int count = 0;
     try
     {
@@ -93,6 +104,16 @@ foreach (var family in new[]{ AddressFamily.InterNetwork, AddressFamily.InterNet
     finally { Winsock.FreeAddrInfoW(head); }
     Console.WriteLine($"GetAddrInfo {family} answers={count}");
 }
+
+if (name.StartsWith("servicecrash.",StringComparison.Ordinal))
+{
+    // Both requests must begin in the actual SCM gap, even when the first
+    // lookup will block until after the replacement service is already up.
+    await Task.WhenAll(new[] {AddressFamily.InterNetwork,AddressFamily.InterNetworkV6}
+        .Select(f => Task.Factory.StartNew(()=>Lookup(f),CancellationToken.None,
+            TaskCreationOptions.LongRunning,TaskScheduler.Default)));
+}
+else { Lookup(AddressFamily.InterNetwork); Lookup(AddressFamily.InterNetworkV6); }
 
 internal static class Winsock
 {

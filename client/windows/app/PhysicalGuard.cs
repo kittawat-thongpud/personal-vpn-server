@@ -4,17 +4,26 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Linq;
+using System.Buffers.Binary;
 using System.Net;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
 namespace PersonalVpn;
 
-// One dynamic WFP session per service-owned policy generation. Its lifetime
-// is independent of the data plane. Install the replacement before releasing
-// any previous generation.
-internal sealed class PhysicalGuard : IDisposable
+// Runtime (static) BFE objects. No dynamic session, persistent or boot flags.
+// Closing every engine handle is intentional, including before the core starts.
+internal sealed class PhysicalGuard
 {
+    private static readonly Guid ProviderKey = new(PeregrineSpec.WFP_PROVIDER_GUID);
+    private static readonly Guid LayerKey = new(PeregrineSpec.WFP_SUBLAYER_GUID);
+    private static Guid FilterKey(int index)
+    {
+        var bytes = new Guid(PeregrineSpec.WFP_FILTER_NAMESPACE_GUID).ToByteArray();
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(12), checked(index+1));
+        return new Guid(bytes);
+    }
     private nint engine;
     private static readonly Guid App = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
     private static readonly Guid OriginalApp = new("0e6cd086-e1fb-4212-842f-8a9f993fb3f6");
@@ -27,23 +36,154 @@ internal sealed class PhysicalGuard : IDisposable
     private static readonly Guid User = new("af043a0a-b34d-4f86-979c-c90371af6e66");
     internal const string Resolver = "172.28.255.2";
     private const uint UInt16Type = 2, UInt32Type = 3, Descriptor = 14;
-    private const uint Dynamic = 1, Block = 0x1001, ByteBlob = 12, UInt64Type = 4, NotEqual = 10;
+    private const uint Block = 0x1001, ByteBlob = 12, UInt64Type = 4, NotEqual = 10;
     public int Count { get; private set; }
 
     private static void Check(uint code)
     {
         if (code != 0) throw new Win32Exception(unchecked((int)code), $"WFP error 0x{code:X8}");
     }
-    public PhysicalGuard(IEnumerable<string> executables, ulong allowedLuid, CancellationToken cancel)
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Provider
     {
-        cancel.ThrowIfCancellationRequested();
-        var session = new Session { flags = Dynamic, wait = PeregrineSpec.PIPE_TIMEOUT_MS };
-        Check(FwpmEngineOpen0(0, 10, 0, ref session, out engine));
-        nint name = Marshal.StringToHGlobalUni("Personal VPN TunnelOnly");
+        public Guid key; public nint name, description; public uint flags; public Blob data; public nint serviceName;
+    }
+    private sealed record Inventory(bool Provider, bool Layer, List<Guid> Keys, byte[] Stamp);
+    private static Inventory Read(nint handle)
+    {
+        var provider = ProviderKey;
+        var layer = LayerKey;
+        uint found = FwpmProviderGetByKey0(handle,ref provider,out var native);
+        if (found == 0x80320005) return new(false,false,new(),Array.Empty<byte>());
+        Check(found);
+        var stamp = Array.Empty<byte>();
         try
         {
-            Check(FwpmTransactionBegin0(engine, 0));
-            var sub = new Sublayer { key = Guid.NewGuid(), name = name, weight = ushort.MaxValue };
+            var value = Marshal.PtrToStructure<Provider>(native);
+            if ((value.flags & 1) != 0) throw new InvalidOperationException("Unexpected persistent provider");
+            if (value.data.size == 24)
+            {
+                stamp=new byte[24];
+                Marshal.Copy(value.data.data,stamp,0,stamp.Length);
+            }
+        }
+        finally { FwpmFreeMemory0(ref native); }
+        found = FwpmSubLayerGetByKey0(handle,ref layer,out native);
+        if (found != 0x80320007)
+        {
+            Check(found);
+            try
+            {
+                var sub=Marshal.PtrToStructure<Sublayer>(native);
+                if (sub.provider==0 || Marshal.PtrToStructure<Guid>(sub.provider)!=ProviderKey || (sub.flags&1)!=0)
+                    throw new InvalidOperationException("Foreign or persistent WFP sublayer");
+            }
+            finally { FwpmFreeMemory0(ref native); }
+        }
+        var keys = new List<Guid>();
+        Check(FwpmFilterCreateEnumHandle0(handle,0,out var cursor));
+        try
+        {
+            int offset = Marshal.OffsetOf<Filter>(nameof(Filter.provider)).ToInt32();
+            while (true)
+            {
+                Check(FwpmFilterEnum0(handle,cursor,256,out var rows,out var count));
+                try
+                {
+                    for (int i=0; i<count; i++)
+                    {
+                        var row=Marshal.ReadIntPtr(rows,i*IntPtr.Size);
+                        var owner=Marshal.ReadIntPtr(row,offset);
+                        if (owner==0 || Marshal.PtrToStructure<Guid>(owner)!=ProviderKey) continue;
+                        var filter=Marshal.PtrToStructure<Filter>(row);
+                        if ((filter.flags&3)!=0 || filter.sublayer!=LayerKey || filter.action!=Block)
+                            throw new InvalidOperationException("Unexpected WFP object under provider");
+                        keys.Add(filter.key);
+                    }
+                }
+                finally { if (rows!=0) FwpmFreeMemory0(ref rows); }
+                if (count<256) break;
+            }
+        }
+        finally { Check(FwpmFilterDestroyEnumHandle0(handle,cursor)); }
+        return new(true, found==0, keys, stamp);
+    }
+    private static void Remove(nint handle, Inventory existing)
+    {
+        if (!existing.Provider) return;
+        foreach (Guid id in existing.Keys)
+        {
+            var key=id;
+            Check(FwpmFilterDeleteByKey0(handle,ref key));
+        }
+        var layer = LayerKey;
+        var provider = ProviderKey;
+        if (existing.Layer) Check(FwpmSubLayerDeleteByKey0(handle,ref layer));
+        Check(FwpmProviderDeleteByKey0(handle,ref provider));
+    }
+
+    private static void Transaction(Action<nint> action)
+    {
+        var session = new Session { wait = PeregrineSpec.PIPE_TIMEOUT_MS };
+        Check(FwpmEngineOpen0(0,10,0,ref session,out var handle));
+        try
+        {
+            Check(FwpmTransactionBegin0(handle,0));
+            action(handle);
+            Check(FwpmTransactionCommit0(handle));
+        }
+        finally { Check(FwpmEngineClose0(handle)); } // abort on any exception
+    }
+    internal static int InstalledCount()
+    {
+        int count=0;
+        Transaction(h => {
+            var live=Read(h);
+            count=live.Provider ? live.Layer && live.Keys.Count>0 ? live.Keys.Count : -1 : 0;
+        });
+        return count;
+    }
+    internal static void Clear()
+    {
+        Transaction(h=>Remove(h,Read(h)));
+        FlushDns();
+    }
+
+    public PhysicalGuard(string[] executables, ulong allowedLuid, Guid sessionId, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        byte[] stamp=new byte[24];
+        sessionId.TryWriteBytes(stamp);
+        BinaryPrimitives.WriteUInt64LittleEndian(stamp.AsSpan(16),allowedLuid);
+        Transaction(handle =>
+        {
+            engine=handle;
+            var live=Read(handle);
+            int expected=12+8*executables.Length;
+            if (live.Layer && live.Stamp.SequenceEqual(stamp) && live.Keys.Count==expected &&
+                live.Keys.ToHashSet().SetEquals(Enumerable.Range(0,expected).Select(FilterKey)))
+            {
+                Count=expected;
+                return;
+            }
+            // Rebind a recreated Wintun LUID in one BFE transaction. Readers
+            // see the old policy until the complete replacement commits.
+            Remove(handle,live);
+            Install(executables,allowedLuid,stamp,cancel);
+            if (Count!=expected) throw new InvalidDataException("Incomplete WFP plan");
+        });
+    }
+    private void Install(string[] executables, ulong allowedLuid, byte[] stamp, CancellationToken cancel)
+    {
+        nint name = Marshal.StringToHGlobalUni("Personal VPN TunnelOnly");
+        var owner = GCHandle.Alloc(ProviderKey.ToByteArray(),GCHandleType.Pinned);
+        var payload = GCHandle.Alloc(stamp,GCHandleType.Pinned);
+        try
+        {
+            var provider = new Provider { key=ProviderKey, name=name,
+                data=new Blob { size=(uint)stamp.Length,data=payload.AddrOfPinnedObject() } };
+            Check(FwpmProviderAdd0(engine,ref provider,0));
+            var sub = new Sublayer { key = LayerKey, provider=owner.AddrOfPinnedObject(), name = name, weight = ushort.MaxValue };
             Check(FwpmSubLayerAdd0(engine, ref sub, 0));
             if (allowedLuid == 0) throw new InvalidOperationException("Wintun identity required");
             AddDns(sub, allowedLuid);
@@ -67,10 +207,8 @@ internal sealed class PhysicalGuard : IDisposable
                 finally { FwpmFreeMemory0(ref blob); }
             }
             cancel.ThrowIfCancellationRequested();
-            Check(FwpmTransactionCommit0(engine));
         }
-        catch { Dispose(); throw; }
-        finally { Marshal.FreeHGlobal(name); }
+        finally { payload.Free(); owner.Free(); Marshal.FreeHGlobal(name); }
     }
 
     private static Condition Match(Guid key, uint type, nint data, uint match = 0) =>
@@ -126,7 +264,7 @@ internal sealed class PhysicalGuard : IDisposable
         try
         {
             var filter = new Filter {
-                key = Guid.NewGuid(), name = sub.name, layer = layer, sublayer = sub.key,
+                key = FilterKey(Count), provider = sub.provider, name = sub.name, layer = layer, sublayer = sub.key,
                 conditionCount = (uint)conditions.Length, conditions = pin.AddrOfPinnedObject(), action = Block
             };
             uint result = FwpmFilterAdd0(engine, ref filter, 0, out _);
@@ -142,12 +280,15 @@ internal sealed class PhysicalGuard : IDisposable
     {
         if (!DnsFlushResolverCache()) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
-    public void Dispose()
-    {
-        if (engine == 0) return;
-        Check(FwpmEngineClose0(engine));
-        engine = 0;
-    }
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmProviderAdd0(nint h,ref Provider provider,nint security);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmProviderGetByKey0(nint h,ref Guid key,out nint provider);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmProviderDeleteByKey0(nint h,ref Guid key);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmSubLayerGetByKey0(nint h,ref Guid key,out nint sub);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmSubLayerDeleteByKey0(nint h,ref Guid key);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmFilterCreateEnumHandle0(nint h,nint template,out nint cursor);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmFilterEnum0(nint h,nint cursor,uint limit,out nint rows,out uint count);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmFilterDestroyEnumHandle0(nint h,nint cursor);
+    [DllImport("fwpuclnt.dll")] private static extern uint FwpmFilterDeleteByKey0(nint h,ref Guid key);
 
     // fwpmtypes.h, default Windows packing. FWP_VALUE0 stores 64-bit values
     // by pointer on both architectures. The filter context union is inline.

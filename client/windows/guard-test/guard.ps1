@@ -15,11 +15,11 @@ $safe = $null
 try {
     $safe = Add-DnsClientNrptRule -Namespace ('.via' + $zone) -NameServers '172.28.255.2' -PassThru
     $path = Join-Path $out 'PersonalVPN.exe'
-    $service = New-Service -Name 'PersonalVpnService' -BinaryPathName ('"'+$path+'" --adapter-service') -StartupType Manual
-    $parameters = 'HKLM:\SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters'
-    New-Item -Path $parameters -Force | Out-Null
-    New-ItemProperty -Path $parameters -Name OwnerSid -Value ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -PropertyType String | Out-Null
-    Start-Service -Name $service.Name
+    if (Get-Service -Name PersonalVpnService -ErrorAction SilentlyContinue) { throw 'Expected a fresh hosted VM' }
+    $install = Start-Process -FilePath $path -ArgumentList '--install-adapter','--report','install.json' -WorkingDirectory $out -WindowStyle Hidden -PassThru -Wait
+    if (Test-Path "$out/install.json") { Get-Content "$out/install.json" }
+    if ($install.ExitCode -ne 0) { throw 'Service installation failed' }
+    $service = Get-Service -Name PersonalVpnService
     $runtime = Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'"
     if ($runtime.StartName -ne 'LocalSystem') { throw 'Service identity' }
     Write-Host "LocalSystem service PID=$($runtime.ProcessId)"
@@ -36,31 +36,28 @@ try {
     python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
-    $stopFailure = $false
-    if ($service) {
-        Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'" | Format-Table State, ExitCode, ProcessId, AcceptStop
-        # A service can briefly reject STOP while publishing a control mask.
-        # Ask SCM for its actual result and require a clean shutdown.
-        $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        $requested = $false
-        do {
-            $current = Get-Service -Name PersonalVpnService
-            if ($current.Status -eq 'Stopped') { break }
-            if (!$requested -and $current.CanStop) {
-                sc.exe stop PersonalVpnService
-                $requested = $LASTEXITCODE -eq 0
+    try {
+        if ($service) {
+            Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'" | Format-Table State, ExitCode, ProcessId, AcceptStop
+            # Exercise the same QueryServiceStatusEx / ControlService path as
+            # upgrades. Assert the final Win32 status and check idempotence.
+            foreach ($pass in 1,2) {
+                & "$out/guard-test.exe" scm-stop
+                if ($LASTEXITCODE -ne 0) { throw "SCM stop check failed on pass $pass" }
+                $end = Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'"
+                $end | Format-Table State, ExitCode, ProcessId, AcceptStop
+                if ($end.State -ne 'Stopped' -or $end.ExitCode -ne 0 -or $end.ProcessId -ne 0) {
+                    throw 'Service failed to reach a clean stop'
+                }
             }
-            Start-Sleep -Milliseconds 500
-        } while ([DateTime]::UtcNow -lt $deadline)
-        $end = Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'"
-        $end | Format-Table State, ExitCode, ProcessId, AcceptStop
-        $stopFailure = $end.State -ne 'Stopped' -or $end.ExitCode -ne 0
-        if (!$stopFailure) { Remove-Service -Name PersonalVpnService -ErrorAction Continue }
+            Remove-Service -Name PersonalVpnService
+        }
+    } finally {
+        if (Test-Path "$out/scm-trace.txt") { Get-Content "$out/scm-trace.txt" }
+        if (Test-Path "$out/lab-errors.txt") { Get-Content "$out/lab-errors.txt" -Tail 12 }
+        if ($safe) { Remove-DnsClientNrptRule -Name $safe.Name -Force }
+        if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }
+        Remove-DnsClientNrptRule -Name $rule.Name -Force
+        if (Get-DnsClientNrptRule | Where-Object { $_.Name -in @($rule.Name,$safe.Name) }) { throw 'Lab policy cleanup failed' }
     }
-    if (Test-Path "$out/lab-errors.txt") { Get-Content "$out/lab-errors.txt" -Tail 12 }
-    if ($safe) { Remove-DnsClientNrptRule -Name $safe.Name -Force }
-    if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }
-    Remove-DnsClientNrptRule -Name $rule.Name -Force
-    if (Get-DnsClientNrptRule | Where-Object Name -eq $rule.Name) { throw 'Lab policy cleanup failed' }
-    if ($stopFailure) { throw 'LocalSystem service did not exit cleanly after explicit disconnect' }
 }

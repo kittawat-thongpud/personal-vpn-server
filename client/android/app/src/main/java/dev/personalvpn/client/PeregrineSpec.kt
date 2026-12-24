@@ -53,7 +53,10 @@ object PeregrineSpec {
     const val SCHEMA_VERSION = 1
     const val SERVER_PORT = 443
     const val SERVICE_COMMAND_TIMEOUT_MS = 2400
+    const val SERVICE_FAILURE_RESET_S = 86400
     const val SERVICE_POLL_MS = 500
+    const val SERVICE_RESTART_MS = 1800
+    const val SERVICE_STOP_TIMEOUT_MS = 30000
     const val SHARED_UID = "Block,TunnelOnly,Tunnel,Bypass"
     const val SING_BOX_REVISION = "c005f35300ce76427dc285481ec5695f5b179cd2"
     const val SOFT_VERIFY_ROUNDS = 1
@@ -97,6 +100,9 @@ object PeregrineSpec {
     const val UI_TYPE_MINIMUM_CONTRAST_X10 = 45
     const val UI_TYPE_TITLE = 24
     const val UPSTREAM_PORT = 7688
+    const val WFP_FILTER_NAMESPACE_GUID = "b7e49ed0-e448-4bb8-8a31-cede00000000"
+    const val WFP_PROVIDER_GUID = "bf947c5b-999c-41b6-abca-3158b2e53c81"
+    const val WFP_SUBLAYER_GUID = "4d7e81e6-b3db-426a-8de3-881f8740f36e"
     const val XRAY_ID = 10001
     const val XRAY_SOCKS_PORT = 10808
 }

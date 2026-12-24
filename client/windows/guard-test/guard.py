@@ -81,6 +81,40 @@ def positive(label, binary=exe):
 session = str(uuid.uuid4())
 service = int(sys.argv[4])
 budget = int(sys.argv[5])
+# Read SCM directly. No PowerShell startup time in the crash window.
+advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+pointer = ctypes.c_void_p
+advapi.OpenSCManagerW.restype = advapi.OpenServiceW.restype = pointer
+advapi.OpenServiceW.argtypes = (pointer,ctypes.c_wchar_p,ctypes.c_uint32)
+advapi.QueryServiceStatusEx.argtypes = (pointer,ctypes.c_int,pointer,ctypes.c_uint32,pointer)
+manager = advapi.OpenSCManagerW(None,None,1)
+handle = advapi.OpenServiceW(manager,"PersonalVpnService",4)
+if not handle:
+    raise ctypes.WinError(ctypes.get_last_error())
+
+def scm():
+    fields = (ctypes.c_uint32*9)()
+    needed = ctypes.c_uint32()
+    if not advapi.QueryServiceStatusEx(handle,0,fields,ctypes.sizeof(fields),ctypes.byref(needed)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    # state, accepted, exit, checkpoint, hint, pid
+    return tuple(fields[i] for i in (1,2,3,5,6,7))
+
+def inventory(want):
+    count = int(subprocess.check_output([exe,"inventory"],text=True,timeout=4))
+    print("runtime provider filters",count,flush=True)
+    if count != want:
+        raise RuntimeError("Unexpected static BFE inventory")
+
+def require_idle():
+    for sample in range(3):
+        actual=scm()
+        print("post-disconnect SCM state, accepted, exit, checkpoint, hint, PID",actual,flush=True)
+        if actual != (4,5,0,0,0,service):
+            raise RuntimeError("Disconnect must return the same SCM process to running idle")
+        time.sleep(.35)
+    inventory(0)
+
 def command(verb):
     raw = subprocess.check_output([exe,"command",verb,session],text=True,timeout=8)
     state = json.loads(raw)
@@ -132,6 +166,82 @@ def direct(label):
         raise RuntimeError("P2-15 resolver reached outside Wintun")
     sink.check(False)
 
+def hard_kill(previous):
+    global service
+    inventory(20)
+    old=service
+    if scm()[5]!=old:
+        raise RuntimeError("SCM owner changed before hard kill")
+    start=time.perf_counter()
+    subprocess.run(["taskkill.exe","/PID",str(old),"/F"],check=True,timeout=5)
+    while scm()[0]!=1 and time.perf_counter()-start<1:
+        time.sleep(.01)
+    print("SCM after force kill",scm(),flush=True)
+    if scm()[0]!=1:
+        raise RuntimeError("No confirmed service downtime")
+    # Exercise both IP families and GetAddrInfoW in parallel. The first two
+    # lines from Winsock can precede the 12s+ resolver timeout by design.
+    label="servicecrash"
+    with subprocess.Popen([locked,label+zone+".",*(str(s.getsockname()[1]) for s in listeners)],
+                          stdout=subprocess.PIPE,text=True) as caller:
+        with ThreadPoolExecutor(3) as pool:
+            packets=pool.submit(subprocess.run,[locked,"sink"],check=True,timeout=6)
+            filters=pool.submit(inventory,20)
+            def read_starts():
+                lines=[]
+                while sum(line.startswith("issuing GetAddrInfoW ") for line in lines)<2:
+                    line=caller.stdout.readline()
+                    if not line:
+                        raise RuntimeError(lines)
+                    lines.append(line)
+                return "".join(lines)
+            outgoing=pool.submit(read_starts)
+            begin=outgoing.result(timeout=4)
+            packets.result()
+            filters.result()
+            gap=scm()
+            print("both lookups started, TCP+UDP sent during confirmed gap",gap,begin.strip(),flush=True)
+            if gap[0]!=1 or "AccessDenied" not in begin or begin.count("AccessDenied")!=2:
+                raise RuntimeError("Missing sustained SCM crash interval or ALE denial")
+            deadline=start+budget/1000
+            while time.perf_counter()<deadline:
+                status=scm()
+                if status[0]==4 and status[5] not in (0,old):
+                    service=status[5]
+                    break
+                time.sleep(.03)
+            if service==old:
+                raise RuntimeError("SCM did not auto-restart the service")
+            print("SCM replacement",scm(),"observed ms",math.ceil((time.perf_counter()-start)*1000),flush=True)
+            while time.perf_counter()<deadline:
+                try:
+                    new=command("status")
+                except subprocess.CalledProcessError:
+                    # RUNNING can precede Wintun and named pipe readiness.
+                    continue
+                if new["State"]=="Verifying":
+                    break
+                time.sleep(.05)
+            else:
+                raise RuntimeError("No reconciled session before deadline")
+            if (new["Session"]!=session or new["Generation"]<=previous["Generation"] or
+                new["CorePid"] in (0,previous["CorePid"]) or new["Locks"]!=1 or new["Bypass"]!="policy_direct"):
+                raise RuntimeError(new)
+            transfer()
+            elapsed=math.ceil((time.perf_counter()-start)*1000)
+            print("service crash policy_direct restored ms",elapsed,"budget",budget,new,flush=True)
+            if elapsed>budget or core_pid()!=new["CorePid"]:
+                raise RuntimeError("Service recovery failed")
+            inventory(20)
+            tail=caller.communicate(timeout=35)[0]
+            print("hard-kill resolver result",tail.strip(),flush=True)
+            if caller.returncode or "answers=1" in begin+tail or (begin+tail).count("GetAddrInfo ")!=2:
+                raise RuntimeError("Invalid SCM outage DNS result")
+    if any(name==label for name,_ in observed):
+        raise RuntimeError("DNS leak on SCM termination")
+    sink.check(False)
+    return new
+
 sink = Sink(root)
 connected = False
 try:
@@ -179,6 +289,9 @@ try:
             raise RuntimeError("P2-12 recovery failed")
         during.result()
     direct("restart")
+    restart=hard_kill(restart)
+    direct("recovered")
+    positive("servicecontrol.via")
     print(command("cancel"),flush=True)
     paused = wait_state(["Paused"])
     if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
@@ -187,13 +300,16 @@ try:
     transfer()
     positive("pausedcontrol.via")
     sink.check(False)
-    if any(name in {"before","miss","crash","restart","pause"} for name,_ in observed[guard_offset:]):
+    if any(name in {"before","miss","crash","restart","servicecrash","recovered","pause"} for name,_ in observed[guard_offset:]):
         raise RuntimeError("Delayed brokered DNS query escaped during containment")
 finally:
-    if connected:
-        command("disconnect")
-        wait_state(["Disconnected"])
-    sink.close()
+    try:
+        if connected:
+            command("disconnect")
+            wait_state(["Disconnected"])
+            require_idle()
+    finally:
+        sink.close()
 positive("after",locked)
 if control_failure is not None:
     raise control_failure

@@ -31,6 +31,8 @@ internal sealed class PersonalVpnService
     private Task? worker;
     private Process? child;
     private string? bypass;
+    private bool shuttingDown;
+    private Task? teardown;
     internal PersonalVpnService(ulong luid)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -38,6 +40,39 @@ internal sealed class PersonalVpnService
         this.luid = luid;
         owner = new SecurityIdentifier(Registry.GetValue(Key,"OwnerSid", null) as string ??
             throw new InvalidOperationException("Missing session owner"));
+        try
+        {
+            var previous = RuntimeSession.Read(owner);
+            if (previous == null)
+            {
+                PhysicalGuard.Clear();
+                return;
+            }
+            AdapterService.Retain(true);
+            settings = previous.Configuration;
+            session = previous.Id;
+            generation = previous.Generation;
+            paused = previous.Paused;
+            state = "Preparing";
+            reason = "Checking retained protection";
+            lifetime = new CancellationTokenSource();
+            worker = Task.Run(() => Supervise(previous.Configuration,lifetime.Token));
+        }
+        catch (Exception error)
+        {
+            // Never remove a live filter set on a damaged or unreadable record.
+            AdapterService.Trace("reconcile failed " + error.GetType().Name + " " + error.HResult);
+            AdapterService.Retain(true);
+            settings = new Settings { CaptureMode="TUN" };
+            session = Guid.NewGuid();
+            state = "ActionRequired";
+            reason = "Recovery unavailable. Disconnect to clear retained protection.";
+        }
+    }
+    private void Checkpoint()
+    {
+        if (settings is { CaptureMode:"TUN" } current)
+            new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
     private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "");
 
@@ -93,13 +128,15 @@ internal sealed class PersonalVpnService
                 if (ready && !paused) Send("stats");
                 return Snapshot();
             }
+            if (shuttingDown) throw new InvalidOperationException("Service stopping");
             if (request.Configuration is { } next)
             {
                 Policy.EnsureProxySafety(next.CaptureMode,next,settings);
                 if (settings != null) throw new InvalidOperationException("Disconnect required");
-                if (next.CaptureMode=="TUN") AdapterService.Retain(true);
+                AdapterService.Retain(next.CaptureMode=="TUN");
                 settings = next;
                 session = request.Session;
+                teardown = null;
                 attempts = 0; paused = ready = false;
                 sent = received = 0; exit = ""; bypass = null;
                 state = "Preparing"; reason = "Installing protection";
@@ -113,10 +150,11 @@ internal sealed class PersonalVpnService
             {
                 case "disconnect":
                     state = "Disconnecting";
-                    _ = Disconnect();
+                    teardown = Task.Run(Disconnect);
                     break;
                 case "cancel":
                     paused = true;
+                    Checkpoint();
                     if (settings.CaptureMode != "TUN" || protection != null) state = "Paused";
                     reason = "UserCancelled";
                     Send("cancel");
@@ -125,6 +163,7 @@ internal sealed class PersonalVpnService
                     if (state == "Verifying") break;
                     if (!ready) throw new InvalidOperationException("Core unavailable");
                     paused = false; attempts = 0; exit = "";
+                    Checkpoint();
                     state = "Verifying";
                     Send("verify");
                     break;
@@ -147,9 +186,11 @@ internal sealed class PersonalVpnService
             if (config.CaptureMode == "TUN")
             {
                 var paths = config.Apps.Entries.Where(e => e.Action == "TunnelOnly").Select(e => e.Value).ToArray();
-                var guard = new PhysicalGuard(paths,luid,stop);
+                lock (gate) { stop.ThrowIfCancellationRequested(); Checkpoint(); }
+                var guard = new PhysicalGuard(paths,luid,session,stop);
                 lock (gate) { protection = guard; locked = paths.Length; }
                 PhysicalGuard.FlushDns();
+                AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");
             }
             using var job = new ProcessJob();
             while (!stop.IsCancellationRequested)
@@ -158,6 +199,7 @@ internal sealed class PersonalVpnService
                 {
                     stop.ThrowIfCancellationRequested();
                     generation++; ready = false; bypass = null;
+                    Checkpoint();
                     state = paused ? "Paused" : attempts == 0 ? "Connecting" : "Reconnecting";
                     reason = paused ? "UserCancelled" : "";
                 }
@@ -262,7 +304,26 @@ internal sealed class PersonalVpnService
         }
     }
 
-    internal async Task Disconnect()
+    internal void Reset()
+    {
+        lock (gate)
+        {
+            if (shuttingDown || state=="Disconnecting") return;
+            state="Disconnecting";
+            teardown=Task.Run(Disconnect);
+        }
+    }
+    internal async Task StopForScm()
+    {
+        Task? pending;
+        lock (gate) { shuttingDown=true; pending=teardown; }
+        if (pending!=null) await pending;
+        lifetime?.Cancel();
+        if (worker!=null) await worker;
+        // SCM shutdown is not consent to release an active protected session.
+        if (pending!=null && state!="Disconnected") throw new InvalidOperationException("Cleanup incomplete");
+    }
+    private async Task Disconnect()
     {
         try
         {
@@ -270,7 +331,13 @@ internal sealed class PersonalVpnService
             if (worker != null) await worker;
             lock (gate)
             {
-                if (protection != null) { PhysicalGuard.FlushDns(); protection.Dispose(); protection = null; }
+                if (settings?.CaptureMode=="TUN" || protection!=null || settings==null)
+                {
+                    // A crash after Forget finishes the authorized release at startup.
+                    RuntimeSession.Forget();
+                    PhysicalGuard.Clear();
+                    protection=null;
+                }
                 AdapterService.Retain(false);
                 lifetime?.Dispose(); lifetime = null; worker = null; settings = null; session = Guid.Empty;
                 state = "Disconnected"; locked = 0; reason = ""; exit = ""; bypass = null;

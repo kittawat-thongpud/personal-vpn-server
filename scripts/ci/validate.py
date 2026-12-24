@@ -47,7 +47,9 @@ def specs():
         print(first)
         (work/"scripts/peregrine_spec.py").write_text("# drift")
         generate("--check",valid=False)
-        for file, key in [("contracts","states"),("runtime_registry","mtu"),("design_tokens","layout")]:
+        for file, key in [("contracts","states"),("runtime_registry","mtu"),("runtime_registry","wfp_provider_guid"),
+                          ("runtime_registry","wfp_sublayer_guid"),("runtime_registry","wfp_filter_namespace_guid"),
+                          ("runtime_registry","service_restart_ms"),("design_tokens","layout")]:
             p=work/"spec"/(file+".json")
             old=p.read_text()
             obj=json.loads(old)
