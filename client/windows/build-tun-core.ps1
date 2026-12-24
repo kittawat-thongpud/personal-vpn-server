@@ -36,6 +36,18 @@ try {
     
 '@
     $text = $text.Substring(0,$start) + $replacement + $text.Substring($end)
+    # The service retains the adapter after taskkill. A second core may
+    # inherit addresses and routes. Only reconcile exact, owned rows.
+    $edits = @{
+        'luid.SetIPAddressesForFamily(' = 'personalAddresses(luid, '
+        'err = row.Create()' = 'err = personalCreateRoute(&row, destination)'
+        't.session.End()' = "err = t.personalRelease()`n`t`tt.session.End()"
+    }
+    foreach ($anchor in $edits.Keys) {
+        $n = if ($anchor -eq 'luid.SetIPAddressesForFamily(') { 2 } else { 1 }
+        if ([regex]::Matches($text,[regex]::Escape($anchor)).Count -ne $n) { throw "Wintun lease patch drift at $anchor" }
+        $text = $text.Replace($anchor, $edits[$anchor])
+    }
     [IO.File]::WriteAllText($file, $text)
     # Pinned Windows socket egress: per-destination non-capture route lookup.
     # Strong-host mutations belong exclusively to the durable managed guard.

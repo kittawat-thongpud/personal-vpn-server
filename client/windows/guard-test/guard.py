@@ -3,6 +3,7 @@ Only the runner's random .test namespace is sent to the local responder.
 """
 import os
 import ctypes
+import math
 import uuid
 import json
 from underlay import Sink
@@ -89,8 +90,13 @@ def command(verb):
 
 def wait_state(states, limit=20):
     deadline = time.monotonic()+limit
+    previous = None
     while True:
         result = command("status")
+        key = (result["State"], result["Generation"], result["Reason"])
+        if key != previous:
+            print("transition",key,"locks",result["Locks"],"core",result["CorePid"],flush=True)
+            previous = key
         if result["State"] in states:
             print("service",result,flush=True)
             return result
@@ -140,6 +146,7 @@ try:
         print("FAILED physical control", err, flush=True)
         control_failure = err
         sink.seen.clear()
+    guard_offset = len(observed)
     print("starting guarded TUN",flush=True)
     connected = True
     print(command("connect"),flush=True)
@@ -156,7 +163,9 @@ try:
     transfer()
     start = time.perf_counter()
     subprocess.run(["taskkill.exe","/PID",str(original),"/F"],check=True)
-    wait_state(["Reconnecting"],limit=2)
+    gap = wait_state(["Reconnecting"],limit=2)
+    if gap["Locks"] != 1 or gap["CorePid"] != 0:
+        raise RuntimeError("Expected a real supervised crash window under lock")
     def crash_probe():
         direct("crash")
     from concurrent.futures import ThreadPoolExecutor
@@ -164,9 +173,9 @@ try:
         during = pool.submit(crash_probe)
         restart = wait_state(["Verifying"],limit=budget/1000)
         transfer()
-        elapsed = int((time.perf_counter()-start)*1000)
+        elapsed = math.ceil((time.perf_counter()-start)*1000)
         print("policy_direct restored ms",elapsed,"budget",budget,flush=True)
-        if elapsed > budget or restart["Generation"] <= initial["Generation"] or restart["Locks"] != 1 or core_pid()==original:
+        if elapsed > budget or restart["Generation"] <= initial["Generation"] or restart["Locks"] != 1 or restart["Bypass"] != "policy_direct" or core_pid()==original:
             raise RuntimeError("P2-12 recovery failed")
         during.result()
     direct("restart")
@@ -177,6 +186,9 @@ try:
     direct("pause")
     transfer()
     positive("pausedcontrol.via")
+    sink.check(False)
+    if any(name in {"before","miss","crash","restart","pause"} for name,_ in observed[guard_offset:]):
+        raise RuntimeError("Delayed brokered DNS query escaped during containment")
 finally:
     if connected:
         command("disconnect")

@@ -166,6 +166,9 @@ internal sealed class PersonalVpnService
                     UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
                     RedirectStandardError = true, CreateNoWindow = true, StandardInputEncoding = new UTF8Encoding(false)
                 }};
+#if PEREGRINE_LAB
+                process.StartInfo.ArgumentList.Add("--fixture-startup-diagnostics");
+#endif
                 if (!process.Start()) throw new InvalidOperationException();
                 job.Add(process);
                 process.ErrorDataReceived += (_,line) => {
@@ -223,6 +226,11 @@ internal sealed class PersonalVpnService
                 {
                     lock (gate) { Send("stop"); child = null; ready = false; bypass = null; exit = ""; }
                     if (!process.HasExited && !process.WaitForExit(PeregrineSpec.CORE_CLOSE_MS)) { process.Kill(true); await process.WaitForExitAsync(); }
+                    process.WaitForExit(); // drain redirected diagnostics before disposing the process
+#if PEREGRINE_LAB
+                    File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"lab-errors.txt"),
+                        $"generation={generation} pid={process.Id} exit={process.ExitCode} requested={stop.IsCancellationRequested}\n");
+#endif
                 }
                 stop.ThrowIfCancellationRequested();
                 lock (gate)

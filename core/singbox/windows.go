@@ -7,6 +7,7 @@ package main
 import (
  "bufio"
  "encoding/json"
+ "fmt"
  "os"
  "sync"
  "github.com/sagernet/sing-box/experimental/personalvpn"
@@ -18,7 +19,13 @@ func main() {
  input.Buffer(nil,spec.CORE_MAX_COMMAND_BYTES)
  if !input.Scan(){os.Exit(2)}
  core,err:=personalvpn.Start(".",input.Text(),nil)
- if err!=nil{os.Exit(3)}
+ if err!=nil{
+  // Only the isolated service fixture opts into native error strings.
+  if len(os.Args)==2 && os.Args[1]=="--fixture-startup-diagnostics" {
+   fmt.Fprintln(os.Stderr,"core start failed",err)
+  }
+  os.Exit(3)
+ }
  out:=json.NewEncoder(os.Stdout)
  var mu sync.Mutex
  send:=func(data map[string]any){mu.Lock();defer mu.Unlock();_ = out.Encode(data)}

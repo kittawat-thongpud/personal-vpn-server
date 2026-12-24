@@ -36,14 +36,31 @@ try {
     python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
+    $stopFailure = $false
     if ($service) {
         Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'" | Format-Table State, ExitCode, ProcessId, AcceptStop
-        Stop-Service -Name $service.Name -ErrorAction Continue
-        Remove-Service -Name $service.Name -ErrorAction Continue
+        # A service can briefly reject STOP while publishing a control mask.
+        # Ask SCM for its actual result and require a clean shutdown.
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        $requested = $false
+        do {
+            $current = Get-Service -Name PersonalVpnService
+            if ($current.Status -eq 'Stopped') { break }
+            if (!$requested -and $current.CanStop) {
+                sc.exe stop PersonalVpnService
+                $requested = $LASTEXITCODE -eq 0
+            }
+            Start-Sleep -Milliseconds 500
+        } while ([DateTime]::UtcNow -lt $deadline)
+        $end = Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'"
+        $end | Format-Table State, ExitCode, ProcessId, AcceptStop
+        $stopFailure = $end.State -ne 'Stopped' -or $end.ExitCode -ne 0
+        if (!$stopFailure) { Remove-Service -Name PersonalVpnService -ErrorAction Continue }
     }
     if (Test-Path "$out/lab-errors.txt") { Get-Content "$out/lab-errors.txt" -Tail 12 }
     if ($safe) { Remove-DnsClientNrptRule -Name $safe.Name -Force }
     if ($labAddress) { Remove-NetIPAddress -IPAddress '2001:db8::65' -InterfaceIndex $loop -PolicyStore ActiveStore -Confirm:$false }
     Remove-DnsClientNrptRule -Name $rule.Name -Force
     if (Get-DnsClientNrptRule | Where-Object Name -eq $rule.Name) { throw 'Lab policy cleanup failed' }
+    if ($stopFailure) { throw 'LocalSystem service did not exit cleanly after explicit disconnect' }
 }

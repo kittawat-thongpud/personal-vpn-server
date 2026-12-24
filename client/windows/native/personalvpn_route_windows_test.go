@@ -9,6 +9,23 @@ import (
     "github.com/sagernet/sing-tun/internal/winipcfg"
 )
 
+func TestPersonalVPNLeaseIdentity(t *testing.T) {
+    for _, network := range []string{"198.18.0.0/24", "2001:db8::/64"} {
+        prefix := netip.MustParsePrefix(network)
+        via := prefix.Addr().Next()
+        row := &winipcfg.MibIPforwardRow2{InterfaceLUID: 42, ValidLifetime: 0xffffffff}
+        if err := row.DestinationPrefix.SetPrefix(prefix); err != nil { t.Fatal(err) }
+        if err := row.NextHop.SetAddr(via); err != nil { t.Fatal(err) }
+        if !personalMatch(row,42,prefix,via,0) { t.Fatal("identical lease refused") }
+        if personalMatch(row,43,prefix,via,0) || personalMatch(row,42,prefix,via.Next(),0) ||
+            personalMatch(row,42,prefix,via,1) || personalMatch(row,42,netip.PrefixFrom(prefix.Addr(),prefix.Bits()+1),via,0) {
+            t.Fatal("conflicting lease adopted")
+        }
+        row.ValidLifetime = 60
+        if personalMatch(row,42,prefix,via,0) { t.Fatal("temporary lease adopted") }
+    }
+}
+
 func TestPersonalVPNDestinationRoutes(t *testing.T) {
     r := func(prefix, name string, index int, metric uint64, safe bool) personalVPNRoute {
         return personalVPNRoute{netip.MustParsePrefix(prefix), name, index, metric, safe}
