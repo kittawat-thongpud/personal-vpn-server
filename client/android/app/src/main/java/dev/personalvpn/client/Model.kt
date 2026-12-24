@@ -145,7 +145,7 @@ object EngineConfig {
         }
         return out
     }
-    fun compile(config: Config, resolvedServer: String, fixtureDns: Boolean = false): String {
+    fun compile(config: Config, resolvedServer: String, fixtureDns: Boolean = false, linkDns: List<String> = emptyList()): String {
         validate(config)
         val rules = JSONArray().put(JSONObject().put("action", "sniff")).put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         // The app's health/control traffic cannot be overridden by user rules.
@@ -166,23 +166,20 @@ object EngineConfig {
                 Triple(group.copy(target=target), field, score)
             }
         }.sortedByDescending { it.third }
-        val dnsRules = JSONArray()
+        val split = SplitDns(config,apps,if (fixtureDns) emptyList() else linkDns)
         for (tier in listOf(setOf(Action.Block),setOf(Action.TunnelOnly),setOf(Action.Tunnel, Action.Bypass))) {
             apps.filter { it.action in tier }.forEach { rules.put(rule(it,"package_name")) }
             for ((site,field,_) in destinations) {
                 if (site.action !in tier) continue
                 rules.put(rule(site,field))
                 if (field!="domain_suffix") continue
-                val entry=JSONObject().put(field, JSONArray(SiteTargets.parse(site.kind,site.target)))
-                if (site.action==Action.Block) entry.put("action","predefined").put("rcode","REFUSED")
-                else entry.put("server","remote")
-                dnsRules.put(entry)
+                for (domain in SiteTargets.parse(site.kind,site.target)) split.add(domain,site.action)
             }
         }
         val fallback = if (config.apps.mode != Action.Disabled) config.apps.mode else if (config.sites.mode != Action.Disabled) config.sites.mode else Action.Tunnel
         if (fallback == Action.Block) rules.put(JSONObject().put("action", "reject"))
         val dns = JSONObject().put("servers", JSONArray().put(JSONObject().put("type", "https").put("tag", "remote").put("server", "1.1.1.1").put("path", "/dns-query").put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com")).put("detour", "tunnel"))).put("strategy", if (config.ipv6Dns) "prefer_ipv4" else "ipv4_only").put("reverse_mapping", true)
-        if (dnsRules.length()>0) dns.put("rules",dnsRules)
+        split.applyTo(dns,fallback)
         if (fixtureDns) dns.put("servers", JSONArray().put(JSONObject().put("type", "udp").put("tag", "remote").put("server", "198.18.0.1").put("server_port", 15353).put("detour", "tunnel")))
         val tun = JSONObject().put("type", "tun").put("tag", "capture").put("address", JSONArray().put("172.29.255.1/30").put("fd66:706e:1::1/126")).put("mtu", PeregrineSpec.ANDROID_MTU).put("auto_route", true).put("strict_route", true).put("stack", "gvisor")
         return JSONObject().put("log", JSONObject().put("disabled", !fixtureDns).put("level", "debug")).put("dns", dns).put("inbounds", JSONArray().put(tun)).put("outbounds", JSONArray().put(outbound(config.selectedProfile(), config.protocol, resolvedServer)).put(JSONObject().put("type", "direct").put("tag", "direct"))).put("route", JSONObject().put("auto_detect_interface", true).put("rules", rules).put("final", if (fallback == Action.Bypass) "direct" else "tunnel")).toString()

@@ -149,7 +149,7 @@ class TunnelService : VpnService() {
                     appRulesEnabled = config.apps.mode != Action.Disabled
                     if (tun == null) prepareCapture(config)
                     val host = config.selectedProfile().endpoint(config.protocol)
-                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null)
+                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,networkEpoch.physical?.links?.dns.orEmpty())
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
                     mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
                 }
@@ -265,7 +265,7 @@ class TunnelService : VpnService() {
                                     resolveEndpoint(physical.network, config.selectedProfile().endpoint(config.protocol))
                                 }
                                 checkEpoch(epoch)
-                                val content = EngineConfig.compile(config, resolved.hostAddress!!, Repository.instrumentedCertificate != null)
+                                val content = EngineConfig.compile(config, resolved.hostAddress!!, Repository.instrumentedCertificate != null,physical.links.dns)
                                 phase = "core_start"
                                 measurePhase(epoch, attempt, "transport_start") {
                                     Personalvpn.check(content)

@@ -92,6 +92,36 @@ class PolicyTest {
         assertEquals(3, config.getJSONObject("route").getJSONArray("rules").length())
         assertEquals("tunnel", config.getJSONObject("route").getString("final"))
     }
+    @Test fun splitDnsUsesOnlyValidatedActiveLinkAddressesAndAuthorizedSites() {
+        val p=profile()
+        val policy=Policy(Action.Tunnel,listOf(
+            Rule("lan,local,ts.net,public.example",Action.Bypass),
+            Rule("blocked.lan",Action.Block),Rule("secure.lan",Action.TunnelOnly),
+            Rule("private.lan",Action.Tunnel)))
+        val c=Config(listOf(p),p.id,sites=policy)
+        val addresses=listOf("resolver.invalid","172.29.255.2","127.0.0.1","100.100.100.100","192.168.2.1")
+        fun dns(config:Config,link:List<String> = addresses)=
+            JSONObject(EngineConfig.compile(config,"192.0.2.1",linkDns=link)).getJSONObject("dns")
+        fun decision(d:JSONObject,name:String):String {
+            val r=d.getJSONArray("rules").objects().first { rule ->
+                rule.getJSONArray("domain_suffix").strings().any { name==it || name.endsWith("."+it) } }
+            return if(r.has("rcode")) r.getString("rcode") else r.getString("server")
+        }
+        val d=dns(c)
+        for ((host,want) in mapOf("blocked.lan" to "REFUSED","secure.lan" to "remote","private.lan" to "remote",
+            "printer.lan" to "lan","home.local" to "lan","box.ts.net" to "magic","public.example" to "direct"))
+            assertEquals(host,want,decision(d,host))
+        val servers=d.getJSONArray("servers").objects().associate { it.getString("tag") to it.getString("server") }
+        assertEquals("100.100.100.100",servers["magic"])
+        assertEquals("192.168.2.1",servers["lan"])
+        assertEquals("REFUSED",decision(dns(c,listOf("192.168.2.1")),"box.ts.net"))
+        assertEquals("REFUSED",decision(dns(c,listOf("1.1.1.1")),"home.local"))
+        for (restricted in listOf(c.copy(dnsShield=true),c.copy(apps=Policy(Action.Tunnel,
+            listOf(Rule("org.example.private",Action.TunnelOnly,"App")))))) {
+            assertEquals("remote",decision(dns(restricted),"public.example"))
+            assertEquals(1,dns(restricted).getJSONArray("servers").length())
+        }
+    }
     @Test fun fullCertificatePinIsPreserved() {
         val out = EngineConfig.outbound(profile(), "Hysteria 2", "192.0.2.1")
         assertEquals(32, java.util.Base64.getDecoder().decode(out.getJSONObject("tls").getJSONArray("certificate_sha256").getString(0)).size)
