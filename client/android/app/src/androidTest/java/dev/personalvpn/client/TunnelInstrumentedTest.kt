@@ -872,10 +872,26 @@ class TunnelInstrumentedTest {
             assertTrue(device.hasObject(By.text("TUNNEL TRAFFIC")))
             assertTrue(device.hasObject(By.desc("Traffic over 60 seconds; shared upload and download scale")))
             assertEquals(R.drawable.ic_notification,Surfaces.notification(context).smallIcon.resId)
-            waitFor("Foreground TCP latency",15) { device.hasObject(By.text(java.util.regex.Pattern.compile("[0-9]+ ms"))) }
+            val millis=By.text(java.util.regex.Pattern.compile("[0-9]+ ms"))
+            fun latencyVisible(): Boolean { refreshAccessibility(); return device.hasObject(millis) }
+            assertFalse("Disconnected must mute latency",latencyVisible())
             assertEquals("Latency UI created a VPN interface",captureBefore,captureName())
             assertFalse("Latency UI started a tunnel",Repository.state.value.active)
+            try {
+                TunnelService.command(context,TunnelService.CONNECT)
+                waitFor("Live REALITY for latency",30) { Repository.state.value.status=="Connected" }
+                val linked=checkNotNull(captureName())
+                waitFor("Foreground TCP latency",15) { latencyVisible() }
+                assertEquals("Connected",Repository.state.value.status)
+                assertEquals("Latency must not change capture",linked,captureName())
+            } finally {
+                TunnelService.command(context,TunnelService.DISCONNECT)
+                waitFor("Latency session teardown",20) { stoppedCompletely() }
+            }
             val base = measure("Connect", 1f)
+            assertFalse("Stale latency after disconnect",latencyVisible())
+            assertEquals(captureBefore,captureName())
+            println("P3-11 REALITY latency visible only while connected, capture unchanged")
             assertTrue(device.takeScreenshot(java.io.File(context.filesDir,"home-ui.png")))
             val cases = listOf(
                 "Cancel" to TunnelState(status="Verifying", active=true, busy=true, appliedConfig=applied),
