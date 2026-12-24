@@ -18,6 +18,8 @@ class Admission(unittest.TestCase):
         with self.assertRaises(ValueError):
             select("push","main",dev,"",[])
         self.assertNotIn("p3-android-uid",select("push",BRANCH,dev,"reforge(p3): Windows",["client/windows/app/Model.cs"]))
+        for recipe in ("client/windows/build-tun-core.ps1", "client/windows/package.ps1"):
+            self.assertTrue({"p2-platform-unit","p2-windows-runtime"} <= select("push",BRANCH,dev,"reforge(p3): packaging",[recipe]))
         guard = select("push",BRANCH,dev,"reforge(p2): guard",["client/windows/guard-test/Program.cs"])
         self.assertIn("p2-platform-unit",guard)
         self.assertFalse(guard & {"p1-android-abi","p2-leak-cancel","p2-windows-runtime"})

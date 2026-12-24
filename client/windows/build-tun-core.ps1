@@ -13,6 +13,8 @@ Push-Location $source
 try {
     git checkout --detach $commit
     if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $commit) { throw 'Source revision mismatch' }
+    # Use the license from the exact verified tree that supplies the binary.
+    Copy-Item -LiteralPath (Join-Path $source 'LICENSE') -Destination (Join-Path (Split-Path $Destination) 'LICENSE-sing-box.txt')
     python "$shared/check_patch.py"
     if ($LASTEXITCODE -ne 0) { throw 'Pinned TLS anchors failed' }
     New-Item -ItemType Directory -Force -Path experimental/peregrinespec,experimental/personalvpn,cmd/peregrine | Out-Null

@@ -21,7 +21,7 @@ $sourceRecipe = $recipe + ':' + $Architecture + ':' + (Get-FileHash (Join-Path $
 $sourceRecipe += ':' + ((Get-ChildItem -Path "$PSScriptRoot/../../core/singbox/*","$PSScriptRoot/../../spec/generated/go/*" -File | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName).Hash }) -join ':')
 $cacheMetadata = Join-Path $cores 'native-candidate.json'
 $candidate = if ($env:GITHUB_ACTIONS -eq 'true' -and (Test-Path $cacheMetadata)) { Get-Content $cacheMetadata -Raw | ConvertFrom-Json } else { $null }
-$nativeNames = @('sing-box.exe','wintun.dll')
+$nativeNames = @('sing-box.exe','wintun.dll','LICENSE-sing-box.txt')
 $cached = $null -ne $candidate -and $candidate.recipe -eq $sourceRecipe
 if ($cached) {
     foreach ($name in $nativeNames) {
@@ -30,7 +30,7 @@ if ($cached) {
     Write-Output 'Reusing source-matched native candidate. Managed / native integration and installer gates still run.'
 } else {
 & (Join-Path $PSScriptRoot 'build-tun-core.ps1') -Architecture $Architecture -Destination (Join-Path $cores 'sing-box.exe')
-Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-box/c005f35300ce76427dc285481ec5695f5b179cd2/LICENSE' -OutFile (Join-Path $cores 'LICENSE-sing-box.txt')
+if ((Get-Item -LiteralPath (Join-Path $cores 'LICENSE-sing-box.txt')).Length -le 0) { throw 'Missing sing-box license' }
 $wintun = Expand-Verified 'https://www.wintun.net/builds/wintun-0.14.1.zip' '07C256185D6EE3652E09FA55C0B673E2624B565E02C4B9091C79CA7D2F24EF51' 'wintun'
 $winArch = if ($is32) { 'x86' } else { 'amd64' }
 $driver = Join-Path $wintun "wintun/bin/$winArch/wintun.dll"

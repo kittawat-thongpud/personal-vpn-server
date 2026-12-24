@@ -70,7 +70,7 @@ def select(event, branch, version, subject, paths):
             if path.startswith("client/android/"):
                 selected.update(("p2-android-runtime", "p2-leak-cancel"))
     elif phase:
-        if any(p.startswith(("core/", "client/windows/app/", "client/windows/guard-test/")) for p in paths):
+        if any(p.startswith(("core/", "client/windows/app/", "client/windows/guard-test/", "client/windows/build-tun-core.ps1", "client/windows/package.ps1")) for p in paths):
             selected.update(("p2-platform-unit","p2-windows-runtime"))
         if any(p.startswith(("core/", "client/android/app/src/main/", "client/android/app/src/androidTest/")) for p in paths):
             selected.update(("p2-android-runtime","p2-leak-cancel"))
