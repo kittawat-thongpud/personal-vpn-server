@@ -194,6 +194,7 @@ internal sealed class PersonalVpnService
                 session = request.Session;
                 teardown = null;
                 attempts = 0; paused = ready = false;
+                reason="";
                 StopDiagnosis(); diagnosis=null; trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
                 recovery.Start(++decisionEpoch,Underlay.Unknown,true);
                 sent = received = 0; exit = ""; bypass = null;
@@ -204,6 +205,17 @@ internal sealed class PersonalVpnService
             }
             if (request.Session != session || settings == null || state == "Disconnecting")
                 throw new InvalidOperationException("Stale session");
+#if PEREGRINE_LAB
+            if(request.Operation.StartsWith("lab-",StringComparison.Ordinal) && ready && settings.Selected.Name=="Recovery-Faults")
+            {
+                var link=request.Operation switch {
+                    "lab-link"=>Underlay.NoLink, "lab-wan"=>Underlay.Offline, "lab-portal"=>Underlay.Portal, "lab-up"=>Underlay.Validated,
+                    _=>throw new InvalidOperationException()
+                };
+                ObservePath(new(request.Operation,link,Environment.TickCount64),lifetime!.Token);
+                return Snapshot();
+            }
+#endif
             if(request.Operation!="diagnose") StopDiagnosis();
             switch (request.Operation)
             {
@@ -358,6 +370,23 @@ internal sealed class PersonalVpnService
         pendingProbe=true;
         ticket++;
         Send("verify");
+#else
+        if(settings?.Selected.Name=="Recovery-Faults" && uplink.Link==Underlay.Validated)
+        {
+            pendingProbe=true;
+            long id=++ticket, epoch=decisionEpoch;
+            var token=lifetime!.Token;
+            _=Task.Run(async ()=>{
+                var verdict=await LabNetwork.Challenge(token);
+                lock(gate)
+                {
+                    if(!pendingProbe || id!=ticket || epoch!=decisionEpoch || paused || !ready ||
+                        token.IsCancellationRequested || state=="Disconnecting") return;
+                    pendingProbe=false;
+                    Result(recovery.Probe(epoch,uplink.Link,verdict));
+                }
+            });
+        }
 #endif
     }
     private void Schedule(int delay,bool checkPayload)

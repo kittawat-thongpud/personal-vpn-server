@@ -1,0 +1,166 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Windows;
+using System.Windows.Threading;
+using PersonalVpn;
+
+internal static class RecoveryLive
+{
+    private static int checks;
+    private static int response=1;
+    private static async Task Serve(TcpListener listener,CancellationToken stop)
+    {
+        while(!stop.IsCancellationRequested)
+        {
+            using var client=await listener.AcceptTcpClientAsync(stop);
+            var stream=client.GetStream();
+            byte[] request=new byte[1];
+            await stream.ReadExactlyAsync(request,stop);
+            if(request[0]==1)
+            {
+                Interlocked.Increment(ref checks);
+                int outcome=Volatile.Read(ref response);
+                if(outcome!=0) await stream.WriteAsync(new byte[]{(byte)outcome},stop);
+            }
+            else if(request[0]==2) await stream.WriteAsync(new byte[4096],stop);
+            else throw new InvalidDataException("Unknown lab request");
+        }
+    }
+
+    private static async Task Payload()
+    {
+        using var c=new TcpClient();
+        using var limit=new CancellationTokenSource(PeregrineSpec.PROBE_STAGE_TIMEOUT_MS);
+        await c.ConnectAsync(IPAddress.Parse("198.18.0.12"),18600,limit.Token);
+        await c.GetStream().WriteAsync(new byte[]{2},limit.Token);
+        await c.GetStream().ReadExactlyAsync(new byte[4096],limit.Token);
+    }
+
+    internal static void Run()
+    {
+        Exception? error=null;
+        var sta=new Thread(()=>{
+            var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+            app.Startup+=async (_,_)=>{
+                try { await Scenarios(); }
+                catch(Exception ex) { error=ex; }
+                finally { app.Shutdown(); }
+            };
+            app.Run();
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        if(!sta.Join(TimeSpan.FromMinutes(4))) throw new TimeoutException("Recovery WPF");
+        if(error!=null) throw new InvalidOperationException("Live matrix",error);
+    }
+
+    private static async Task Scenarios()
+    {
+        using var end=new CancellationTokenSource();
+        using var listener=new TcpListener(IPAddress.Loopback,18600);
+        listener.Start();
+        var server=Serve(listener,end.Token);
+        var p=new ServerProfile { Name="Recovery-Faults",
+            Hysteria="""{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
+        var settings=new Settings { CaptureMode="TUN",Profiles=[p],SelectedId=p.Id,AllowIpv6Dns=true };
+        settings.Apps.Mode="Tunnel";
+        settings.Apps.Entries.Add(new() { Kind="App",Value=System.IO.Path.Combine(AppContext.BaseDirectory,"locked.exe"),Action="TunnelOnly" });
+        settings.Apps.Entries.Add(new() { Kind="App",Value=Environment.ProcessPath!,Action="Bypass" });
+        Guid id=Guid.NewGuid();
+        Task<SessionReply> Command(string op) => SessionChannel.Call(new(op,id,op=="connect" ? settings : null),CancellationToken.None);
+        async Task<SessionReply> Until(string expected,int seconds=15)
+        {
+            var clock=Stopwatch.StartNew();
+            while(true)
+            {
+                if(server.IsFaulted) await server;
+                var s=await Command("status");
+                if(s.State==expected) return s;
+                if(s.State=="ActionRequired" || clock.Elapsed.TotalSeconds>seconds) throw new InvalidOperationException($"{s.State} {s.Reason} instead of {expected}");
+                await Task.Delay(80);
+            }
+        }
+        var ui=new MainWindow(settings,preview:true);
+        ui.Show();
+        try
+        {
+            await Command("connect");
+            await Until("Verifying");
+            await ui.ObserveLabSession();
+            foreach(var (name,op,expected) in new[]{
+                ("F1","lab-link","WaitingForNetwork"),("F2","lab-wan","WaitingForInternet"),("F3","lab-portal","CaptivePortal")})
+            {
+                var sample=await Command(op);
+                if(sample.State!=expected || sample.NetworkEventMs==0 || sample.Retries!=0 || sample.Locks!=1)
+                    throw new InvalidOperationException(name+" "+sample);
+                while(ui.DisplayedStatus!=expected && Environment.TickCount64-sample.NetworkEventMs<PeregrineSpec.OS_EVENT_UI_LIMIT_MS)
+                    await Task.Delay(15);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                long elapsed=Environment.TickCount64-sample.NetworkEventMs;
+                Console.WriteLine($"{name} injected OS signal to WPF {ui.DisplayedStatus} {elapsed} ms NCSI detection unmeasured");
+                if(ui.DisplayedStatus!=expected || elapsed>=PeregrineSpec.OS_EVENT_UI_LIMIT_MS || checks!=0)
+                    throw new InvalidOperationException("Unexpected UI delay or gateway traffic");
+            }
+            await Command("lab-up");
+            var live=await Until("Connected");
+            if(checks!=1) throw new InvalidOperationException("Expected exactly one successful recovery");
+            Volatile.Write(ref response,0);
+            for(int i=0;i<10;i++)
+            {
+                await Payload();
+                await Task.Delay(1800);
+                var active=await Command("status");
+                if(active.State!="Connected" || active.Generation!=live.Generation || checks!=1)
+                    throw new InvalidOperationException("F6 probe or degradation during actual RX "+active);
+                if(i==9 && active.Received<=live.Received) throw new InvalidOperationException("Missing tunnel download increment");
+            }
+            Console.WriteLine("F6 gateway unavailable, ten 4096-byte receipts, no probe or restart");
+            var degraded=await Until("Degraded",40);
+            if(degraded.Retries!=0 || checks!=2) throw new InvalidOperationException("F4 first failure");
+            var observed=new HashSet<int>();
+            long limit=Environment.TickCount64+105000;
+            while(true)
+            {
+                var sample=await Command("status");
+                if(sample.State=="Reconnecting") observed.Add(sample.Retries);
+                if(sample.State=="Paused")
+                {
+                    if(!observed.SetEquals(Enumerable.Range(1,5)) || sample.Due!=null || sample.Retries!=5 ||
+                       sample.Reason!="RetryExhausted" || checks!=8 || sample.Locks!=1) throw new InvalidOperationException("F4 "+sample+" checks="+checks);
+                    break;
+                }
+                if(Environment.TickCount64>limit) throw new TimeoutException("F4 "+sample);
+                await Task.Delay(180);
+            }
+            await Task.Delay(3000);
+            if(checks!=8 || (await Command("status")).State!="Paused") throw new InvalidOperationException("F4 background retry");
+            Console.WriteLine("F4 single soft check, retries 1..5, then dormant under protection");
+            await Command("disconnect");
+            await Until("Disconnected");
+            await ui.EndLabSession();
+            foreach(var (code,reason) in new[]{(3,"AuthRejected"),(4,"PinRejected"),(5,"Revoked")})
+            {
+                id=Guid.NewGuid();
+                int before=checks;
+                Volatile.Write(ref response,code);
+                await Command("connect");
+                await Until("Verifying");
+                await Command("lab-up");
+                var terminal=await Until("ActionRequired");
+                if(terminal.Reason!=reason || terminal.Due!=null || terminal.Retries!=0 || checks!=before+1 || terminal.Locks!=1)
+                    throw new InvalidOperationException("F5 "+terminal);
+                Console.WriteLine("F5 fixture rejection "+reason+" 0 retries");
+                await Command("disconnect");
+                await Until("Disconnected");
+            }
+        }
+        finally
+        {
+            end.Cancel();
+            try { await server; } catch(OperationCanceledException) { }
+            if((await Command("status")).State!="Disconnected") { await Command("disconnect"); await Until("Disconnected"); }
+        }
+    }
+}

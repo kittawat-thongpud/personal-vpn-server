@@ -21,6 +21,11 @@ if (args is ["standard-owner"] or ["foreign-owner"])
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
     return;
 }
+if (args is ["recovery-live"])
+{
+    RecoveryLive.Run();
+    return;
+}
 if (args is ["pause-checks"])
 {
     try { await PauseChecks.Run(); }

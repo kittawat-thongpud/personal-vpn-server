@@ -54,7 +54,7 @@ internal static class PeregrinePlan
     {
         var config=Compile(input,paths,out excluded,out policyDirect);
 #if PEREGRINE_LAB
-        LabNetwork.LimitToTestNetwork(config);
+        LabNetwork.LimitToTestNetwork(config,input.Selected.Name=="Recovery-Faults");
 #endif
         return config;
     }

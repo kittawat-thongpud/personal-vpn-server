@@ -6,7 +6,27 @@ using System.Text.Json.Nodes;
 namespace PersonalVpn;
 internal static class LabNetwork
 {
-    internal static void LimitToTestNetwork(JsonObject config)
+    // Only in the disposable CI binary. The mock gateway receives traffic
+    // through the actual Wintun capture, sing-box selector and route rules.
+    internal static async System.Threading.Tasks.Task<ReasonCode?> Challenge(System.Threading.CancellationToken stop)
+    {
+        using var deadline=System.Threading.CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(PeregrineSpec.PROBE_STAGE_TIMEOUT_MS);
+        try {
+            using var c=new System.Net.Sockets.TcpClient();
+            await c.ConnectAsync(System.Net.IPAddress.Parse("198.18.0.12"),18600,deadline.Token);
+            var stream=c.GetStream();
+            await stream.WriteAsync(new byte[]{1},deadline.Token);
+            var response=new byte[1];
+            await stream.ReadExactlyAsync(response,deadline.Token);
+            return response[0] switch {
+                1=>null, 3=>ReasonCode.AuthRejected, 4=>ReasonCode.PinRejected, 5=>ReasonCode.Revoked,
+                _=>ReasonCode.ProbeUnavailable
+            };
+        }
+        catch(Exception) { return ReasonCode.ProbeUnavailable; }
+    }
+    internal static void LimitToTestNetwork(JsonObject config,bool recovery)
     {
         config["log"]!["level"]="info";
         var tun = config["inbounds"]![0]!;
@@ -28,6 +48,16 @@ internal static class LabNetwork
                 rule!["outbound"]="lab-tunnel-sink";
                 rule["override_address"]="127.0.0.2";
             }
+        }
+        if(recovery)
+        {
+            // No real credentials. A synthetic transport supplies exactly
+            // one controlled service. Retain the production tunnel selector.
+            config["outbounds"]![0]=new JsonObject { ["tag"]="tunnel", ["type"]="direct" };
+            route["rules"]!.AsArray().Insert(0,new JsonObject{
+                ["ip_cidr"]=new JsonArray("198.18.0.12/32"), ["port"]=18600, ["action"]="route",
+                ["outbound"]="tunnel", ["override_address"]="127.0.0.1"
+            });
         }
         // Only this CI destination is served via the verified core exception.
         // A separate .test suffix targets the non-TUN mock resolver directly.

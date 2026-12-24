@@ -17,6 +17,9 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
 {
     public void Validate()
     {
+#if PEREGRINE_LAB
+        if(Session!=Guid.Empty && Configuration==null && Operation is "lab-link" or "lab-wan" or "lab-portal" or "lab-up") return;
+#endif
         if (Operation is not ("connect" or "cancel" or "retry" or "disconnect" or "status" or "diagnose") ||
             (Session == Guid.Empty && Operation != "status") ||
             (Configuration != null) != (Operation == "connect"))

@@ -22,6 +22,17 @@ namespace PersonalVpn;
 public sealed partial class MainWindow : Window
 {
     private readonly Backend backend = new();
+#if PEREGRINE_LAB
+    internal Task ObserveLabSession() => backend.AttachAsync(settings);
+    internal string DisplayedStatus => status?.IsVisible==true ? status.Text : "";
+    internal async Task EndLabSession()
+    {
+        timer.Stop();
+        await backend.DisposeAsync();
+        exiting=true;
+        Close();
+    }
+#endif
     private readonly ServerLatency latency = new();
     private readonly List<(TextBlock Text, LatencyTarget? Target)> latencyLabels = new();
     private Settings settings;

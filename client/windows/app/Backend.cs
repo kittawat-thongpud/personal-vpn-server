@@ -281,7 +281,7 @@ public sealed class Backend : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(PeregrineSpec.NOTIFICATION_INTERVAL_MS,token);
+                await Task.Delay(PeregrineSpec.SERVICE_POLL_MS,token);
                 long before=Interlocked.Read(ref commandRevision);
                 var reply=await SessionChannel.Call(new("status",id),token);
                 if (before!=Interlocked.Read(ref commandRevision)) continue;

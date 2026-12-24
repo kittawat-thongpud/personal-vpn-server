@@ -41,6 +41,8 @@ try {
     $registry = Get-Content "$PSScriptRoot/../../../spec/runtime_registry.json" -Raw | ConvertFrom-Json
     python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms $registry.cancel_limit_ms
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
+    & "$out/guard-test.exe" recovery-live
+    if ($LASTEXITCODE) { throw 'P3 live recovery and NLM-to-WPF failed' }
     $complete = $true
 } finally {
     try {
