@@ -156,7 +156,7 @@ internal data class PowerTextLayout(val label: String, val scale: Float, val fon
         };paint.textAlign=Paint.Align.LEFT
         val values=history.takeLast(60);if(values.size<2)return@Canvas
         for(up in listOf(true,false)) {
-            val color=if(up)palette.primaryelse palette.secondary
+            val color=if (up) palette.primary else palette.secondary
             val points=values.mapIndexed { i,v->Offset(left+width*(60-values.size+i)/59f,bottom-h*((if(up)v.first else v.second)/peak).toFloat().coerceIn(0f,1f)) }
             val line=Path().apply { moveTo(points[0].x,points[0].y);points.zipWithNext().forEach { (a,b)->val mid=(a.x+b.x)/2;cubicTo(mid,a.y,mid,b.y,b.x,b.y) } }
             val area=Path().apply { addPath(line);lineTo(points.last().x,bottom);lineTo(points.first().x,bottom);close() }
