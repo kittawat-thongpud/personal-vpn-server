@@ -15,13 +15,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("vpnctl.py", "requirements.txt", "README.md", "DEPLOY.md",
-         "scripts/install-docker-ubuntu.sh", "scripts/host-tuning.sh", "scripts/deployment.py")
+         "scripts/install-docker-ubuntu.sh", "scripts/host-tuning.sh", "scripts/deployment.py",
+         "scripts/peregrine_spec.py", "scripts/vps_egress_firewall.nft", "docs/reforge/SERVER_UPGRADE_v1.md")
 
 
 def validate(repository: str, version: str, digests: dict[str, str]) -> None:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repository):
         raise ValueError("Repository must be owner/name.")
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[1-9][0-9]?)?", version):
         raise ValueError("Release version must be vMAJOR.MINOR.PATCH.")
     if set(digests) != {"xray", "hysteria"}:
         raise ValueError("Both Xray and Hysteria image digests are required.")
@@ -35,6 +36,7 @@ def compose_files(source: dict, repository: str, version: str, digests: dict) ->
     for document in (local, registry):
         document.pop("x-runtime", None)
         for name, service in document["services"].items():
+            name = name.removesuffix("-acme")
             service.pop("build", None)
             if document is local:
                 service["image"] = f"personal-vpn/{name}:{version}-amd64"

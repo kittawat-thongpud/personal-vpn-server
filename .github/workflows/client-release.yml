@@ -3,6 +3,9 @@ on:
   push:
     branches: [main, 'release/client-v*']
     paths:
+      - 'spec/**'
+      - 'core/**'
+      - 'scripts/gen_spec.py'
       - 'client/VERSION'
       - 'client/Directory.Build.props'
       - 'client/release/**'
@@ -26,7 +29,7 @@ on:
       publish:
         description: Publish the complete client release after qualification
         type: boolean
-        default: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -34,6 +37,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   version:
+    if: github.ref != 'refs/heads/reforge/v1-peregrine'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}

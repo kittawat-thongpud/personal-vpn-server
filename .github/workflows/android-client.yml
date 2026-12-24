@@ -137,7 +137,7 @@ jobs:
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' client/android/app/build/signature.txt | tr '[:lower:]' '[:upper:]')
           test "$actual" = "$expected"
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging client/android/app/build/outputs/apk/release/app-release.apk | grep -F "versionName='$CLIENT_VERSION'"
-          unzip -l client/android/app/build/outputs/apk/release/app-release.apk | grep -E 'lib/(arm64-v8a|x86_64)/libpvn.so'
+          python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/release/app-release.apk
       - name: Stage checked app and companion packages without signing secrets
         run: |
           mkdir -p client-distribution/android-app/app/build/outputs client-distribution/android-app/probe/build/outputs/apk client-distribution/android-app/probeAlias/build/outputs/apk

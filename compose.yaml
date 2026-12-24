@@ -23,7 +23,7 @@ x-runtime: &runtime
       max-file: "3"
   volumes:
     - type: bind
-      source: ./runtime
+      source: ./runtime/xray
       target: /etc/vpn
       read_only: true
       bind:
@@ -42,7 +42,8 @@ services:
     ports:
       - "${VPN_BIND_IP:-0.0.0.0}:443:443/tcp"
 
-  hysteria:
+  hysteria: &hy2
+    user: "10002:10002"
     <<: *runtime
     profiles: [hy2]
     image: personal-vpn/hysteria:2.13.0
@@ -51,11 +52,9 @@ services:
       target: hysteria
     ports:
       - "${VPN_BIND_IP:-0.0.0.0}:443:443/udp"
-      # ACME HTTP-01 only. In pinned-certificate mode there is no TCP80 listener.
-      - "${VPN_BIND_IP:-0.0.0.0}:80:80/tcp"
     volumes:
       - type: bind
-        source: ./runtime
+        source: ./runtime/hysteria
         target: /etc/vpn
         read_only: true
         bind:
@@ -63,6 +62,13 @@ services:
       - type: volume
         source: hysteria-state
         target: /var/lib/hysteria
+
+  hysteria-acme:
+    <<: *hy2
+    profiles: [hy2-acme]
+    ports:
+      - "${VPN_BIND_IP:-0.0.0.0}:443:443/udp"
+      - "${VPN_BIND_IP:-0.0.0.0}:80:80/tcp"
 
 networks:
   vpn:

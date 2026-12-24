@@ -37,12 +37,12 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(local["services"][name]["image"], f"personal-vpn/{name}:v0.1.0-amd64")
                     self.assertEqual(registry["services"][name]["image"],
                                      f"ghcr.io/example/privatevpn/{name}@{DIGESTS[name]}")
-                    self.assertEqual(local["services"][name]["user"], "10001:10001")
+                    self.assertEqual(local["services"][name]["user"], "10001:10001" if name=="xray" else "10002:10002")
                     self.assertTrue(local["services"][name]["read_only"])
                     for document in (local, registry):
                         mount = next(m for m in document["services"][name]["volumes"]
                                      if m["target"] == "/etc/vpn")
-                        self.assertEqual(mount["source"], "./runtime")
+                        self.assertEqual(mount["source"], "./runtime/" + name)
                         self.assertTrue(mount["read_only"])
                         self.assertFalse(mount["bind"]["create_host_path"])
                 self.assertIn("scripts/deployment.py", archive.getnames())

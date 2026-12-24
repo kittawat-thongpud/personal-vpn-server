@@ -115,14 +115,15 @@ def exact(sock, count):
     return result
 
 
-def socks_request(proxy, target, command=1):
+def socks_request(proxy, target, command=1, host="127.0.0.1"):
     sock = socket.create_connection(("127.0.0.1", proxy), timeout=4)
     sock.settimeout(4)
     try:
         sock.sendall(b"\x05\x01\x00")
         if exact(sock, 2) != b"\x05\x00":
             raise ConnectionError("SOCKS authentication negotiation failed")
-        sock.sendall(bytes((5, command, 0, 1)) + socket.inet_aton("127.0.0.1") + struct.pack("!H", target))
+        addr = socket.inet_pton(socket.AF_INET6 if ":" in host else socket.AF_INET, host)
+        sock.sendall(bytes((5, command, 0, 4 if ":" in host else 1)) + addr + struct.pack("!H", target))
         reply = exact(sock, 4)
         if reply[1] != 0:
             raise ConnectionError("SOCKS request rejected")
@@ -316,9 +317,9 @@ def run(download):
                     "--reality-sni", "localhost", "--bind", "127.0.0.1",
                     "--reality-port", str(tcp_port), "--hy2-port", str(udp_port))
                 def empty_startup(label):
-                    xs = json_read(root / "runtime/xray.json")
-                    hs = json_read(root / "runtime/hysteria.json")
-                    hs["tls"] = {"cert": str(root / "runtime/tls.crt"), "key": str(root / "runtime/tls.key")}
+                    xs = json_read(root / "runtime/xray/xray.json")
+                    hs = json_read(root / "runtime/hysteria/hysteria.json")
+                    hs["tls"] = {"cert": str(root / "runtime/hysteria/tls.crt"), "key": str(root / "runtime/hysteria/tls.key")}
                     json_write(root / "empty-x.json", xs)
                     json_write(root / "empty-h.json", hs)
                     xp = processes.start(label + "-x", [xray, "run", "-config", root / "empty-x.json"])
@@ -337,10 +338,10 @@ def run(download):
                 secrets.extend([state["reality_private_key"], state["obfs_password"]])
                 for device in state["devices"].values():
                     secrets.extend(device[key] for key in ("uuid", "short_id", "hy2_password"))
-                xserver = json_read(root / "runtime/xray.json")
+                xserver = json_read(root / "runtime/xray/xray.json")
                 xserver["log"]["loglevel"] = "debug"
-                hserver = json_read(root / "runtime/hysteria.json")
-                hserver["tls"] = {"cert": str(root / "runtime/tls.crt"), "key": str(root / "runtime/tls.key")}
+                hserver = json_read(root / "runtime/hysteria/hysteria.json")
+                hserver["tls"] = {"cert": str(root / "runtime/hysteria/tls.crt"), "key": str(root / "runtime/hysteria/tls.key")}
                 xconfig, hconfig = root / "xserver.json", root / "hserver.json"
                 json_write(xconfig, xserver)
                 json_write(hconfig, hserver)
@@ -442,13 +443,13 @@ def run(download):
                 json_write(xclient, xc)
                 json_write(hclient, hc)
                 cli("revoke-device", "alice")
-                xserver = json_read(root / "runtime/xray.json")
-                hserver = json_read(root / "runtime/hysteria.json")
+                xserver = json_read(root / "runtime/xray/xray.json")
+                hserver = json_read(root / "runtime/hysteria/hysteria.json")
                 xserver["routing"]["rules"] = []
                 xserver["outbounds"][0]["settings"]["finalRules"].insert(0, {
                     "action": "allow", "network": "tcp", "ip": ["127.0.0.1/32"], "port": http_port})
                 hserver["acl"]["inline"].insert(0, f"direct(127.0.0.1, tcp/{http_port})")
-                hserver["tls"] = {"cert": str(root / "runtime/tls.crt"), "key": str(root / "runtime/tls.key")}
+                hserver["tls"] = {"cert": str(root / "runtime/hysteria/tls.crt"), "key": str(root / "runtime/hysteria/tls.key")}
                 json_write(xconfig, xserver)
                 json_write(hconfig, hserver)
                 start_servers()

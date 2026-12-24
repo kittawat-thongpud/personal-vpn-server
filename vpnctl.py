@@ -26,12 +26,15 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from cryptography.x509.oid import NameOID
 
+from scripts.peregrine_spec import ACME_PORT, CODENAME, HYSTERIA_ID, SCHEMA_VERSION, SERVER_PORT, XRAY_ID
+
 ROOT = Path(__file__).resolve().parent
-RUNTIME_GID = 10001
-# Explicit CIDRs avoid large geo databases and block host/LAN/cloud metadata.
-# IPv4-mapped addresses are normalized by the cores and covered by IPv4 rules.
-# Blocking ::ffff:0:0/96 would reject all IPv4 in Go's IPNet matching.
+RUNTIME_GROUPS = {"xray": XRAY_ID, "hysteria": HYSTERIA_ID}
+# Raw mapped prefixes belong at the host boundary. Go IPNet normalizes
+# mapped /96 to 0.0.0.0/0. Use normalized IPv4 denies in the cores.
+MAPPED_PREFIX = "::ffff:0:0/96"
 DENY_CIDRS = [
+    MAPPED_PREFIX,
     "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
     "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
     "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
@@ -39,6 +42,8 @@ DENY_CIDRS = [
     "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/32",
     "2001:db8::/32", "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8",
 ]
+
+CORE_DENY_CIDRS = [n for n in DENY_CIDRS if n != MAPPED_PREFIX]
 
 
 def b64url(raw: bytes) -> str:
@@ -87,10 +92,12 @@ def device_name(value: str) -> str:
 
 
 def directory(path: Path, runtime: bool = False) -> None:
+    if path.is_symlink():
+        raise ValueError("Refusing a symbolic link for a managed directory")
     path.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
         if runtime:
-            os.chown(path, -1, RUNTIME_GID)
+            os.chown(path, 0, RUNTIME_GROUPS[path.name])
         path.chmod(0o750 if runtime else 0o700)
 
 
@@ -105,7 +112,7 @@ def write_file(path: Path, value: str | bytes, runtime: bool = False) -> None:
             os.fsync(out.fileno())
         if os.name == "posix":
             if runtime:
-                os.chown(temporary, -1, RUNTIME_GID)
+                os.chown(temporary, 0, RUNTIME_GROUPS[path.parent.name])
             os.chmod(temporary, 0o640 if runtime else 0o600)
         os.replace(temporary, path)
     finally:
@@ -141,8 +148,17 @@ def load_state(root: Path) -> dict:
     return state
 
 
+def endpoint_ip(value: str) -> str:
+    if "%" in value:
+        raise ValueError("Use a bare IP without an interface scope")
+    ip = ipaddress.ip_address(value)
+    if ip.is_unspecified or ip.is_multicast or getattr(ip, "ipv4_mapped", None):
+        raise ValueError("Invalid VPS endpoint IP")
+    return str(ip)
+
+
 def validate_settings(s: dict) -> None:
-    s["endpoint"] = host(s["endpoint"])
+    s["endpoint"] = endpoint_ip(s["endpoint"])
     s["reality_target"] = target(s["reality_target"])
     s["reality_sni"] = host(s["reality_sni"])
     for key in ("reality_port", "hy2_port"):
@@ -159,7 +175,7 @@ def validate_settings(s: dict) -> None:
     if s["hy2_mode"] == "acme":
         if not s["hy2_domain"] or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", s["acme_email"]):
             raise ValueError("ACME requires --hy2-domain and a valid --acme-email.")
-        if s["reality_port"] == 80:
+        if s["reality_port"] == ACME_PORT:
             raise ValueError("ACME HTTP challenge needs TCP80; REALITY cannot use TCP80.")
 
 
@@ -168,6 +184,7 @@ def tls_name(s: dict) -> str:
 
 
 def generate_certificate(root: Path, s: dict) -> None:
+    directory(root / "runtime")
     name = tls_name(s)
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name[:64])])
@@ -182,19 +199,20 @@ def generate_certificate(root: Path, s: dict) -> None:
             .not_valid_after(now + timedelta(days=397))
             .add_extension(x509.SubjectAlternativeName([san]), critical=False)
             .sign(key, hashes.SHA256()))
-    write_file(root / "runtime/tls.key", key.private_bytes(
+    write_file(root / "runtime/hysteria/tls.key", key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()), True)
-    write_file(root / "runtime/tls.crt", cert.public_bytes(serialization.Encoding.PEM), True)
+    write_file(root / "runtime/hysteria/tls.crt", cert.public_bytes(serialization.Encoding.PEM), True)
 
 
 def fingerprint(root: Path) -> str:
-    cert = x509.load_pem_x509_certificate((root / "runtime/tls.crt").read_bytes())
+    cert = x509.load_pem_x509_certificate((root / "runtime/hysteria/tls.crt").read_bytes())
     return cert.fingerprint(hashes.SHA256()).hex()
 
 
 def render(root: Path, state: dict) -> None:
     s = state["settings"]
+    directory(root / "runtime")
     devices = {n: d for n, d in state["devices"].items() if d["active"]}
     xray = {
         "log": {"loglevel": "warning", "access": "none"},
@@ -216,12 +234,12 @@ def render(root: Path, state: dict) -> None:
         }],
         "outbounds": [
             {"tag": "direct", "protocol": "freedom", "settings": {
-                "finalRules": [{"action": "block", "ip": DENY_CIDRS}]},
+                "finalRules": [{"action": "block", "ip": CORE_DENY_CIDRS}]},
              "streamSettings": {"sockopt": {"domainStrategy": "UseIP"}}},
             {"tag": "blocked", "protocol": "blackhole"},
         ],
         "routing": {"domainStrategy": "IPOnDemand", "rules": [
-            {"type": "field", "ip": DENY_CIDRS, "outboundTag": "blocked"},
+            {"type": "field", "ip": CORE_DENY_CIDRS, "outboundTag": "blocked"},
         ]},
     }
     hy2 = {
@@ -234,7 +252,7 @@ def render(root: Path, state: dict) -> None:
         "ignoreClientBandwidth": True,
         "congestion": {"type": "bbr", "bbrProfile": "standard"},
         "disableUDP": False,
-        "acl": {"inline": [f"reject({cidr})" for cidr in DENY_CIDRS] + ["direct(all)"]},
+        "acl": {"inline": [f"reject({cidr})" for cidr in CORE_DENY_CIDRS] + ["direct(all)"]},
         "masquerade": {"type": "string", "string": {
             "content": "<!doctype html><html><title>Welcome</title><body><h1>Welcome</h1></body></html>",
             "headers": {"content-type": "text/html; charset=utf-8"}, "statusCode": 200}},
@@ -246,8 +264,8 @@ def render(root: Path, state: dict) -> None:
         hy2["tls"] = {"cert": "/etc/vpn/tls.crt", "key": "/etc/vpn/tls.key"}
     if s["obfs"] == "salamander":
         hy2["obfs"] = {"type": "salamander", "salamander": {"password": state["obfs_password"]}}
-    write_json(root / "runtime/xray.json", xray, True)
-    write_json(root / "runtime/hysteria.json", hy2, True)
+    write_json(root / "runtime/xray/xray.json", xray, True)
+    write_json(root / "runtime/hysteria/hysteria.json", hy2, True)
 
 
 def export_device(root: Path, state: dict, name: str) -> Path:
@@ -257,6 +275,7 @@ def export_device(root: Path, state: dict, name: str) -> Path:
         raise ValueError("Device does not exist or has been revoked.")
     s = state["settings"]
     destination = root / "exports" / name
+    endpoint_ip(s["endpoint"])
     directory(root / "exports")
     reality = {"serverName": s["reality_sni"], "fingerprint": "chrome",
                "password": state["reality_public_key"], "shortId": d["short_id"]}
@@ -287,10 +306,14 @@ def export_device(root: Path, state: dict, name: str) -> Path:
         hquery["pinSHA256"] = tls["pinSHA256"]
     if s["obfs"] == "salamander":
         hquery.update(obfs="salamander", **{"obfs-password": state["obfs_password"]})
+    for query in (vquery, hquery):
+        query.update(schema_version=SCHEMA_VERSION, server_codename=CODENAME)
     links = (
         f"vless://{d['uuid']}@{authority(s['endpoint'], s['reality_port'])}?{urlencode(vquery)}#{quote(name + '-reality')}\n"
         f"hysteria2://{quote(hy2['auth'], safe='')}@{authority(s['endpoint'], s['hy2_port'])}/?{urlencode(hquery)}#{quote(name + '-hy2')}\n"
     )
+    for document in (client, hy2):
+        document.update(schema_version=SCHEMA_VERSION, server_codename=CODENAME)
     write_json(destination / "xray.json", client)
     write_json(destination / "hysteria.json", hy2)
     write_file(destination / "links.txt", links)
@@ -298,6 +321,7 @@ def export_device(root: Path, state: dict, name: str) -> Path:
 
 
 def save_and_render(root: Path, state: dict) -> None:
+    validate_settings(state["settings"])
     # Commit authoritative state first. A failed render is recoverable using `render`.
     write_json(root / ".state/server.json", state)
     render(root, state)
@@ -309,9 +333,9 @@ def save_and_render(root: Path, state: dict) -> None:
 def doctor(root: Path, state: dict) -> None:
     s = state["settings"]
     validate_settings(s)
-    expected = [root / ".state/server.json", root / "runtime/xray.json", root / "runtime/hysteria.json"]
+    expected = [root / ".state/server.json", root / "runtime/xray/xray.json", root / "runtime/hysteria/hysteria.json"]
     if s["hy2_mode"] == "pinned":
-        expected += [root / "runtime/tls.key", root / "runtime/tls.crt"]
+        expected += [root / "runtime/hysteria/tls.key", root / "runtime/hysteria/tls.crt"]
     for path in expected:
         if not path.is_file():
             raise ValueError(f"Missing {path}; run render (restore TLS files from backup if missing).")
@@ -319,13 +343,17 @@ def doctor(root: Path, state: dict) -> None:
             mode = path.stat().st_mode & 0o777
             if mode & 0o007 or mode & 0o020:
                 raise ValueError(f"Unsafe file permissions: {path.name}")
-            if path.parent == root / "runtime" and (path.stat().st_gid != RUNTIME_GID or not mode & 0o040):
-                raise ValueError(f"Container GID {RUNTIME_GID} cannot read {path}; run render with sudo and restore TLS file group/read permissions if needed.")
-    runtime = root / "runtime"
-    if os.name == "posix" and (runtime.stat().st_gid != RUNTIME_GID or runtime.stat().st_mode & 0o050 != 0o050):
-        raise ValueError(f"Container GID {RUNTIME_GID} cannot traverse {runtime}; run render with sudo.")
+            if path.parent.parent == root / "runtime":
+                gid = RUNTIME_GROUPS[path.parent.name]
+                if (path.is_symlink() or path.stat().st_gid != gid or mode != 0o640
+                        or path.stat().st_uid != 0):
+                    raise ValueError(f"Container GID {gid} cannot read {path} securely")
+                parent = path.parent.stat()
+                if (path.parent.is_symlink() or parent.st_gid != gid or parent.st_uid != 0
+                        or parent.st_mode & 0o777 != 0o750):
+                    raise ValueError(f"Unsafe runtime directory: {path.parent}")
     if s["hy2_mode"] == "pinned":
-        cert = x509.load_pem_x509_certificate((root / "runtime/tls.crt").read_bytes())
+        cert = x509.load_pem_x509_certificate((root / "runtime/hysteria/tls.crt").read_bytes())
         days = (cert.not_valid_after_utc - datetime.now(timezone.utc)).days
         if days < 30:
             raise ValueError(f"Pinned certificate expires in {days} days. Run rotate-certificate and reimport all profiles.")
@@ -335,11 +363,11 @@ def doctor(root: Path, state: dict) -> None:
 
 
 def add_settings(parser: argparse.ArgumentParser, required: bool = False) -> None:
-    parser.add_argument("--endpoint", required=required, help="VPS public IP or DNS, no scheme/port")
+    parser.add_argument("--endpoint", required=required, help="VPS IP literal only, no scheme/port")
     parser.add_argument("--reality-target", required=required, help="TLS 1.3 / HTTP2 target host:443")
     parser.add_argument("--reality-sni", required=required, help="Name accepted by the REALITY target")
-    parser.add_argument("--reality-port", type=int, default=443 if required else None)
-    parser.add_argument("--hy2-port", type=int, default=443 if required else None)
+    parser.add_argument("--reality-port", type=int, default=SERVER_PORT if required else None)
+    parser.add_argument("--hy2-port", type=int, default=SERVER_PORT if required else None)
     parser.add_argument("--bind", default="0.0.0.0" if required else None)
     parser.add_argument("--hy2-mode", choices=["pinned", "acme"], default="pinned" if required else None)
     parser.add_argument("--hy2-domain", default="" if required else None)
@@ -354,7 +382,11 @@ def main(argv: list[str] | None = None) -> int:
     add_settings(commands.add_parser("init"), True)
     add_settings(commands.add_parser("configure"))
     for command in ("add-device", "revoke-device", "export"):
-        commands.add_parser(command).add_argument("name")
+        sub = commands.add_parser(command)
+        sub.add_argument("name")
+        if command == "revoke-device":
+            sub.add_argument("--apply", action="store_true", help="Restart active services and verify new start times")
+            sub.add_argument("--registry", action="store_true")
     for command in ("render", "list-devices", "doctor", "rotate-certificate"):
         commands.add_parser(command)
     for command in ("check-deployment", "start"):
@@ -364,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     try:
         if os.name == "posix" and os.geteuid() != 0:
-            raise ValueError("Run with sudo on Linux so runtime files can be group-owned by container GID 10001.")
+            raise ValueError("Run with sudo on Linux so runtime files can be group-owned by container GIDs 10001/10002.")
         with locked(root):
             if args.command == "init":
                 if (root / ".state/server.json").exists():
@@ -403,14 +435,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Created device; profiles: {root / 'exports' / name}")
             elif args.command == "revoke-device":
                 name = device_name(args.name)
-                if name not in state["devices"] or not state["devices"][name]["active"]:
+                if name not in state["devices"] or (not state["devices"][name]["active"] and not args.apply):
                     raise ValueError("Device does not exist or is already revoked.")
                 state["devices"][name]["active"] = False
                 save_and_render(root, state)
                 # Remove only the three files managed by this program; never recursively delete.
                 for filename in ("xray.json", "hysteria.json", "links.txt"):
                     (root / "exports" / name / filename).unlink(missing_ok=True)
-                print("Device revoked in generated configuration. Restart BOTH services to terminate existing sessions.")
+                if args.apply:
+                    from scripts.deployment import restart_active
+                    doctor(root, state)
+                    restart_active(root, args.registry)
+                    return 0
+                print("Device revoked in generated configuration. Live sessions unchanged until restart.")
             elif args.command == "export":
                 print(export_device(root, state, args.name))
                 return 0
@@ -439,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("TLS pin changed. Reimport profiles on every active device.")
             elif args.command == "render":
                 save_and_render(root, state)
-            print("Apply configuration: docker compose --profile hy2 restart xray hysteria")
+            print("Apply configuration with vpnctl.py start or restart the enabled services.")
         return 0
     except (ValueError, OSError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

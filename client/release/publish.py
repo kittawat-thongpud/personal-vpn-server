@@ -16,6 +16,17 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def version_code(version: str) -> int:
+    match = re.fullmatch(r"((?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2})(?:-dev\.([1-9][0-9]?))?", version)
+    if not match:
+        raise ValueError("Invalid shared client version")
+    major, minor, patch = map(int, match[1].split("."))
+    base = (major * 10000 + minor * 100 + patch) * 100
+    if not base:
+        raise ValueError("Invalid zero version")
+    return base - 100 + int(match[2]) if match[2] else base
+
+
 def required_assets(version: str) -> set[str]:
     android = {f"PersonalVPN-Android-{version}.apk", "ANDROID-SIGNATURE.txt"}
     if "-dev." in version:
@@ -32,24 +43,31 @@ def verify_bundle(root: Path, version: str) -> list[dict]:
     required = required_assets(version)
     if not required <= {path.name for path in root.iterdir() if path.is_file()}:
         raise ValueError("A complete Android + Windows x86 + Windows x64 bundle is required")
+    version_code(version)
+    allowed = required | {f"PersonalVPN-ui-preview-{version}-{arch}.zip" for arch in ("x86", "x64")}
+    sidecars = {f"SHA256SUMS-{arch}.txt" for arch in ("x86", "x64", "android")}
+    for path in root.iterdir():
+        if path.is_symlink() or not path.is_file() or path.name not in allowed | sidecars:
+            raise ValueError("Unqualified or mixed-version asset: " + path.name)
     verified = set()
     for architecture in ("x86", "x64", "android"):
         checksum_file = root / f"SHA256SUMS-{architecture}.txt"
         for line in checksum_file.read_text(encoding="utf-8-sig").splitlines():
             expected, filename = line.split(maxsplit=1)
             filename = filename.removeprefix("./")
-            if Path(filename).name != filename or not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+            if filename in verified or filename not in allowed or not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
                 raise ValueError("Unsafe or invalid platform checksum entry")
+            owner = "android" if "Android-" in filename or filename == "ANDROID-SIGNATURE.txt" else ("x86" if "-x86" in filename else "x64")
+            if architecture != owner:
+                raise ValueError("Checksum on incorrect platform")
             path = root / filename
             if not path.is_file() or path.stat().st_size == 0 or digest(path) != expected.lower():
                 raise ValueError(f"Platform checksum mismatch: {filename}")
             verified.add(filename)
     if not required <= verified:
         raise ValueError("Every installer must be covered by a platform checksum")
-    allowed = required | {f"PersonalVPN-ui-preview-{version}-{arch}.zip" for arch in ("x86", "x64")}
-    for path in root.glob("PersonalVPN-*"):
-        if path.name not in allowed or path.name not in verified:
-            raise ValueError(f"Unqualified or mixed-version asset: {path.name}")
+    if verified != {p.name for p in root.iterdir()} - sidecars:
+        raise ValueError("Unqualified or mixed-version asset")
     return [{"name": name, "size": (root / name).stat().st_size, "sha256": digest(root / name)} for name in sorted(verified)]
 
 
@@ -106,6 +124,8 @@ def main() -> None:
     repository = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
     branch = os.environ["GITHUB_REF_NAME"]
+    if branch == "reforge/v1-peregrine":
+        raise ValueError("Peregrine CI is validation only")
     development = "-dev." in version
     if development and (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or branch != f"codex/client-v{version}"):
         raise ValueError("Development releases require dispatch from the matching development branch")

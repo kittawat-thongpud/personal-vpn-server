@@ -4,9 +4,9 @@
 FROM --platform=$BUILDPLATFORM alpine:3.22.2@sha256:4b7ce07002c69e8f3d704a9c5d6fd3053be500b7f1c69fc0d80990c2ad8dd412 AS fetch-tools
 RUN apk add --no-cache ca-certificates wget unzip \
     && mkdir -p /out/bin /out/etc /out/hysteria-state \
-    && printf 'vpn:x:10001:10001:VPN:/nonexistent:/sbin/nologin\n' > /out/etc/passwd \
-    && printf 'vpn:x:10001:\n' > /out/etc/group \
-    && chown 10001:10001 /out/hysteria-state \
+    && printf 'vpn:x:10001:10001:VPN:/nonexistent:/sbin/nologin\nhysteria:x:10002:10002:Hysteria:/nonexistent:/sbin/nologin\n' > /out/etc/passwd \
+    && printf 'vpn:x:10001:\nhysteria:x:10002:\n' > /out/etc/group \
+    && chown 10002:10002 /out/hysteria-state \
     && chmod 0700 /out/hysteria-state
 
 # Release artifacts and SHA-256 digests were checked against the official GitHub
@@ -52,13 +52,14 @@ ENTRYPOINT ["/usr/local/bin/xray"]
 CMD ["run", "-config", "/etc/vpn/xray.json"]
 
 FROM runtime AS hysteria
+USER 10002:10002
 LABEL org.opencontainers.image.title="Personal VPN - Hysteria 2" \
       org.opencontainers.image.version="2.13.0" \
       org.opencontainers.image.source="https://github.com/HyNetworks/hysteria"
 COPY --from=fetch-hysteria /out/bin/hysteria /usr/local/bin/hysteria
 # Docker initializes a fresh named volume from this owned image directory.
 # Keep this path consistent with acme.dir in the generated configuration.
-COPY --from=fetch-tools --chown=10001:10001 /out/hysteria-state/ /var/lib/hysteria/
+COPY --from=fetch-tools --chown=10002:10002 /out/hysteria-state/ /var/lib/hysteria/
 EXPOSE 443/udp 80/tcp
 ENTRYPOINT ["/usr/local/bin/hysteria"]
 CMD ["server", "-c", "/etc/vpn/hysteria.json"]

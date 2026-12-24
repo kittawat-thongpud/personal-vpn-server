@@ -12,13 +12,27 @@ from scripts import deployment
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_restart_partial_and_inactive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "compose.yaml").touch()
+            before = {"xray":"1", "hysteria":"1"}
+            with patch.object(deployment, "run", return_value="xray hysteria"), patch.object(
+                    deployment, "inspect_services", side_effect=[before, {"xray":"2","hysteria":"1"}]):
+                with self.assertRaisesRegex(ValueError, "hysteria"):
+                    deployment.restart_active(root)
+            with patch.object(deployment, "run", return_value="xray") as run, patch.object(
+                    deployment, "inspect_services", side_effect=[{"xray":"1"},{"xray":"2"}]):
+                deployment.restart_active(root)
+                self.assertEqual(run.call_args.args[0][-2:], ["restart","xray"])
+
     def test_wrong_or_writable_mount_prevents_any_container_start(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             (root / "compose.yaml").touch()
             mount = {"type": "bind", "source": str(root / "runtime"),
                      "target": "/etc/vpn", "read_only": True}
-            valid = {"services": {name: {"user": "10001:10001", "volumes": [copy.deepcopy(mount)]}
+            valid = {"services": {name: {"user": deployment.identity(name), "volumes": [dict(mount, source=str(root / "runtime" / name))]}
                                    for name in ("xray", "hysteria")}}
             for name in ("xray", "hysteria"):
                 for change in ({"source": str(root / "other-runtime")},

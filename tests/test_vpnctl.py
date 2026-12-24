@@ -45,6 +45,22 @@ class ControlPlaneTests(unittest.TestCase):
     def read(self, path):
         return json.loads((self.root / path).read_text(encoding="utf-8"))
 
+    def test_schema_and_ip_only_endpoints(self):
+        from urllib.parse import parse_qs, urlsplit
+        self.cli("add-device", "phone")
+        for endpoint in ("203.0.113.10", "2001:db8::5"):
+            self.cli("configure", "--endpoint", endpoint)
+            for name in ("xray", "hysteria"):
+                doc = self.read(f"exports/phone/{name}.json")
+                self.assertEqual((doc["schema_version"], doc["server_codename"]), (1,"Peregrine"))
+            for line in (self.root/"exports/phone/links.txt").read_text().splitlines():
+                url = urlsplit(line)
+                self.assertEqual(url.hostname, endpoint)
+                self.assertEqual(parse_qs(url.query)["schema_version"], ["1"])
+                self.assertEqual(parse_qs(url.query)["server_codename"], ["Peregrine"])
+        for bad in ("host.example", "0.0.0.0", "10.1234", "::ffff:127.0.0.1", "::", "fe80::2%wlan0"):
+            self.cli("configure", "--endpoint", bad, ok=False)
+
     def test_devices_have_independent_credentials_and_revocation_is_complete(self):
         self.cli("add-device", "phone")
         self.cli("add-device", "laptop")
@@ -52,14 +68,14 @@ class ControlPlaneTests(unittest.TestCase):
         phone, laptop = before["devices"]["phone"], before["devices"]["laptop"]
         for key in ("uuid", "short_id", "hy2_password"):
             self.assertNotEqual(phone[key], laptop[key])
-        self.cli("revoke-device", "phone")
+        self.assertIn("Live sessions unchanged", self.cli("revoke-device", "phone").stdout)
         after = self.read(".state/server.json")
         self.assertFalse(after["devices"]["phone"]["active"])
         self.assertEqual(after["devices"]["laptop"], laptop)
-        inbound = self.read("runtime/xray.json")["inbounds"][0]
+        inbound = self.read("runtime/xray/xray.json")["inbounds"][0]
         self.assertEqual([c["id"] for c in inbound["settings"]["users"]], [laptop["uuid"]])
         self.assertEqual(inbound["streamSettings"]["realitySettings"]["shortIds"], [laptop["short_id"]])
-        self.assertEqual(self.read("runtime/hysteria.json")["auth"]["userpass"],
+        self.assertEqual(self.read("runtime/hysteria/hysteria.json")["auth"]["userpass"],
                          {"laptop": laptop["hy2_password"]})
         for filename in ("xray.json", "hysteria.json", "links.txt"):
             self.assertFalse((self.root / "exports/phone" / filename).exists())
@@ -69,11 +85,11 @@ class ControlPlaneTests(unittest.TestCase):
     def test_reinit_and_duplicate_add_preserve_existing_secrets(self):
         self.cli("add-device", "phone")
         state = (self.root / ".state/server.json").read_bytes()
-        cert = (self.root / "runtime/tls.crt").read_bytes()
+        cert = (self.root / "runtime/hysteria/tls.crt").read_bytes()
         self.init(ok=False)
         self.cli("add-device", "phone", ok=False)
         self.assertEqual((self.root / ".state/server.json").read_bytes(), state)
-        self.assertEqual((self.root / "runtime/tls.crt").read_bytes(), cert)
+        self.assertEqual((self.root / "runtime/hysteria/tls.crt").read_bytes(), cert)
 
     def test_terminal_output_does_not_disclose_credentials(self):
         outputs = self.cli("add-device", "phone").stdout
@@ -94,7 +110,7 @@ class ControlPlaneTests(unittest.TestCase):
 
     def test_pinned_tls_exports_exact_certificate_fingerprint(self):
         self.cli("add-device", "phone")
-        cert = x509.load_pem_x509_certificate((self.root / "runtime/tls.crt").read_bytes())
+        cert = x509.load_pem_x509_certificate((self.root / "runtime/hysteria/tls.crt").read_bytes())
         expected = cert.fingerprint(hashes.SHA256()).hex()
         client = self.read("exports/phone/hysteria.json")
         self.assertTrue(client["tls"]["insecure"])
@@ -120,7 +136,7 @@ class ControlPlaneTests(unittest.TestCase):
         self.cli("configure", "--hy2-mode", "acme", "--hy2-domain", "vpn.example.com",
                  "--acme-email", "owner@example.com")
         self.cli("add-device", "phone")
-        server = self.read("runtime/hysteria.json")
+        server = self.read("runtime/hysteria/hysteria.json")
         self.assertEqual(server["acme"]["type"], "http")
         self.assertNotIn("tls", server)
         self.assertNotIn("listenHTTPS", server["masquerade"])
@@ -140,7 +156,7 @@ class ControlPlaneTests(unittest.TestCase):
 
     def test_concurrency_defaults_do_not_force_mux_or_brutal(self):
         self.cli("add-device", "phone")
-        server = self.read("runtime/hysteria.json")
+        server = self.read("runtime/hysteria/hysteria.json")
         self.assertEqual(server["congestion"]["type"], "bbr")
         self.assertTrue(server["ignoreClientBandwidth"])
         self.assertNotIn("bandwidth", server)
@@ -152,37 +168,37 @@ class ControlPlaneTests(unittest.TestCase):
 
     def test_salamander_is_opt_in_and_exported_consistently(self):
         self.cli("add-device", "phone")
-        self.assertNotIn("obfs", self.read("runtime/hysteria.json"))
+        self.assertNotIn("obfs", self.read("runtime/hysteria/hysteria.json"))
         self.cli("configure", "--obfs", "salamander")
-        server = self.read("runtime/hysteria.json")
+        server = self.read("runtime/hysteria/hysteria.json")
         client = self.read("exports/phone/hysteria.json")
         self.assertEqual(server["obfs"], client["obfs"])
 
     def test_empty_device_set_has_valid_unexported_auth_sentinel(self):
-        initial = self.read("runtime/hysteria.json")["auth"]["userpass"]
+        initial = self.read("runtime/hysteria/hysteria.json")["auth"]["userpass"]
         self.assertEqual(list(initial), ["_no_devices_"])
         self.assertGreaterEqual(len(initial["_no_devices_"]), 32)
         self.cli("add-device", "phone")
-        self.cli("revoke-device", "phone")
-        auth = self.read("runtime/hysteria.json")["auth"]["userpass"]
+        self.assertIn("Live sessions unchanged", self.cli("revoke-device", "phone").stdout)
+        auth = self.read("runtime/hysteria/hysteria.json")["auth"]["userpass"]
         self.assertEqual(list(auth), ["_no_devices_"])
         self.assertNotEqual(initial["_no_devices_"], auth["_no_devices_"])
-        self.assertEqual(self.read("runtime/xray.json")["inbounds"][0]["settings"]["users"], [])
+        self.assertEqual(self.read("runtime/xray/xray.json")["inbounds"][0]["settings"]["users"], [])
         self.assertFalse((self.root / "exports/_no_devices_").exists())
 
     def test_ipv4_mapped_cidr_does_not_break_or_block_all_ipv4(self):
         # Go IP parsers can normalize mapped IPv6 into IPv4, making this /96
         # invalid for Xray and equivalent to all IPv4 for some matchers.
-        xray = self.read("runtime/xray.json")
-        hy2 = self.read("runtime/hysteria.json")
+        xray = self.read("runtime/xray/xray.json")
+        hy2 = self.read("runtime/hysteria/hysteria.json")
         self.assertNotIn("::ffff:0:0/96", json.dumps(xray))
         self.assertNotIn("::ffff:0:0/96", json.dumps(hy2))
 
     def test_missing_runtime_config_is_recoverable_without_changing_credentials(self):
         self.cli("add-device", "phone")
         state = (self.root / ".state/server.json").read_bytes()
-        certificate = (self.root / "runtime/tls.crt").read_bytes()
-        config = self.root / "runtime/xray.json"
+        certificate = (self.root / "runtime/hysteria/tls.crt").read_bytes()
+        config = self.root / "runtime/xray/xray.json"
         expected = config.read_bytes()
         config.unlink()
         result = self.cli("start", ok=False)
@@ -191,11 +207,11 @@ class ControlPlaneTests(unittest.TestCase):
         self.cli("doctor")
         self.assertEqual(config.read_bytes(), expected)
         self.assertEqual((self.root / ".state/server.json").read_bytes(), state)
-        self.assertEqual((self.root / "runtime/tls.crt").read_bytes(), certificate)
+        self.assertEqual((self.root / "runtime/hysteria/tls.crt").read_bytes(), certificate)
 
     @unittest.skipUnless(os.name == "posix", "POSIX container group permissions")
     def test_doctor_rejects_runtime_files_unreadable_by_container_gid(self):
-        config = self.root / "runtime/xray.json"
+        config = self.root / "runtime/xray/xray.json"
         config.chmod(0o600)
         self.assertIn("cannot read", self.cli("doctor", ok=False).stderr)
         self.cli("render")

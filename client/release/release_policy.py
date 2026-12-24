@@ -5,7 +5,7 @@ from publish import gh, source_sha
 
 
 def runtime_changes(paths: list[str]) -> list[str]:
-    return [path for path in paths if path.startswith("client/")
+    return [path for path in paths if (path.startswith(("client/", "spec/", "core/")) or path == "scripts/gen_spec.py")
             and not path.startswith("client/release/") and not path.endswith(".md")]
 
 
