@@ -311,6 +311,7 @@ held_flows=RetainedFlows()
 sink = Sink(root)
 connected = False
 try:
+    subprocess.run([exe,"paths"],check=True,timeout=10)
     positive("before",locked)
     held_flows.start()
     subprocess.run([locked,"sink"],check=True,timeout=6)
@@ -338,6 +339,7 @@ try:
         "$ErrorActionPreference='Stop'; "
         "if (Get-NetTCPConnection -State Listen | Where-Object { $_.OwningProcess -in $ids })"
         " { throw 'TUN must not expose a TCP listener' }"],check=True,timeout=15)
+    subprocess.run([exe,"paths"],check=True,timeout=10)
     direct("before")  # warm before activation, must have been flushed
     direct("miss")
     positive("control.via")

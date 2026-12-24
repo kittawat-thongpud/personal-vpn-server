@@ -50,7 +50,16 @@ internal static class PeregrinePlan
         return o;
     }
 
-    public static JsonObject Build(Settings input)
+    public static JsonObject Build(Settings input, LocalPaths paths, out LinkPath[] excluded, out bool policyDirect)
+    {
+        var config=Compile(input,paths,out excluded,out policyDirect);
+#if PEREGRINE_LAB
+        LabNetwork.LimitToTestNetwork(config);
+#endif
+        return config;
+    }
+
+    internal static JsonObject Compile(Settings input, LocalPaths paths, out LinkPath[] excluded, out bool policyDirect)
     {
         var s = input.Snapshot();
         Policy.Upgrade(s);
@@ -65,17 +74,14 @@ internal static class PeregrinePlan
         var apps = tun && s.Apps.Mode != "Disabled" ? s.Apps.Entries.ToArray() : Array.Empty<TunnelException>();
         string fallback = tun && s.Apps.Mode != "Disabled" ? s.Apps.Mode : s.Sites.Mode == "Disabled" ? "Tunnel" : s.Sites.Mode;
         JsonObject inbound;
-        var localDns = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.Name != AdapterService.AdapterName && n.OperationalStatus == OperationalStatus.Up &&
-                        n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211)
-            .SelectMany(n => n.GetIPProperties().DnsAddresses)
-            .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && a.ToString() != PhysicalGuard.Resolver);
-        if (localDns != null) servers.Add(new JsonObject { ["type"]="udp", ["tag"]="direct-dns", ["server"]=localDns.ToString() });
+        bool canSplit = apps.All(e=>e.Action=="Bypass");
+        policyDirect = fallback=="Bypass" || apps.Concat(sites).Any(e=>e.Action=="Bypass");
+        excluded=paths.Exclusions(s,apps,sites);
         if (tun)
         {
             var exclusions = new JsonArray(ip + (ip.AddressFamily == AddressFamily.InterNetwork ? "/32" : "/128"));
-            if (apps.Length == 0 && sites.Length == 0 && s.Apps.Mode != "Block" && s.Sites.Mode != "Block")
-                foreach (var cidr in TunSupport.MeshPrefixes().Distinct()) exclusions.Add(cidr);
+            foreach (var path in excluded)
+                if (!exclusions.Any(v=>(string?)v==path.Prefix)) exclusions.Add(path.Prefix);
             inbound = new JsonObject {
                 ["type"]="tun", ["tag"]="wintun", ["interface_name"]=AdapterService.AdapterName,
                 ["address"]=new JsonArray("172.28.255.1/30", "fd26:706e:1::1/126"), ["mtu"]=PeregrineSpec.MTU,
@@ -89,41 +95,52 @@ internal static class PeregrinePlan
         rules.Add(new JsonObject { ["protocol"]="dns", ["action"]="hijack-dns" });
         if (!s.AllowIpv6Dns) rules.Add(new JsonObject { ["ip_version"]=6, ["action"]="reject" });
 
-        void AddRule(TunnelException e)
+        void DnsRule(string domain, string action)
         {
-            bool app = e.Kind == "App";
-            var targets = app ? new[] { TunPlan.PathPattern(e.Value) } : SiteTargets.Parse(e.Kind,e.Value).ToArray();
-            var values = new JsonArray(targets.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray());
-            var rule = new JsonObject { [app ? "process_path_regex" : e.Kind == "Domain" ? "domain_suffix" : "ip_cidr"] = values };
-            if (e.Action == "Block") rule["action"]="reject";
+            var rule=new JsonObject { ["domain_suffix"]=new JsonArray(domain) };
+            string? tag=action=="Block" ? null :
+                action=="Bypass" && canSplit ? paths.DnsServer(domain,servers) : "remote-dns";
+            if (tag==null) { rule["action"]="predefined"; rule["rcode"]="REFUSED"; }
+            else rule["server"]=tag;
+            dnsRules.Add(rule);
+        }
+        void AddRule(TunnelException e, string target)
+        {
+            bool app=e.Kind=="App";
+            var rule=new JsonObject {
+                [app ? "process_path_regex" : e.Kind=="Domain" ? "domain_suffix" : "ip_cidr"]=new JsonArray(target)
+            };
+            if (e.Action=="Block") rule["action"]="reject";
             else { rule["action"]="route"; rule["outbound"]=Policy.Tag(e.Action); }
             rules.Add(rule);
-            if (e.Kind != "Domain") return;
-            var dns = new JsonObject { ["domain_suffix"]=values.DeepClone() };
-            if (e.Action == "Block") { dns["action"]="predefined"; dns["rcode"]="REFUSED"; }
-            else
-            {
-                // OS-brokered lookups have no trustworthy per-app identity.
-                dns["server"]=e.Action=="Bypass" && localDns != null && !Policy.RequiresTun(s) ? "direct-dns" : "remote-dns";
-            }
-            dnsRules.Add(dns);
+            if (e.Kind=="Domain") DnsRule(target,e.Action);
         }
-        foreach (string action in new[]{"Block","TunnelOnly"})
-            foreach (var e in apps.Concat(sites).Where(e => e.Action == action)) AddRule(e);
-        foreach (var e in apps.Concat(sites.OrderByDescending(x => x.Value.Length)).Where(e => e.Action is "Tunnel" or "Bypass")) AddRule(e);
+        // A comma-separated group has no single specificity score. Compare
+        // individual normalized targets inside each security tier.
+        var destinations=sites.SelectMany(e=>SiteTargets.Parse(e.Kind,e.Value)
+            .Select(target=>(Entry:e,Target:target,Score:e.Kind=="Domain" ? target.Length :
+                System.Net.IPNetwork.Parse(target).PrefixLength))).OrderByDescending(t=>t.Score).ToArray();
+        foreach (string[] tier in new[]{new[]{"Block"},new[]{"TunnelOnly"},new[]{"Tunnel","Bypass"}})
+        {
+            foreach (var e in apps.Where(e=>tier.Contains(e.Action))) AddRule(e,TunPlan.PathPattern(e.Value));
+            foreach (var hit in destinations.Where(t=>tier.Contains(t.Entry.Action))) AddRule(hit.Entry,hit.Target);
+        }
+        string defaultDns="remote-dns";
+        if (fallback=="Bypass" && canSplit)
+        {
+            foreach (var suffix in new[]{"lan","local","ts.net"}) DnsRule(suffix,"Bypass");
+            defaultDns=paths.DnsServer("",servers) ?? defaultDns;
+        }
         if (fallback == "Block") rules.Add(new JsonObject { ["action"]="reject" });
         var config = new JsonObject {
             ["log"]=new JsonObject { ["level"]="error" },
             ["inbounds"]=new JsonArray(inbound),
             ["outbounds"]=new JsonArray(transport,new JsonObject { ["type"]="direct", ["tag"]="direct" }),
-            ["dns"]=new JsonObject { ["servers"]=servers, ["rules"]=dnsRules, ["final"]="remote-dns", ["reverse_mapping"]=true,
+            ["dns"]=new JsonObject { ["servers"]=servers, ["rules"]=dnsRules, ["final"]=defaultDns, ["reverse_mapping"]=true,
                 ["strategy"]=s.AllowIpv6Dns ? "prefer_ipv4" : "ipv4_only" },
             ["route"]=new JsonObject { ["rules"]=rules, ["auto_detect_interface"]=tun, ["default_domain_resolver"]="remote-dns",
                 ["final"]=fallback=="Block" ? "tunnel" : Policy.Tag(fallback) }
         };
-#if PEREGRINE_LAB
-        LabNetwork.LimitToTestNetwork(config);
-#endif
         return config;
     }
 }

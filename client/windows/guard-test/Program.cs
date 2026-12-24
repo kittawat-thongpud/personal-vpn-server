@@ -21,6 +21,11 @@ if (args is ["standard-owner"] or ["foreign-owner"])
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
     return;
 }
+if (args is ["paths"])
+{
+    PathChecks.Run();
+    return;
+}
 if (args is ["inventory"])
 {
     Console.WriteLine(PhysicalGuard.InstalledCount());

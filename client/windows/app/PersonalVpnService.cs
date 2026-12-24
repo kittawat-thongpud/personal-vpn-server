@@ -31,6 +31,9 @@ internal sealed class PersonalVpnService
     private Task? worker;
     private Process? child;
     private string? bypass;
+    private LinkPath[] excluded=Array.Empty<LinkPath>();
+    private LocalPaths? paths;
+    private int effectivePrefixes;
     private bool shuttingDown;
     private Task? teardown;
     internal PersonalVpnService(ulong luid)
@@ -74,7 +77,7 @@ internal sealed class PersonalVpnService
         if (settings is { CaptureMode:"TUN" } current)
             new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "");
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes);
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -126,6 +129,7 @@ internal sealed class PersonalVpnService
             if (request.Operation == "status")
             {
                 if (ready && !paused) Send("stats");
+                if (ready && paths!=null) effectivePrefixes=excluded.Count(paths.Active);
                 return Snapshot();
             }
             if (shuttingDown) throw new InvalidOperationException("Service stopping");
@@ -192,7 +196,8 @@ internal sealed class PersonalVpnService
     {
         try
         {
-            var json = PeregrinePlan.Build(config).ToJsonString();
+            var local=LocalPaths.Read(config.AllowIpv6Dns);
+            var json=PeregrinePlan.Build(config,local,out var selected,out var policyDirect).ToJsonString();
             if (Encoding.UTF8.GetByteCount(json) >= PeregrineSpec.CORE_MAX_COMMAND_BYTES) throw new InvalidDataException();
             if (config.CaptureMode == "TUN")
             {
@@ -262,7 +267,10 @@ internal sealed class PersonalVpnService
                                 case "ready":
                                     boot.CancelAfter(Timeout.Infinite);
                                     ready = true;
-                                    if (config.Apps.Entries.Any(e=>e.Action=="Bypass") && config.Apps.Mode!="Disabled")
+                                    paths=local;
+                                    excluded=selected;
+                                    effectivePrefixes=selected.Count(local.Active);
+                                    if (policyDirect)
                                         bypass = nameof(BypassMode.policy_direct);
                                     if (paused) Send("cancel");
                                     else Verify();
@@ -292,7 +300,7 @@ internal sealed class PersonalVpnService
                 catch (Exception e) when (e is OperationCanceledException or IOException) { }
                 finally
                 {
-                    lock (gate) { Send("stop"); child = null; ready = false; bypass = null; exit = ""; }
+                    lock (gate) { Send("stop"); child = null; ready = false; bypass = null; exit = ""; effectivePrefixes=0; }
                     if (!process.HasExited && !process.WaitForExit(PeregrineSpec.CORE_CLOSE_MS)) { process.Kill(true); await process.WaitForExitAsync(); }
                     process.WaitForExit(); // drain redirected diagnostics before disposing the process
 #if PEREGRINE_LAB

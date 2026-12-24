@@ -11,17 +11,6 @@ using System.Threading.Tasks;
 namespace PersonalVpn;
 public static class TunSupport
 {
-    public static IEnumerable<string> MeshPrefixes()
-    {
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(x => (x.Name + " " + x.Description).Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) || (x.Name + " " + x.Description).Contains("Tailscale", StringComparison.OrdinalIgnoreCase)))
-        foreach (var address in nic.GetIPProperties().UnicastAddresses)
-        {
-            byte[] bytes = address.Address.GetAddressBytes(); int prefix = address.PrefixLength;
-            if (prefix <= 0 || address.Address.IsIPv6LinkLocal) continue;
-            for (int i = 0; i < bytes.Length; i++) { int bits = Math.Clamp(prefix - i * 8, 0, 8); bytes[i] &= (byte)(0xff << (8 - bits)); }
-            yield return new IPAddress(bytes) + "/" + prefix;
-        }
-    }
     public static string EndpointHost(Settings settings)
     {
         if (settings.Protocol == "REALITY") return JsonNode.Parse(settings.Selected.Xray!)!["outbounds"]![0]!["settings"]!["vnext"]![0]!["address"]!.GetValue<string>();

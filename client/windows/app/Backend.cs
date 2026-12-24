@@ -186,6 +186,7 @@ public sealed class Backend : IAsyncDisposable
     private Guid session;
     private long generation;
     private string? lastMode;
+    private int lastPrefixes;
     private Settings? active;
     private int corePid;
     public SessionLog Log { get; } = new();
@@ -209,9 +210,15 @@ public sealed class Backend : IAsyncDisposable
             Traffic.BeginCore();
         }
         corePid=reply.CorePid;
+        if (lastPrefixes!=reply.ExcludedPrefixes)
+        {
+            string current=reply.ExcludedPrefixes>0 ? "os_excluded" : "unavailable";
+            Log.Add("INFO","backend.inspector.routing",$"bypass_mode={current} reason=verified_link_route generation={reply.Generation} prefixes={reply.ExcludedPrefixes} previous_count={lastPrefixes}");
+            lastPrefixes=reply.ExcludedPrefixes;
+        }
         if (reply.Bypass!=lastMode)
         {
-            Log.Add("INFO","backend.inspector.routing",$"bypass_mode={reply.Bypass ?? "unavailable"} generation={reply.Generation} previous={lastMode ?? "none"}");
+            Log.Add("INFO","backend.inspector.routing",$"bypass_mode={reply.Bypass ?? "unavailable"} reason=policy_rules generation={reply.Generation} previous={lastMode ?? "none"}");
             lastMode=reply.Bypass;
         }
         if (reply.State=="Connected" && active is { SystemProxy:true, CaptureMode:"Proxy" })
