@@ -1,0 +1,49 @@
+name: Peregrine phase checks
+on:
+  push:
+    branches: [reforge/v1-peregrine]
+  pull_request:
+    branches: [reforge/v1-peregrine]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p1-baseline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check frozen ancestry
+        run: |
+          old=f536226ed9264ec9c32eedd220a06a830ee56898
+          git merge-base --is-ancestor "$old" HEAD
+          test "$(git show "$old:client/VERSION")" = 0.9.8
+          test "$(git show "$old:VERSION")" = 0.1.1
+          cmp VERSION client/VERSION
+      - name: Verify private key entry against 0.9.8 release certificate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine'
+        env:
+          STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          f=$(mktemp)
+          trap 'rm -f "$f"' EXIT
+          printf %s "$STORE_B64" | base64 -d > "$f"
+          unset STORE_B64
+          alias=$(keytool -J-Duser.language=en -J-Duser.country=US -list -keystore "$f" -storetype PKCS12 -storepass:env STORE_PASS | sed -n 's/^\([^,]*\), .*PrivateKeyEntry.*$/\1/p')
+          test -n "$alias"
+          actual=$(keytool -exportcert -keystore "$f" -storetype PKCS12 -storepass:env STORE_PASS -alias "$alias" | sha256sum | cut -d' ' -f1)
+          test "$actual" = f3b001e35be832185f44fa115dccc3033cfbff0b7bb91f2cae819b7608abe896
+          echo "0.9.8 private key entry certificate matches $actual"
+  p4-windows-ui:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Measure real DPI of a monitor-aware HWND
+        run: ./scripts/ci/dpi.ps1
