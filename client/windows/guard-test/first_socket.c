@@ -31,7 +31,9 @@ static int send_checks(int family, const char *local, const char *remote) {
                 if(err==WSAEACCES) denied++;
                 else if(udp || err!=WSAEWOULDBLOCK) return 12;
             }
-            closesocket(fd);
+            // Keep pending TCP connects alive through both families. Closing
+            // a nonblocking socket here can cancel the SYN before observation.
+            // WSACleanup closes all 16 sockets after the final attempt.
         }
     }
     printf("family=%d attempts=8 denied=%d\n",family,denied);

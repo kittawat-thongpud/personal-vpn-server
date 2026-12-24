@@ -18,6 +18,19 @@ internal sealed class PersonalVpnService
 {
     internal const string Key = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters";
     private readonly object gate = new();
+    private RecoveryDecision recovery=new(()=>Environment.TickCount64,()=>Random.Shared.Next(-PeregrineSpec.JITTER_PERCENT,PeregrineSpec.JITTER_PERCENT+1));
+    private PhysicalObservation uplink=new("",Underlay.Unknown,0);
+    private string? trace;
+    private long decisionEpoch, round, checkpointRx;
+    private bool pendingProbe;
+    private CancellationTokenSource? scheduled;
+    private void Unschedule()
+    {
+        round++;
+        scheduled?.Cancel();
+        scheduled?.Dispose();
+        scheduled=null;
+    }
     private readonly ulong luid;
     private readonly SecurityIdentifier owner;
     private PhysicalGuard? protection;
@@ -77,7 +90,7 @@ internal sealed class PersonalVpnService
         if (settings is { CaptureMode:"TUN" } current)
             new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes);
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified);
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -147,6 +160,8 @@ internal sealed class PersonalVpnService
                 session = request.Session;
                 teardown = null;
                 attempts = 0; paused = ready = false;
+                trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
+                recovery.Start(++decisionEpoch,Underlay.Unknown,true);
                 sent = received = 0; exit = ""; bypass = null;
                 state = "Preparing"; reason = "Installing protection";
                 lifetime = new CancellationTokenSource();
@@ -158,12 +173,13 @@ internal sealed class PersonalVpnService
             switch (request.Operation)
             {
                 case "disconnect":
-                    state = "Disconnecting";
+                    state = "Disconnecting"; Unschedule();
                     teardown = Task.Run(Disconnect);
                     break;
                 case "cancel":
                     if (paused) break;
                     paused = true;
+                    recovery.Cancel(); Unschedule(); pendingProbe=false;
                     Checkpoint();
                     state = "Preparing";
                     reason = "UserCancelled";
@@ -171,8 +187,9 @@ internal sealed class PersonalVpnService
                     if (ready) Send("cancel");
                     break;
                 case "retry":
-                    if (state == "Verifying") break;
+                    if (state == "Verifying" || pendingProbe) break;
                     if (!ready || (paused && state!="Paused")) throw new InvalidOperationException("Core unavailable");
+                    recovery.Start(++decisionEpoch,uplink.Link,true);
                     bool wasPaused=paused;
                     paused = false; attempts = 0; exit = ""; reason="";
                     Checkpoint();
@@ -296,11 +313,85 @@ internal sealed class PersonalVpnService
 
     private void Verify()
     {
-        state = "Verifying";
+        if(!ready || paused || pendingProbe || state=="Disconnecting") return;
+        Unschedule();
+        if(state!="Connected" && state!="Degraded") state="Verifying";
 #if !PEREGRINE_LAB
+        pendingProbe=true;
         ticket++;
         Send("verify");
 #endif
+    }
+    private void Schedule(int delay,bool checkPayload)
+    {
+        Unschedule();
+        var seq=round;
+        var timer=CancellationTokenSource.CreateLinkedTokenSource(lifetime!.Token);
+        scheduled=timer;
+        var token=timer.Token;
+        _=Task.Run(async ()=>{
+            try { await Task.Delay(delay,token); }
+            catch(OperationCanceledException) { return; }
+            lock(gate)
+            {
+                if(token.IsCancellationRequested || seq!=round || !ready || paused || state=="Disconnecting") return;
+                if(checkPayload) Send("sample");
+                else if(state=="Reconnecting")
+                {
+                    // Cycle the protected transport only. The direct outbound,
+                    // Wintun and the WFP transaction remain in service.
+                    Send("cancel"); Send("resume");
+                }
+                else Verify();
+            }
+        },token);
+    }
+    private void Result(Decision d)
+    {
+        Unschedule();
+        state=d.State.ToString();
+        reason=d.Reason?.ToString()??"";
+        if(d.State==VpnState.Connected)
+        {
+            attempts=0; checkpointRx=received;
+            Schedule(PeregrineSpec.PASSIVE_VETO_WINDOW_MS,true);
+            return;
+        }
+        exit="";
+        if(d.State is VpnState.Paused or VpnState.ActionRequired)
+        {
+            paused=true; Checkpoint(); Send("cancel");
+        }
+        else if(d.Due is long due) Schedule((int)Math.Max(0,due-Environment.TickCount64),false);
+    }
+    private void ObservePath(PhysicalObservation next,CancellationToken stop)
+    {
+        lock(gate)
+        {
+            if(stop.IsCancellationRequested || next.Notified<uplink.Notified || state=="Disconnecting") return;
+            bool changed=next.Identity!=uplink.Identity;
+            if(!changed && next.Link==uplink.Link) return;
+            // Missing interface metadata alone must not invalidate an active session.
+            if(next.Identity=="" && next.Link==Underlay.Unknown && uplink.Identity!="") return;
+            uplink=next;
+            if(!ready || (paused && (reason!="RetryExhausted" || !changed || next.Link==Underlay.NoLink))) return;
+            var before=recovery.Current;
+            if(changed)
+            {
+                Unschedule();
+                if(pendingProbe) { Send("abort"); pendingProbe=false; }
+                recovery.Start(++decisionEpoch,next.Link);
+            }
+            else recovery.Observe(decisionEpoch,next.Link);
+            var result=recovery.Current;
+            if(!changed && result==before) return;
+            if(result.State==VpnState.Verifying)
+            {
+                if(paused) { paused=false; Checkpoint(); Send("resume"); }
+                else Verify();
+            }
+            else if(!pendingProbe) Result(result);
+        }
     }
     private void Send(string command)
     {
@@ -343,6 +434,10 @@ internal sealed class PersonalVpnService
                 PhysicalGuard.FlushDns();
                 AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");
             }
+#if !PEREGRINE_LAB
+            using var monitor=new PhysicalEvents(System.Net.IPAddress.Parse(LatencyTarget.From(config.Selected,config.Protocol)!.Host),eventData=>ObservePath(eventData,stop));
+            ObservePath(monitor.Read(Environment.TickCount64),stop);
+#endif
             using var observer=ObserveFamilies(config,stop);
             using var job = new ProcessJob();
             while (!stop.IsCancellationRequested)
@@ -412,21 +507,41 @@ internal sealed class PersonalVpnService
                                     if (policyDirect)
                                         bypass = nameof(BypassMode.policy_direct);
                                     if (paused) Send("cancel");
-                                    else Verify();
+                                    else
+                                    {
+                                        var initial=recovery.Start(++decisionEpoch,uplink.Link);
+                                        // An NLM-only WAN warning is not definitive before the
+                                        // first protected probe has had a chance to prove itself.
+                                        if(initial.State is VpnState.WaitingForNetwork or VpnState.CaptivePortal) Result(initial);
+                                        else Verify();
+                                    }
                                     break;
-                                case "paused" when paused && state!="ActionRequired":
+                                case "paused" when paused && state!="ActionRequired" && reason!="RetryExhausted" && state!="Disconnecting":
                                     state = "Paused";
                                     reason = "UserCancelled";
                                     break;
                                 case "resumed" when !paused:
                                     Verify();
                                     break;
-                                case "probe" when !paused && data.GetProperty("ticket").GetInt64()==ticket:
-                                    bool valid = data.GetProperty("ok").GetBoolean();
-                                    exit = valid ? data.GetProperty("exit").GetString() ?? "" : "";
-                                    state = valid ? "Connected" : "Degraded";
-                                    reason = valid ? "" : "ProbeUnavailable";
-                                    if (valid) attempts = 0;
+                                case "probe" when !paused && pendingProbe && data.GetProperty("ticket").GetInt64()==ticket:
+                                    pendingProbe=false;
+                                    if(state=="Disconnecting") break;
+                                    var valid=data.GetProperty("ok").GetBoolean();
+                                    trace=data.GetRawText();
+                                    exit=valid ? data.GetProperty("exit").GetString()??"" : "";
+                                    var fault=Enum.TryParse<ReasonCode>(data.GetProperty("reason").GetString(),out var known) ? known : ReasonCode.ConnectivityUnknown;
+                                    received=data.GetProperty("rx").GetInt64();
+                                    Result(recovery.Probe(decisionEpoch,uplink.Link,valid ? null : fault));
+                                    break;
+                                case "sample" when !paused && !pendingProbe && state=="Connected":
+                                    var measured=data.GetProperty("rx").GetInt64();
+                                    if(measured>checkpointRx)
+                                    {
+                                        checkpointRx=measured;
+                                        recovery.Payload(decisionEpoch);
+                                        Schedule(PeregrineSpec.PASSIVE_VETO_WINDOW_MS,true);
+                                    }
+                                    else Verify();
                                     break;
                                 case "stats":
                                     sent = data.GetProperty("tx").GetInt64();
@@ -439,7 +554,7 @@ internal sealed class PersonalVpnService
                 catch (Exception e) when (e is OperationCanceledException or IOException) { }
                 finally
                 {
-                    lock (gate) { Send("stop"); child = null; ready = false; bypass = null; exit = ""; effectivePrefixes=0; }
+                    lock (gate) { Unschedule(); pendingProbe=false; Send("stop"); child = null; ready = false; bypass = null; exit = ""; effectivePrefixes=0; }
                     if (!process.HasExited && !process.WaitForExit(PeregrineSpec.CORE_CLOSE_MS)) { process.Kill(true); await process.WaitForExitAsync(); }
                     process.WaitForExit(); // drain redirected diagnostics before disposing the process
 #if PEREGRINE_LAB

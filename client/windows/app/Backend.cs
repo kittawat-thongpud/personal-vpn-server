@@ -185,7 +185,8 @@ public sealed class Backend : IAsyncDisposable
     private SystemProxyLease? proxy;
     private Guid session;
     private long generation, commandRevision;
-    private string? lastMode;
+    private string? lastMode, previousHealth;
+    private long previousSignal;
     private int lastPrefixes;
     private Settings? active;
     private int corePid;
@@ -210,6 +211,28 @@ public sealed class Backend : IAsyncDisposable
             Traffic.BeginCore();
         }
         corePid=reply.CorePid;
+        if(reply.NetworkEventMs>0 && previousSignal!=reply.NetworkEventMs)
+        {
+            previousSignal=reply.NetworkEventMs;
+            Log.Add("INFO","backend.underlay",$"generation={reply.Generation} os_event_to_observer_ms={Environment.TickCount64-previousSignal} ncsi_detection_ms=unknown");
+        }
+        if(reply.HealthTrace!=null && reply.HealthTrace!=previousHealth)
+        {
+            previousHealth=reply.HealthTrace;
+            using var trace=JsonDocument.Parse(previousHealth);
+            foreach(string part in new[]{"outbound","capture"})
+            {
+                if(!trace.RootElement.TryGetProperty(part,out var value)) continue;
+                var failed=value.TryGetProperty("failed_stage",out var stage)?stage.GetString():"";
+                if(!Enum.TryParse<ProbeStage>(failed,out _)) failed=string.IsNullOrEmpty(failed)?"none":"connectivity_unknown";
+                int status=value.TryGetProperty("http_status",out var code)?code.GetInt32():0;
+                var observed=new JsonObject();
+                if(value.TryGetProperty("stages_ms",out var times))
+                    foreach(var timing in times.EnumerateObject())
+                        if(Enum.TryParse<ProbeStage>(timing.Name,out _) && timing.Value.TryGetInt64(out long ms)) observed[timing.Name]=ms;
+                Log.Add("INFO","backend.health.trace",$"probe_scope={part} endpoint_dns=skipped generation={reply.Generation} failed_stage={failed} http_status={status} stages_ms={observed.ToJsonString()} retries={reply.Retries}");
+            }
+        }
         if (lastPrefixes!=reply.ExcludedPrefixes)
         {
             string current=reply.ExcludedPrefixes>0 ? "os_excluded" : "unavailable";

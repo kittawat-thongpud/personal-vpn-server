@@ -127,9 +127,7 @@ func (c *PersonalInstance) VerifyCapturedAt(address, certificate string) (string
  return c.VerifyCapturedAtContext(context.Background(),address,certificate)
 }
 func (c *PersonalInstance) VerifyCapturedAtContext(parent context.Context,address, certificate string) (string,error) {
- resolver:=&net.Resolver{PreferGo:true,Dial:func(ctx context.Context, network, _ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,network,"172.29.255.2:53")}}
- dialer:=&net.Dialer{Resolver:resolver,Timeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond}
- return c.verifyHTTP(parent,address,certificate,dialer.DialContext)
+ return c.verifyHTTP(parent,address,certificate,capturedDial)
 }
 func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificate string, dial func(context.Context,string,string)(net.Conn,error)) (string, error) {
  parsed, err := url.Parse(address)

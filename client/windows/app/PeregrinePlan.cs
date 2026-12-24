@@ -93,6 +93,11 @@ internal static class PeregrinePlan
         rules.Add(new JsonObject { ["port"]=53, ["action"]="hijack-dns" });
         rules.Add(new JsonObject { ["action"]="sniff" });
         rules.Add(new JsonObject { ["protocol"]="dns", ["action"]="hijack-dns" });
+        if(tun)
+        {
+            rules.Add(new JsonObject{["process_path_regex"]=new JsonArray(TunPlan.PathPattern(Path.Combine(AppContext.BaseDirectory,"cores","sing-box.exe"))),["outbound"]="tunnel"});
+            dnsRules.Add(new JsonObject{["domain"]=new JsonArray("api.ipify.org","icanhazip.com"),["server"]="remote-dns"});
+        }
         if (!s.AllowIpv6Dns) rules.Add(new JsonObject { ["ip_version"]=6, ["action"]="reject" });
 
         void DnsRule(string domain, string action)
