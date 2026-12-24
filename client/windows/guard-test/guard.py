@@ -147,13 +147,68 @@ def core_pid():
     return pid
 
 echo = socket.create_server(("127.0.0.1",0))
+def serve_echo(conn):
+    with conn:
+        conn.settimeout(5)
+        while conn.recv(1)==b"*":
+            conn.sendall(b"+")
+
 def accept():
     while True:
         conn,_ = echo.accept()
-        with conn:
-            if conn.recv(1)==b"*":
-                conn.sendall(b"+")
+        threading.Thread(target=serve_echo,args=(conn,),daemon=True).start()
 threading.Thread(target=accept,daemon=True).start()
+
+
+class PlannedFlow:
+    """Track a single policy_direct socket from before Cancel until after Retry."""
+    def __enter__(self):
+        self.client = subprocess.Popen([exe,"stream","198.18.0.2",str(echo.getsockname()[1])],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        self.samples = []
+        def observe():
+            for line in self.client.stdout:
+                self.samples.append((int(line),time.perf_counter()))
+        self.observer = threading.Thread(target=observe, daemon=True)
+        self.observer.start()
+        try:
+            self.require_progress("before")
+        except BaseException:
+            self.client.kill()
+            self.client.wait(timeout=3)
+            raise
+        return self
+
+    def require_progress(self,stage):
+        start=len(self.samples)
+        limit=time.perf_counter()+2
+        while len(self.samples) < start+2:
+            if self.client.poll() is not None or time.perf_counter()>=limit:
+                raise RuntimeError(f"policy_direct stream interrupted at {stage}")
+            time.sleep(.01)
+        print(f"policy_direct stream {stage} receipts={len(self.samples)}",flush=True)
+
+    def __exit__(self,error,*_):
+        try:
+            if self.client.poll() is None:
+                self.client.stdin.write("finish\n")
+                self.client.stdin.flush()
+            result=self.client.wait(timeout=4)
+            self.observer.join(timeout=1)
+            if error is None:
+                if result or self.observer.is_alive() or not self.samples:
+                    raise RuntimeError("policy_direct stream aborted")
+                numbers,times=zip(*self.samples)
+                gap=max(b-a for a,b in zip(times,times[1:]))
+                print(f"policy_direct one socket receipts={len(times)} max_gap_ms={gap*1000:.1f}",flush=True)
+                if numbers!=tuple(range(1,len(times)+1)) or gap>=2:
+                    raise RuntimeError("policy_direct receipt continuity failed")
+        finally:
+            if self.client.poll() is None:
+                self.client.kill()
+                self.client.wait(timeout=3)
+
+
 def transfer():
     reply = subprocess.check_output([exe,"transfer","198.18.0.2",str(echo.getsockname()[1])],timeout=5,text=True)
     if reply.strip()!="receipt":
@@ -370,27 +425,32 @@ try:
     restart=hard_kill(restart)
     direct("recovered")
     positive("servicecontrol.via")
-    cancelled=time.perf_counter()
-    print(command("cancel"),flush=True)
-    paused = wait_state(["Paused"])
-    duration=(time.perf_counter()-cancelled)*1000
-    print("acknowledged pause ms",duration,flush=True)
-    if duration>=int(sys.argv[6]):
-        raise RuntimeError("Cancel missed its deadline")
-    if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
-        raise RuntimeError("Cancel released protection")
-    held_flows.send(5)
-    direct("pause")
-    held_flows.denied()
-    transfer()
-    positive("pausedcontrol.via")
-    command("retry")
-    resumed=wait_state(["Verifying"])
-    if resumed["CorePid"]!=paused["CorePid"] or resumed["Generation"]!=paused["Generation"] or resumed["Locks"]!=1:
-        raise RuntimeError("Retry lost its protected generation")
-    transfer()
-    command("cancel")
-    held=wait_state(["Paused"])
+    with PlannedFlow() as flow:
+        cancelled=time.perf_counter()
+        print(command("cancel"),flush=True)
+        paused = wait_state(["Paused"])
+        duration=(time.perf_counter()-cancelled)*1000
+        print("acknowledged pause ms",duration,flush=True)
+        if duration>=int(sys.argv[6]):
+            raise RuntimeError("Cancel missed its deadline")
+        if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
+            raise RuntimeError("Cancel released protection")
+        held_flows.send(5)
+        flow.require_progress("paused")
+        direct("pause")
+        held_flows.denied()
+        transfer()
+        positive("pausedcontrol.via")
+        flow.require_progress("paused-under-load")
+        command("retry")
+        resumed=wait_state(["Verifying"])
+        if resumed["CorePid"]!=paused["CorePid"] or resumed["Generation"]!=paused["Generation"] or resumed["Locks"]!=1:
+            raise RuntimeError("Retry lost its protected generation")
+        transfer()
+        flow.require_progress("retry")
+        command("cancel")
+        held=wait_state(["Paused"])
+        flow.require_progress("paused-again")
     hard_kill(held,"Paused")
     transfer()
     held_flows.denied()

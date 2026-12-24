@@ -108,6 +108,26 @@ if (args is ["sink"])
     }
     return;
 }
+if (args is ["stream", var addressText, var streamPort])
+{
+    // A single application socket, deliberately without reconnect or retries.
+    using var streamClient = new TcpClient { NoDelay = true };
+    await streamClient.ConnectAsync(IPAddress.Parse(addressText), int.Parse(streamPort)).WaitAsync(TimeSpan.FromSeconds(2));
+    var channel = streamClient.GetStream();
+    var stop = Task.Run(() => Console.ReadLine());
+    var reply = new byte[1];
+    int receipts = 0;
+    do
+    {
+        await channel.WriteAsync(new byte[] {42});
+        await channel.ReadExactlyAsync(reply).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        if (reply[0] != 43) throw new InvalidDataException("Invalid stream receipt");
+        Console.WriteLine(++receipts);
+        await Task.Delay(75);
+    } while (!stop.IsCompleted);
+    if (await stop != "finish") throw new InvalidDataException("Unexpected EOF");
+    return;
+}
 if (args is ["transfer", var destination, var destPort])
 {
     using var client = new TcpClient();
