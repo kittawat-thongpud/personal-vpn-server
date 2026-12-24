@@ -1,8 +1,10 @@
-# Peregrine 1.0.0 • Phase 1
+# Peregrine 1.0.0 • Phase ledger
 
-**Gate 1 • GO for Phase 1 only** · [24 of 24 passed](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105) on [8be0321096de7bcc409ed41d1134599e5908e02b](https://github.com/kittawat-thongpud/personal-vpn-server/commit/8be0321096de7bcc409ed41d1134599e5908e02b). Phase 2 awaits separate authorization.
+## Phase 1
 
-Owner authorization ends at Gate 1. No public release, main update or VPS operation.
+**Gate 1 • GO for Phase 1 only** · [24 of 24 passed](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105) on [8be0321096de7bcc409ed41d1134599e5908e02b](https://github.com/kittawat-thongpud/personal-vpn-server/commit/8be0321096de7bcc409ed41d1134599e5908e02b). The owner approved Gate 1.
+
+The initial authorization ended at Gate 1. No public release, main update or VPS operation.
 
 - Base commit `f536226ed9264ec9c32eedd220a06a830ee56898` (server 0.1.1 and client 0.9.8). Clean detached worktree verified before creating `reforge/v1-peregrine`. Original worktree and untracked files left in place.
 - Local `legacy/v0.x` and annotated tags `legacy-client-v0.9.8` (object c6c948cbaf77b961643267379a826d002db40853) and `legacy-server-v0.1.1` (d651fce8d4beab7786839fa3a5e37cbe6ee64729) all peel to the base. No tag push.
@@ -76,4 +78,29 @@ The 17 future-phase roles are regression checks only. Windows uses real builds, 
 | [p4-upgrade-package](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585614) | success | Baseline only |
 | [p4-windows-ui](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51637132105/job/159610585605) | success | Baseline only |
 
-**Stop at Gate 1.** Await owner approval before Phase 2.
+## Phase 2 • 1.0.0-dev.2 • NO-GO
+
+The owner authorized continuous work through Gate 4 subject to the two-fix stop rule. No deployment, main or legacy changes, public release or version promotion. Phase 1 notes above describe the original scope. Updated decisions follow.
+
+- LocalSystem owns the core, adapter and WFP. The standard UI owns only HKCU proxy changes. No token impersonation. The crash-only policy_direct recovery budget is approved at 10,000 ms with zero TunnelOnly leakage. Planned transitions still require uninterrupted policy_direct. No automatic external off-tunnel probes. Report the actual bypass_mode.
+- Keep x86 as well as x64. Both pinned Windows builds succeeded. Gate 4 must test WPF 100/150/200% scaling and per-monitor-v2 at hosted 100% OS DPI. Native 150/200% visual checks are optional. The real signed 0.9.8 APK upgrade remains mandatory.
+- Local Fast Gate before the native change and again before the second targeted retry passed. Commands and scope match the Phase 1 local list, including 3 scope tests, 13 release tests, 19 server passes and one Linux-only skip. The fast checks do not execute the privileged guard. No local network mutations, packaging, Docker or device tests.
+- Development runs below are path-scoped. None is a 24-job Gate 2 pass.
+
+| Check | Commit and hosted evidence | Result |
+| --- | --- | --- |
+| 2.1 shared wrapper | [768349744f2be7fd757eaeb0075e2f5261a43752](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51639001931) | 11 selected jobs succeeded. [Windows](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51639001931/job/159616798588) built both GOARCH targets with with_gvisor,with_quic,with_utls and ran CloseDeadline, trace, anchor, Hysteria and route checks. [Android](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51639001931/job/159616798700) passed the pinned native build, JVM suite, debug APK and ELF checks. |
+| Initial P2-11/P2-15 | [5ba49a1e5ed9915480d845dc3f2be2a482947534](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51639580707/job/159618750535) | Failed positive control. The isolated resolver received A/AAAA but the client returned IPv6 NoData before installation. No verdict on isolation from this run. |
+| Fix 1 | [f74632badd01eea10849737bffb89da1783c69b9](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51639947190/job/159619946251) | Added an ephemeral documentation IPv6 prefix on loopback and explicit GetAddrInfoW family hints. Both controls passed. Two ALE_APP_ID filters denied TCP4/6 for locked.exe. Warm cache generated no packets. Fresh name still sent A/AAAA to the test resolver. P2-15 failed. |
+| Fix 2 | [e59522990821acd41fbdedf6fcfa7fcfb09c5df9](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51640480863/job/159621699368) | **Failed P2-15** in p2-platform-unit at 2026-12-24 18:07:29 UTC. Added original ALE identity alongside current identity, recorded socket owner while answering, and added a refusal check before switching modes. Independent control remained usable. |
+
+### Gate 2 escalation • stopped on the same required check after two fixes
+
+The step “P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks” failed on all three scoped runs above. The first retry corrected the positive control, the second addressed the exposed isolation failure. No third attempt, skipped assertion or full Gate 2 closure. Phase 3 and Phase 4 have not begun.
+
+- [PhysicalGuard.cs L51–61](https://github.com/kittawat-thongpud/personal-vpn-server/blob/e59522990821acd41fbdedf6fcfa7fcfb09c5df9/client/windows/app/PhysicalGuard.cs#L51-L61) installed four ALE filters, APP_ID and ORIGINAL_APP_ID for IPv4 and IPv6. The locked caller (PID 4408) received AccessDenied on TCP4 and TCP6. On a new name the simulated resolver still recorded query types [1, 28]. Both UDP sockets belonged to the Dnscache service (PID 1448), also used by the allowed control. A warm cache hit had no new packet. After removing the guard, direct TCP and both DNS queries worked.
+- [guard.py L84–97](https://github.com/kittawat-thongpud/personal-vpn-server/blob/e59522990821acd41fbdedf6fcfa7fcfb09c5df9/client/windows/guard-test/guard.py#L84-L97) stopped on Dnscache egress. These packets reached the isolated Windows runner's 127.0.0.53 resolver for a random .test namespace. They do not demonstrate public DNS or physical NIC leakage on a user device. They do invalidate assurance based solely on executable ALE blocks. No global block of svchost or Dnscache. The preflight refusal cannot certify simultaneous Proxy and TunnelOnly support.
+- Decision required. Restrict Proxy while active or requested locks exist and preserve the previous TUN, with explicit disconnect to unlock, or require a separately isolated execution and DNS boundary for locked apps before allowing concurrent Proxy. The first option changes simultaneous mode support. The second requires a new isolation design and proof. Either needs full retained TUN and physical packet tests before GO. Do not infer a secure TUN from this preflight.
+- The failing job is final even if the parallel Windows build finishes successfully. Only the ledger was updated after the stop.
+
+Code paths under review include core/singbox, spec, scripts/ci/scope.py, client/android/build-native.sh, client/windows/{app,baseline,guard-test,build-tun-core.ps1,package.ps1} and .github/workflows. The new core package and the old desktop backend are not interoperable yet. Do not install this development snapshot. SessionChannel is a draft transport and ACL, not an integrated service.
