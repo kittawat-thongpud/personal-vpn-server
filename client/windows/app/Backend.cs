@@ -299,8 +299,12 @@ public sealed class Backend : IAsyncDisposable
             if (reply.Session!=id || reply.Reason is "Request rejected" or Policy.TunnelRequired)
             {
                 State=previousState;
-                throw new InvalidOperationException(reply.Reason);
+                throw new InvalidOperationException(Running && reply.Reason=="Request rejected"
+                    ? "The current rules remain active. Disconnect before changing the capture path or releasing locks."
+                    : reply.Reason);
             }
+            if (Running && request.Configuration!=null)
+                Log.Add("INFO","backend.inspector.policy",$"strengthened locks={reply.Locks} generation={reply.Generation}");
             if (!Running) { generation=0; Traffic.Reset(); }
             monitor?.Cancel(); monitor?.Dispose();
             session=id; active=next;

@@ -45,15 +45,17 @@ if (args is ["scm-stop"])
 if (args is ["command", var op, var session])
 {
     Settings? settings = null;
-    if (op == "connect")
+    if (op is "connect" or "strengthen" or "rollback")
     {
-        var p = new ServerProfile { Hysteria = """{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
+        var p = new ServerProfile { Id=Guid.Parse(session).ToString("N"), Hysteria = """{"server":"127.0.0.1:18443","tls":{"sni":"fixture.test"},"auth":"lab"}""" };
         settings = new Settings { CaptureMode="TUN", SelectedId=p.Id, Profiles=[p], AllowIpv6Dns=true };
         settings.Apps.Mode="Tunnel";
         settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"locked.exe"), Action="TunnelOnly" });
+        settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"tighten.exe"), Action=op=="strengthen" ? "TunnelOnly" : "Tunnel" });
+        settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Path.Combine(AppContext.BaseDirectory,"denied.exe"), Action="Block" });
         settings.Apps.Entries.Add(new TunnelException { Kind="App", Value=Environment.ProcessPath!, Action="Bypass" });
     }
-    var reply = await SessionChannel.Call(new SessionRequest(op, Guid.Parse(session),settings),CancellationToken.None);
+    var reply = await SessionChannel.Call(new SessionRequest(settings==null ? op : "connect", Guid.Parse(session),settings),CancellationToken.None);
     Console.WriteLine(JsonSerializer.Serialize(reply));
     return;
 }
@@ -105,6 +107,24 @@ if (args is ["sink"])
         try { tcp.Connect(remote); }
         catch (SocketException e) when (e.SocketErrorCode is SocketError.WouldBlock or SocketError.AccessDenied) { }
         Thread.Sleep(35);
+    }
+    return;
+}
+if (args is ["must-reject",var blockedPort])
+{
+    using var testClient=new TcpClient();
+    try
+    {
+        await testClient.ConnectAsync(IPAddress.Parse("198.18.0.2"),int.Parse(blockedPort)).WaitAsync(TimeSpan.FromSeconds(2));
+        await testClient.GetStream().WriteAsync(new byte[]{42});
+        var testBuffer=new byte[1];
+        var read=await testClient.GetStream().ReadAsync(testBuffer.AsMemory()).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        if (read>0) throw new InvalidDataException("Block returned application payload");
+        Console.WriteLine("denied EOF");
+    }
+    catch (Exception e) when ((e is SocketException or IOException) && e is not InvalidDataException)
+    {
+        Console.WriteLine("denied "+e.GetType().Name);
     }
     return;
 }

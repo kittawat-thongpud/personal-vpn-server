@@ -25,6 +25,10 @@ root = Path(sys.argv[2]).resolve()
 exe = root / "guard-test.exe"
 locked = root / "locked.exe"
 shutil.copyfile(exe, locked)
+tighten = root / "tighten.exe"
+blocked = root / "denied.exe"
+for fixture in (tighten,blocked):
+    shutil.copyfile(exe, fixture)
 dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 dns.bind(("127.0.0.53", 53))
 observed = []
@@ -120,6 +124,10 @@ def require_idle():
 def command(verb):
     raw = subprocess.check_output([exe,"command",verb,session],text=True,timeout=8)
     state = json.loads(raw)
+    if verb=="rollback":
+        if state["Reason"]!="Request rejected":
+            raise RuntimeError("Service permitted a downgrade before Disconnect")
+        return state
     if state["State"]=="ActionRequired" or state["Reason"]=="Request rejected":
         raise RuntimeError(state)
     return state
@@ -214,6 +222,13 @@ def transfer():
     if reply.strip()!="receipt":
         raise RuntimeError("Missing policy_direct response")
 
+def denied():
+    result=subprocess.check_output([blocked,"must-reject",str(echo.getsockname()[1])],text=True,timeout=6)
+    if not result.startswith("denied "):
+        raise RuntimeError("App Block did not deny test flow")
+    print("App Block",result.strip(),flush=True)
+
+
 def direct(label):
     subprocess.run([locked,"sink"],check=True,timeout=6)
     seen, out = query(locked,label)
@@ -225,7 +240,9 @@ def direct(label):
 
 def hard_kill(previous, expected="Verifying"):
     global service
-    inventory(20)
+    expected_locks=2 if expected=="Paused" else 1
+    expected_inventory=12+8*expected_locks
+    inventory(expected_inventory)
     old=service
     if scm()[5]!=old:
         raise RuntimeError("SCM owner changed before hard kill")
@@ -243,7 +260,7 @@ def hard_kill(previous, expected="Verifying"):
                           stdout=subprocess.PIPE,text=True) as caller:
         with ThreadPoolExecutor(3) as pool:
             packets=pool.submit(subprocess.run,[locked,"sink"],check=True,timeout=6)
-            filters=pool.submit(inventory,20)
+            filters=pool.submit(inventory,expected_inventory)
             def read_starts():
                 lines=[]
                 while sum(line.startswith("issuing GetAddrInfoW ") for line in lines)<2:
@@ -283,14 +300,14 @@ def hard_kill(previous, expected="Verifying"):
             else:
                 raise RuntimeError("No reconciled session before deadline")
             if (new["Session"]!=session or new["Generation"]<=previous["Generation"] or
-                new["CorePid"] in (0,previous["CorePid"]) or new["Locks"]!=1 or new["Bypass"]!="policy_direct"):
+                new["CorePid"] in (0,previous["CorePid"]) or new["Locks"]!=expected_locks or new["Bypass"]!="policy_direct"):
                 raise RuntimeError(new)
             transfer()
             elapsed=math.ceil((time.perf_counter()-start)*1000)
             print("service crash policy_direct restored ms",elapsed,"budget",budget,new,flush=True)
             if elapsed>budget or core_pid()!=new["CorePid"]:
                 raise RuntimeError("Service recovery failed")
-            inventory(20)
+            inventory(expected_inventory)
             tail=caller.communicate(timeout=35)[0]
             print("hard-kill resolver result",tail.strip(),flush=True)
             if caller.returncode or "answers=1" in begin+tail or (begin+tail).count("GetAddrInfo ")!=2:
@@ -379,6 +396,8 @@ try:
         print("FAILED physical control", err, flush=True)
         control_failure = err
         sink.seen.clear()
+    subprocess.run([tighten,"sink"],check=True,timeout=6)
+    sink.check(True)
     guard_offset = len(observed)
     print("starting guarded TUN",flush=True)
     connected = True
@@ -388,6 +407,7 @@ try:
         raise RuntimeError("Missing effective guard or bypass")
     held_flows.send(2)
     held_flows.denied()
+    denied()
     original = core_pid()
     subprocess.run(["powershell.exe","-NoProfile","-Command",
         "$ids=@("+str(original)+","+str(service)+"); "
@@ -422,6 +442,7 @@ try:
             raise RuntimeError("P2-12 recovery failed")
         during.result()
     direct("restart")
+    denied()
     restart=hard_kill(restart)
     direct("recovered")
     positive("servicecontrol.via")
@@ -451,7 +472,23 @@ try:
         command("cancel")
         held=wait_state(["Paused"])
         flow.require_progress("paused-again")
-    hard_kill(held,"Paused")
+        denied()
+        strengthened=command("strengthen")
+        if strengthened["Locks"]!=2 or strengthened["State"]!="Paused" or strengthened["CorePid"]!=held["CorePid"]:
+            raise RuntimeError("In-place TunnelOnly upgrade failed")
+        inventory(28)
+        subprocess.run([tighten,"sink"],check=True,timeout=6)
+        sink.check(False)
+        flow.require_progress("strengthened")
+        rejected=command("rollback")
+        if rejected["Locks"]!=2 or rejected["State"]!="Paused":
+            raise RuntimeError("Refused downgrade changed policy")
+        inventory(28)
+        flow.require_progress("downgrade-refused")
+    hard_kill(strengthened,"Paused")
+    subprocess.run([tighten,"sink"],check=True,timeout=6)
+    sink.check(False)
+    denied()
     transfer()
     held_flows.denied()
     if any(name in {"before","miss","crash","restart","servicecrash","pausedcrash","recovered","pause"} for name,_ in observed[guard_offset:]):

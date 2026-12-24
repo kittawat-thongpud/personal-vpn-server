@@ -141,7 +141,7 @@ internal sealed class PersonalVpnService
             if (request.Configuration is { } next)
             {
                 Policy.EnsureProxySafety(next.CaptureMode,next,settings);
-                if (settings != null) throw new InvalidOperationException("Disconnect required");
+                if (settings != null) return Strengthen(request.Session,settings,next);
                 AdapterService.Retain(next.CaptureMode=="TUN");
                 settings = next;
                 session = request.Session;
@@ -182,6 +182,49 @@ internal sealed class PersonalVpnService
             }
             return Snapshot();
         }
+    }
+    // A live rule edit may only add restrictions. Never drop an active lock
+    // or change a native route in place without an acknowledged handover.
+    private SessionReply Strengthen(Guid id,Settings current,Settings next)
+    {
+        if (id!=session || !ready || protection==null || paths==null || lifetime==null ||
+            current.CaptureMode!="TUN" || current.Apps.Mode=="Disabled" ||
+            current.Apps.Entries.Count!=next.Apps.Entries.Count ||
+            state is not ("Connected" or "Verifying" or "Paused" or "Degraded"))
+            throw new InvalidOperationException("Disconnect required");
+        var projected=current.Snapshot();
+        int added=0;
+        for (int i=0; i<projected.Apps.Entries.Count; ++i)
+        {
+            var entry=projected.Apps.Entries[i];
+            if (entry.Action=="Tunnel" && next.Apps.Entries[i].Action=="TunnelOnly")
+            {
+                entry.Action="TunnelOnly";
+                added++;
+            }
+        }
+        if (added==0 || JsonSerializer.Serialize(projected)!=JsonSerializer.Serialize(next) ||
+            !System.Text.Json.Nodes.JsonNode.DeepEquals(
+                PeregrinePlan.Compile(current,paths,out _,out _),
+                PeregrinePlan.Compile(next,paths,out _,out _)))
+            throw new InvalidOperationException("Disconnect required");
+
+        var targets=next.Apps.Entries.Where(e=>e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
+        if (targets.Length!=locked+added) throw new InvalidOperationException("Unexpected protection count");
+        // Prepare recovery first. A killed service may resume the stronger
+        // policy, never a weaker one after acknowledging a committed change.
+        new RuntimeSession(owner.Value,id,next,generation,paused).Save();
+        try { protection=new PhysicalGuard(targets,luid,id,lifetime.Token); }
+        catch
+        {
+            // The old WFP transaction remains effective on failure.
+            Checkpoint();
+            throw;
+        }
+        settings=next;
+        locked=targets.Length;
+        AdapterService.Trace($"protected policy committed generation={generation} locks={locked}");
+        return Snapshot();
     }
     private void Verify()
     {
