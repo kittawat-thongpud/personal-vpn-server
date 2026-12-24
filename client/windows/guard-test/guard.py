@@ -408,6 +408,17 @@ finally:
         finally:
             sink.close()
 positive("after",locked)
+subprocess.run([exe,"pause-checks"],check=True,timeout=150)
+require_idle()
+print("reset active session with administrator command",flush=True)
+session=str(uuid.uuid4())
+command("connect")
+wait_state(["Verifying"])
+inventory(20)
+subprocess.run([root/"PersonalVPN.exe","--reset-wfp"],check=True,timeout=35)
+wait_state(["Disconnected"])
+require_idle()
+positive("reset",locked)
 if control_failure is not None:
     raise control_failure
 print("PASS service, scoped GetAddrInfo, TCP/UDP, core loss and explicit disconnect")

@@ -117,6 +117,11 @@ internal sealed class PersonalVpnService
                     lock (gate) result = Snapshot() with { Reason = e.Message == Policy.TunnelRequired ?
                         Policy.TunnelRequired : "Request rejected" };
                 }
+#if PEREGRINE_LAB
+                // Simulate an admitted request whose acknowledgement is in flight.
+                if (request.Configuration?.Selected.Name=="Hold-pipe")
+                    await Task.Delay(PeregrineSpec.SERVICE_POLL_MS,deadline.Token);
+#endif
                 await SessionChannel.Write(pipe,result,deadline.Token);
             }
             catch (Exception) { /* Framing, EOF and timeouts never change a session. */ }
@@ -192,10 +197,29 @@ internal sealed class PersonalVpnService
         catch (Exception e) when (e is IOException or InvalidOperationException) { }
     }
 
+#if PEREGRINE_LAB
+    private bool failRelease;
+    private async Task HoldForCancellation(Settings config, string stage, CancellationToken stop)
+    {
+        if (config.Selected.Name!="Hold-"+stage) return;
+        var clock=Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds<PeregrineSpec.ADAPTER_READY_TIMEOUT_MS)
+        {
+            lock (gate) { if (paused) return; }
+            await Task.Delay(15,stop);
+        }
+        throw new TimeoutException("Fixture never received cancellation during "+stage);
+    }
+#endif
+
     private async Task Supervise(Settings config, CancellationToken stop)
     {
         try
         {
+#if PEREGRINE_LAB
+            failRelease=config.Selected.Name=="Hold-cleanup";
+            await HoldForCancellation(config,"Preparing",stop);
+#endif
             var local=LocalPaths.Read(config.AllowIpv6Dns);
             var json=PeregrinePlan.Build(config,local,out var selected,out var policyDirect).ToJsonString();
             if (Encoding.UTF8.GetByteCount(json) >= PeregrineSpec.CORE_MAX_COMMAND_BYTES) throw new InvalidDataException();
@@ -219,6 +243,9 @@ internal sealed class PersonalVpnService
                     state = paused ? "Preparing" : attempts == 0 ? "Connecting" : "Reconnecting";
                     reason = paused ? "UserCancelled" : "";
                 }
+#if PEREGRINE_LAB
+                if (attempts==0) await HoldForCancellation(config,"Connecting",stop);
+#endif
                 using var process = new Process { StartInfo = new ProcessStartInfo(CoreIntegrity.Verify("sing-box.exe")) {
                     WorkingDirectory = Path.Combine(AppContext.BaseDirectory,"cores"),
                     UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
@@ -318,7 +345,8 @@ internal sealed class PersonalVpnService
 #if PEREGRINE_LAB
                 // Widen the crash gap to exercise both address families. This
                 // delay counts against the same recovery deadline.
-                await Task.Delay(PeregrineSpec.PIPE_TIMEOUT_MS, stop);
+                if (config.Selected.Name=="Hold-Reconnecting") await HoldForCancellation(config,"Reconnecting",stop);
+                else await Task.Delay(PeregrineSpec.PIPE_TIMEOUT_MS, stop);
 #else
                 await Task.Delay(PeregrineSpec.CORE_CRASH_BACKOFF_MS, stop);
 #endif
@@ -367,6 +395,9 @@ internal sealed class PersonalVpnService
             {
                 if (settings?.CaptureMode=="TUN" || protection!=null || settings==null)
                 {
+#if PEREGRINE_LAB
+                    if (failRelease) { failRelease=false; throw new IOException("Injected teardown failure"); }
+#endif
                     // A crash after Forget finishes the authorized release at startup.
                     RuntimeSession.Forget();
                     PhysicalGuard.Clear();

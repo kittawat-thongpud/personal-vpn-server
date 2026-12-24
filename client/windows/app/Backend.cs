@@ -184,7 +184,7 @@ public sealed class Backend : IAsyncDisposable
     private CancellationTokenSource? monitor;
     private SystemProxyLease? proxy;
     private Guid session;
-    private long generation;
+    private long generation, commandRevision;
     private string? lastMode;
     private int lastPrefixes;
     private Settings? active;
@@ -240,7 +240,9 @@ public sealed class Backend : IAsyncDisposable
             try
             {
                 await Task.Delay(PeregrineSpec.NOTIFICATION_INTERVAL_MS,token);
+                long before=Interlocked.Read(ref commandRevision);
                 var reply=await SessionChannel.Call(new("status",id),token);
+                if (before!=Interlocked.Read(ref commandRevision)) continue;
                 if (token.IsCancellationRequested || session!=id) break;
                 if (reply.Session!=id) throw new IOException("Lost service session");
                 Observe(reply);
@@ -347,11 +349,26 @@ public sealed class Backend : IAsyncDisposable
         }
         finally { await StopAsync(); }
     }
+    public async Task RetryAsync()
+    {
+        await lifecycle.WaitAsync();
+        try
+        {
+            if (!Running || State!="Paused") return;
+            var reply=await SessionChannel.Call(new("retry",session),CancellationToken.None);
+            if (reply.Session!=session || reply.Reason=="Request rejected")
+                throw new InvalidOperationException("The protected session could not resume.");
+            Interlocked.Increment(ref commandRevision);
+            Observe(reply);
+        }
+        finally { lifecycle.Release(); }
+    }
     public Task CancelAsync() => End(false);
     public Task StopAsync() => End(true);
     private async Task End(bool disconnect)
     {
-        await lifecycle.WaitAsync();
+        using var limit=new CancellationTokenSource(disconnect ? PeregrineSpec.ADAPTER_READY_TIMEOUT_MS : PeregrineSpec.CANCEL_LIMIT_MS);
+        await lifecycle.WaitAsync(limit.Token);
         try
         {
             if (!Running) return;
@@ -360,14 +377,19 @@ public sealed class Backend : IAsyncDisposable
                 proxy?.Dispose(); proxy=null;
                 monitor?.Cancel();
             }
-            using var limit=new CancellationTokenSource(disconnect ? PeregrineSpec.ADAPTER_READY_TIMEOUT_MS : PeregrineSpec.CANCEL_LIMIT_MS);
+
             var reply=await SessionChannel.Call(new(disconnect?"disconnect":"cancel",session),limit.Token);
             while (reply.State=="Disconnecting" || (!disconnect && reply.State=="Preparing"))
             {
                 await Task.Delay(50,limit.Token);
                 reply=await SessionChannel.Call(new("status",session),limit.Token);
             }
-            if (!disconnect && reply.State=="Paused") { Observe(reply); return; }
+            if (!disconnect && reply.State=="Paused" && reply.Session==session)
+            {
+                Interlocked.Increment(ref commandRevision);
+                Observe(reply);
+                return;
+            }
             if (disconnect && reply.State=="Disconnected")
             {
                 session=Guid.Empty; active=null; generation=0;

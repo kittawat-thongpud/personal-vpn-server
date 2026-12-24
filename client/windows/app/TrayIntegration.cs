@@ -57,6 +57,14 @@ public sealed partial class MainWindow
     private ConnectionAction PrimaryConnectionAction() =>
         ConnectionActions.Current(backend.State, backend.Running, connectBusy, stopBusy, dirty);
 
+    private async Task ReleaseProtection()
+    {
+        if (previewOnly || quitInProgress || stopBusy || connectBusy || !backend.Running) return;
+        stopBusy=true;
+        try { Refresh(); await backend.StopAsync(); }
+        finally { stopBusy=false; Refresh(); }
+    }
+
     private async Task ToggleConnection()
     {
         if (quitInProgress || previewOnly) return;
@@ -73,6 +81,10 @@ public sealed partial class MainWindow
                     if (pause) await backend.CancelAsync(); else await backend.StopAsync();
                 }
                 finally { stopBusy = false; Refresh(); }
+                break;
+            case ConnectionAction.Retry:
+                await backend.RetryAsync();
+                Refresh();
                 break;
             case ConnectionAction.Connect:
             case ConnectionAction.Apply:
@@ -91,6 +103,7 @@ public sealed partial class MainWindow
         if (command == "hide") { HideToTray(); return; }
         if (command == "clear-logs") { ClearSessionLogs(); return; }
         if (command == "copy-exit") { if (backend.ExitIp != "—") Clipboard.SetText(backend.ExitIp); return; }
+        if (command=="release" && backend.State=="Paused") { await ReleaseProtection(); return; }
         if (command == "connect") { await ToggleConnection(); return; }
         if (command == "reconnect")
         {

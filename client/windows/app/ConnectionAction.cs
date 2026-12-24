@@ -1,6 +1,6 @@
 namespace PersonalVpn;
 
-internal enum ConnectionAction { Connect, Cancel, Disconnect, Apply, ReclaimProxy, Stopping }
+internal enum ConnectionAction { Connect, Retry, Cancel, Disconnect, Apply, ReclaimProxy, Stopping }
 
 internal static class ConnectionActions
 {
@@ -10,7 +10,7 @@ internal static class ConnectionActions
         if (starting || (running && status is ("Preparing" or "WaitingForNetwork" or "WaitingForInternet" or "Connecting" or "Verifying" or "Reconnecting" or "Waiting for network" or "Degraded")))
             return ConnectionAction.Cancel;
         if (!running) return ConnectionAction.Connect;
-        if (status == "Paused") return ConnectionAction.Connect;
+        if (status == "Paused") return ConnectionAction.Retry;
         if (dirty) return ConnectionAction.Apply;
         return status == "Proxy conflict" ? ConnectionAction.ReclaimProxy : ConnectionAction.Disconnect;
     }

@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly bool previewOnly;
     private (ConnectionAction Action, string State)? previewConnection;
     private TextBlock? status, detail, exit, captureDetail;
+    private Button? releaseProtection;
     private Button? connect;
     private TextBox? logText;
     private string lastLogText = "";
@@ -196,7 +197,7 @@ public sealed partial class MainWindow : Window
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
         CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles,settings.Protocol);
         proxyChoice = tunChoice = null;
-        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; logText = null; lastLogText = "";
+        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Backend logs", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
         homeNav.Background = Color(target is "Home" or "Profiles" ? "#244C68" : "#18263A"); settingsNav.Background = Color(target is not ("Home" or "Profiles") ? "#244C68" : "#18263A");
         uploadRate = downloadRate = uploadTotal = downloadTotal = trafficStatus = null; trafficChart = null;
@@ -300,7 +301,17 @@ public sealed partial class MainWindow : Window
         }
         if (detail != null) detail.Text = backend.Detail;
         if (status != null) status.ToolTip = backend.Detail;
-        if (exit != null) exit.Text = "Exit IP: " + backend.ExitIp;
+        bool paused=state=="Paused";
+        if (exit != null)
+        {
+            exit.Text = "Exit IP: " + backend.ExitIp;
+            exit.Visibility=paused ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (releaseProtection != null)
+        {
+            releaseProtection.Visibility=paused ? Visibility.Visible : Visibility.Collapsed;
+            releaseProtection.IsEnabled=!stopBusy && !connectBusy;
+        }
         if (captureDetail != null) captureDetail.Text = backend.CaptureStatus;
         if (uploadRate != null)
         {

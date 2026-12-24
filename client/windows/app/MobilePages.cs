@@ -78,6 +78,12 @@ public sealed partial class MainWindow
         }
         detail = Text(backend.Detail, 11 * homeTextScale, "#9BAECD"); detail.Visibility = compact && !enlarged ? Visibility.Collapsed : Visibility.Visible; detail.TextAlignment = TextAlignment.Center; Put(center, detail, 2);
         exit = Text("Exit IP: —", 13, "#59DCB8"); if (compact) exit.Margin = new Thickness(0,2,0,2); exit.TextAlignment = TextAlignment.Center; Put(center, exit, 3);
+        releaseProtection=AsyncAction("Disconnect",ReleaseProtection);
+        releaseProtection.Name="ReleaseProtection";
+        releaseProtection.ToolTip="Disconnect and remove the retained network protection.";
+        releaseProtection.Visibility=Visibility.Collapsed;
+        releaseProtection.HorizontalAlignment=HorizontalAlignment.Center;
+        Put(center,releaseProtection,3);
         draftNotice = Text("", 11 * homeTextScale, "#F1C77A"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.TextAlignment = TextAlignment.Center; Put(center, draftNotice, 4); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);

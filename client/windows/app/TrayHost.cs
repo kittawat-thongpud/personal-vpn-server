@@ -77,7 +77,9 @@ public sealed class TrayHost : IDisposable
         var primary = ConnectionActions.Current(s.Status, s.Running, s.Busy, s.Stopping, s.Dirty);
         bool pending = primary is ConnectionAction.Cancel or ConnectionAction.Stopping;
         menu.Items.Add(Item("connect", ConnectionActions.Label(primary), ConnectionActions.Enabled(primary, s.Profiles.Count > 0)));
-        menu.Items.Add(Item("reconnect", "Reconnect", s.Running && !pending));
+        if (s.Status=="Paused" && s.Running)
+            menu.Items.Add(Item("release","Disconnect",!pending));
+        else menu.Items.Add(Item("reconnect", "Reconnect", s.Running && !pending));
         var servers = new Forms.ToolStripMenuItem("Server profiles") { Enabled = !pending };
         foreach (var profile in s.Profiles) servers.DropDownItems.Add(Item("profile:" + profile.Id, profile.Name.Replace("&", "&&"), !pending, profile.Selected));
         servers.DropDownItems.Add(new Forms.ToolStripSeparator()); servers.DropDownItems.Add(Item("profiles", "Manage / import profiles…")); menu.Items.Add(servers);

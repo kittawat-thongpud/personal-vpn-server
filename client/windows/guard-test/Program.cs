@@ -21,6 +21,12 @@ if (args is ["standard-owner"] or ["foreign-owner"])
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
     return;
 }
+if (args is ["pause-checks"])
+{
+    try { await PauseChecks.Run(); }
+    catch (Exception e) { Console.Error.WriteLine(e); Environment.ExitCode=1; }
+    return;
+}
 if (args is ["paths"])
 {
     PathChecks.Run();

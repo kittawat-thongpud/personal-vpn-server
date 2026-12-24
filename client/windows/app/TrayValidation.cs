@@ -50,6 +50,8 @@ public static class TrayValidation
         Assert(menu["connect"].Enabled && menu["connect"].Text == "Cancel" && !menu["reconnect"].Enabled && menu["exit"].Enabled, "Pending tray must offer Cancel before Apply and prevent duplicate connects.");
         state = state with { Busy = false, Status = "Reconnecting" }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);
         Assert(menu["connect"].Enabled && menu["connect"].Text == "Cancel", "Automatic recovery must also be cancellable.");
+        state = state with { Status = "Paused" }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);
+        Assert(menu["connect"].Text=="Retry" && menu["release"].Text=="Disconnect" && !menu.ContainsKey("reconnect"),"Paused must distinguish resume from releasing protection.");
         state = state with { Stopping = true }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);
         Assert(!menu["connect"].Enabled && menu["connect"].Text == "Stopping…", "Stop must block repeated actions during cleanup.");
         state = state with { Stopping = false, Status = "Connected", HasReality = false }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);

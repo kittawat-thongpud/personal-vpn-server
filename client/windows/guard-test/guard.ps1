@@ -54,8 +54,17 @@ try {
             }
             if ($complete) {
                 & "$PSScriptRoot/owner.ps1" -OutDir $out
+                $service.Dispose()
+                $removed = Start-Process -FilePath $path -ArgumentList '--uninstall-adapter' -WindowStyle Hidden -PassThru -Wait
+                if ($removed.ExitCode -ne 0) { throw 'Service uninstallation failed' }
+                if (Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'") { throw 'Service registration remains' }
+                $inventory = & "$out/guard-test.exe" inventory
+                if ($LASTEXITCODE -ne 0 -or $inventory -ne '0') { throw 'Runtime locks remained after uninstall' }
+                Write-Host "Verified uninstall, service registration absent and no owned WFP objects"
+            } else {
+                # Best-effort disposal follows a failed test on this disposable VM only.
+                Remove-Service -Name PersonalVpnService
             }
-            Remove-Service -Name PersonalVpnService
         }
     } finally {
         if (Test-Path "$out/scm-trace.txt") { Get-Content "$out/scm-trace.txt" }
