@@ -9,6 +9,9 @@ internal data class PhysicalNetwork(val network: Network, val capabilities: Netw
 internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null) {
     fun signal(failed:Boolean=false):Underlay {
         val item=physical ?: return Underlay.NoLink
+        if(BuildConfig.DEBUG && Repository.instrumentedDiagnostics) {
+            Repository.instrumentedUnderlay?.let { if(it!=Underlay.Offline || failed) return it }
+        }
         val caps=item.capabilities
         return when {
             item.choice.suspended -> Underlay.NoLink

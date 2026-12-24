@@ -581,8 +581,13 @@ class TunnelService : VpnService() {
                     // Preserve the existing two-round tolerance. Once that
                     // threshold rejects this path, try an eligible alternative
                     // immediately instead of restarting on the same interface.
-                    selectUnderlay(failedEpoch = epoch)
-                    checkEpoch(epoch)
+                    // A retry can consume a new physical path. Never let
+                    // selecting it re-arm a paused or exhausted budget.
+                    if(decision.state==VpnState.Reconnecting) {
+                        Repository.log("INFO","recovery.attempt","attempt="+decision.retry+" generation="+epoch.generation)
+                        selectUnderlay(failedEpoch = epoch)
+                        checkEpoch(epoch)
+                    }
                     throw RetryHealth(decision,lastFailure)
                 }
                 synchronized(control) {

@@ -620,6 +620,7 @@ class TunnelInstrumentedTest {
                 device.executeShellCommand("svc data disable")
                 waitFor("Physical network loss", 25) { Repository.state.value.status == "Waiting for network" }
                 assertEquals("Capture must remain during upstream loss", firstName, captureName())
+                println("F1 both radios down, WaitingForNetwork, TUN retained")
                 val cellularStarted = android.os.SystemClock.elapsedRealtime()
                 device.executeShellCommand("svc data enable")
                 waitFor("Automatic recovery after physical network restoration") { verifiedGeneration("cellular") != null && Repository.state.value.detail == protocol }
@@ -683,6 +684,80 @@ class TunnelInstrumentedTest {
             assertEquals(0L, Repository.state.value.downloadRate)
         }
     }
+    @Test fun recoveryLiveMatrix() {
+        val old=Repository.config.value
+        val hy=fixture().getJSONObject("hysteria")
+        val p=Profile(name="Recovery fixture",hysteria=hy.toString())
+        val config=Config(listOf(p),p.id)
+        fun start(profile:Config=config) {
+            Repository.clearLogs()
+            Repository.save(profile)
+            TunnelService.command(context,TunnelService.CONNECT)
+        }
+        fun stop() {
+            TunnelService.command(context,TunnelService.DISCONNECT)
+            waitFor("Matrix teardown",20) { stoppedCompletely() }
+            Repository.instrumentedUnderlay=null
+            Repository.instrumentedHealthFailure=0
+        }
+        try {
+            // Feed the production monitor OS observations in isolation. A
+            // second test also removes both real emulator radios for F1.
+            for((signal,expected) in listOf(Underlay.Offline to "WaitingForInternet", Underlay.Portal to "CaptivePortal")) {
+                Repository.instrumentedUnderlay=signal
+                Repository.instrumentedHealthFailure=2
+                start()
+                waitFor("F2/F3 "+expected,25) { Repository.state.value.status==expected }
+                assertTrue(Repository.logs.value.none { it.code=="state.degraded" || it.code=="backend.retry" })
+                assertNotNull(captureName())
+                println("F2/F3 emulator "+expected+" with no degradation or retry")
+                stop()
+            }
+            // Send a real Hysteria handshake to the fixture with a bad pin.
+            val rejected=p.copy(hysteria=JSONObject(p.hysteria!!).put("pin","ab".repeat(32)).toString())
+            start(config.copy(profiles=listOf(rejected)))
+            waitFor("F5 pin rejection",25) { Repository.state.value.status=="ActionRequired" }
+            assertTrue(Repository.logs.value.any { it.code=="backend.action_required" && it.detail.contains("certificate_pin") })
+            assertTrue(Repository.logs.value.none { it.code=="backend.retry" })
+            println("F5 real pin rejection with capture retained and no retry")
+            stop()
+            start()
+            waitFor("F6 initial session",30) { Repository.state.value.status=="Connected" }
+            val initial=captureName()
+            assertNotNull(initial)
+            val last=Repository.logs.value.last().sequence
+            Repository.instrumentedHealthFailure=2
+            val begin=android.os.SystemClock.elapsedRealtime()
+            while(android.os.SystemClock.elapsedRealtime()-begin < PeregrineSpec.PASSIVE_VETO_WINDOW_MS+3500L) {
+                assertTrue("F6 companion UID still receives actual traffic",probe())
+                Thread.sleep(1600)
+                assertEquals("Connected",Repository.state.value.status)
+            }
+            assertTrue("No active probes in the veto window",Repository.logs.value.none {
+                it.sequence>last && it.code in setOf("health.trace","health.target_failed","core.stopped")
+            })
+            println("F6 authenticated RX suppressed unhealthy echo checks")
+            waitFor("F4 after RX stopped",50) { Repository.state.value.status=="Degraded" }
+            waitFor("F4 bounded retry pause",115) { Repository.state.value.status=="Paused" }
+            val history=Repository.logs.value.filter { it.sequence>last }
+            assertEquals(1,history.count { it.code=="health.degraded" })
+            val attempts=history.filter { it.code=="recovery.attempt" }.map { it.detail.substringAfter("attempt=").substringBefore(" ").toInt() }
+            assertEquals(listOf(1,2,3,4,5),attempts)
+            assertEquals(initial,captureName())
+            val checkpoint=Repository.logs.value.last().sequence
+            Thread.sleep(3500)
+            assertEquals("Paused",Repository.state.value.status)
+            assertFalse(Repository.logs.value.any { it.sequence>checkpoint && it.code in setOf("backend.retry","health.trace","core.started") })
+            println("F4 one soft round, five retries, no probes after pause")
+            stop()
+        } finally {
+            Repository.instrumentedUnderlay=null
+            Repository.instrumentedHealthFailure=0
+            if(Repository.state.value.active) stop()
+            Repository.save(old)
+        }
+    }
+
     @Test fun encryptedStorageAndNativePinConfiguration() {
         val store = SecureStore(context)
         val original = Repository.config.value
