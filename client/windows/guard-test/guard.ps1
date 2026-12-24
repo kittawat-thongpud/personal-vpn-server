@@ -33,7 +33,7 @@ try {
     if ($resolver.State -ne 'Running' -or !$resolver.ProcessId) { throw 'DNS client service required' }
     Write-Host "Dnscache PID=$($resolver.ProcessId)"
     $registry = Get-Content "$PSScriptRoot/../../../spec/runtime_registry.json" -Raw | ConvertFrom-Json
-    python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms
+    python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms $registry.cancel_limit_ms
     if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
 } finally {
     try {

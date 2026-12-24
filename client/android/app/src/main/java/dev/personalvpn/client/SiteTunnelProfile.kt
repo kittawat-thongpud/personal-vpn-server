@@ -41,6 +41,7 @@ internal object SiteTunnelProfile {
         requireFields(root, "format", "version", "mode", "rules")
         require(root.opt("format") == FORMAT && root.opt("version") == 1) { "Choose a supported Personal VPN Site Tunnel JSON file." }
         val mode = readAction(root, "mode")
+        require(mode != Action.TunnelOnly) { "TunnelOnly requires an explicit rule." }
         val entries = root.opt("rules") as? JSONArray ?: throw IllegalArgumentException("The file must contain a list of site groups.")
         require(entries.length() <= SiteTargets.LIMIT) { "Use at most 500 site groups." }
         val rules = (0 until entries.length()).map { index ->

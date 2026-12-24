@@ -292,13 +292,26 @@ try:
     restart=hard_kill(restart)
     direct("recovered")
     positive("servicecontrol.via")
+    cancelled=time.perf_counter()
     print(command("cancel"),flush=True)
     paused = wait_state(["Paused"])
+    duration=(time.perf_counter()-cancelled)*1000
+    print("acknowledged pause ms",duration,flush=True)
+    if duration>=int(sys.argv[6]):
+        raise RuntimeError("Cancel missed its deadline")
     if paused["Locks"]!=1 or paused["Generation"]!=restart["Generation"]:
         raise RuntimeError("Cancel released protection")
     direct("pause")
     transfer()
     positive("pausedcontrol.via")
+    command("retry")
+    resumed=wait_state(["Verifying"])
+    if resumed["CorePid"]!=paused["CorePid"] or resumed["Generation"]!=paused["Generation"] or resumed["Locks"]!=1:
+        raise RuntimeError("Retry lost its protected generation")
+    transfer()
+    command("cancel")
+    wait_state(["Paused"])
+    transfer()
     sink.check(False)
     if any(name in {"before","miss","crash","restart","servicecrash","recovered","pause"} for name,_ in observed[guard_offset:]):
         raise RuntimeError("Delayed brokered DNS query escaped during containment")

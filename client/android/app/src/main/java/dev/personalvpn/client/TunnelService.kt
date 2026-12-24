@@ -25,6 +25,7 @@ import java.net.NetworkInterface
 class TunnelService : VpnService() {
     companion object {
         const val CONNECT = "dev.personalvpn.CONNECT"
+        const val CANCEL = "dev.personalvpn.CANCEL"
         const val DISCONNECT = "dev.personalvpn.DISCONNECT"
         const val RECONNECT = "dev.personalvpn.RECONNECT"
         fun command(context: android.content.Context, action: String) { ContextCompat.startForegroundService(context, Intent(context, TunnelService::class.java).setAction(action)) }
@@ -41,6 +42,8 @@ class TunnelService : VpnService() {
     @Volatile private var tun: ParcelFileDescriptor? = null
     @Volatile private var appRulesEnabled = false
     @Volatile private var ownerNotices = OwnerNotices()
+    @Volatile private var pauseRequested = false
+    @Volatile private var activeConfig: Config? = null
     @Volatile private var desired = false
     @Volatile private var destroyed = false
     private val commandGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -75,6 +78,14 @@ class TunnelService : VpnService() {
             stopTunnel("user",startId)
             return if(isAlwaysOn)START_STICKY else START_NOT_STICKY
         }
+        if (intent?.action == CANCEL) {
+            if (!desired) {
+                if (tun == null) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            if (Repository.state.value.busy && !pauseRequested) pauseTunnel()
+            return START_STICKY
+        }
         // Sticky starts and ordinary Connect may also recover a completed worker.
         if (desired && worker?.isActive == true && intent?.action != RECONNECT && Repository.state.value.status != "Error") return START_STICKY
         if (!desired && tun == null) {
@@ -82,16 +93,26 @@ class TunnelService : VpnService() {
             mutateState { it.copy(exitIp = "—", appliedConfig = "", uploadRate = 0, downloadRate = 0, uploaded = 0, downloaded = 0, history = emptyList()) }
         }
         val command=commandGeneration.incrementAndGet()
-        desired = true; cancelPending(); worker?.cancel()
+        val config = Repository.config.value
+        activeConfig = config
+        desired = true; pauseRequested = false; cancelPending(); worker?.cancel()
         synchronized(control) { underlaySelector.reset(); selectionLogKey = ""; networkRecoveryStarted = 0L }
         update("Connecting",true,true,"Preparing VPN connection")
         worker = scope.launch { lifecycle.withLock {
             if(command!=commandGeneration.get() || !ownsSession || !desired) return@withLock
-            val config = Repository.config.value
             appRulesEnabled = config.apps.mode != Action.Disabled
             ownerNotices = OwnerNotices()
             while (currentCoroutineContext().isActive && desired && !destroyed) { try {
                 try { EngineConfig.validate(config) } catch (_: Exception) { throw SessionBlocked("configuration") }
+                if (core != null && Repository.state.value.appliedConfig != config.fingerprint()) closeCore()
+                try { prepareCapture(config) }
+                catch (error: Exception) {
+                    Repository.log("ERROR","capture.prepare_failed",error.javaClass.simpleName)
+                    update("ActionRequired", tun!=null, false,"Could not apply capture policy. Check VPN permission.")
+                    awaitCancellation()
+                }
+                currentCoroutineContext().ensureActive()
+                if (core?.setPaused(false) == false) closeCore()
                 superviseRecovery({ desired && !destroyed && ownsSession && command == commandGeneration.get() }, { runSession(config, command) }, { attempt, error ->
                     Repository.log("ERROR", "worker.restarting", "Attempt $attempt; reason=${Repository.cause(error)}; capture retained.")
                     update("Reconnecting", true, true, "Recovery worker restarting")
@@ -108,11 +129,42 @@ class TunnelService : VpnService() {
                 Repository.log("WARN", "backend.authentication_wait", "${blocked.category}; retry in 30s or after a network change; capture retained.")
                 update("Error", tun != null, false, "${blocked.category}: check profile/clock; retry in 30s or after network change.")
                 awaitNetworkChange(wake, 30000) { networkEpoch.generation != failedGeneration }
-            } finally { withContext(NonCancellable) { closeCore() } }
+            } finally { withContext(NonCancellable) { if (!pauseRequested) closeCore() } }
             }
         } }
         if (ticker?.isActive != true) ticker = scope.launch { streamTraffic() }
         return START_STICKY
+    }
+    private fun pauseTunnel() {
+        val config = activeConfig ?: return
+        val command = commandGeneration.incrementAndGet()
+        pauseRequested = true
+        cancelPending()
+        worker?.cancel()
+        worker=scope.launch { lifecycle.withLock {
+            if (command != commandGeneration.get() || !ownsSession || !desired) return@withLock
+            try {
+                if (core == null) {
+                    EngineConfig.validate(config)
+                    appRulesEnabled = config.apps.mode != Action.Disabled
+                    if (tun == null) prepareCapture(config)
+                    val host = config.selectedProfile().endpoint(config.protocol)
+                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null)
+                    core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
+                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol) }
+                }
+                check(tun != null && core?.setPaused(true)==true)
+                currentCoroutineContext().ensureActive()
+                if (command==commandGeneration.get() && ownsSession && pauseRequested) {
+                    update("Paused",true,false,"Protection retained. Retry or disconnect.")
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                closeCore()
+                Repository.log("ERROR","pause.failed",failure.javaClass.simpleName)
+                if (command==commandGeneration.get()) update("ActionRequired",tun!=null,false,"Pause unavailable. Check VPN settings.")
+            }
+        } }
     }
     private fun stopTunnel(source: String,startId: Int? = null, revoked: Boolean = false) {
         if (isAlwaysOn && !revoked) {
@@ -121,7 +173,7 @@ class TunnelService : VpnService() {
         }
         if(!desired && Repository.state.value.status=="Disconnecting")return
         val command=commandGeneration.incrementAndGet()
-        desired=false
+        desired=false; pauseRequested=false
         update("Disconnecting",true,true,"Stopping VPN and releasing capture")
         Repository.log("INFO","backend.stop_requested","source=$source; cancelling pending connection work")
         cancelPending();worker?.cancel()
@@ -135,6 +187,11 @@ class TunnelService : VpnService() {
                     Repository.log("ERROR", "backend.stop_cleanup_failed", "reason=${Repository.cause(error)}; capture release attempted.")
                 }
                 if(command==commandGeneration.get() && !desired) {
+                    if (cleanupFailed) {
+                        update("ActionRequired",true,false,"Cleanup incomplete. Retry Disconnect.")
+                        return@withContext
+                    }
+                    activeConfig = null
                     update("Disconnected",false,false)
                     Repository.log(if (cleanupFailed) "WARN" else "INFO", "backend.stopped",
                         if (cleanupFailed) "Stop completed with cleanup errors; foreground service stopping. Inspect cleanup events."
@@ -179,7 +236,7 @@ class TunnelService : VpnService() {
     private suspend fun runSession(config: Config, command: Long) {
         var attempt = 0
         var previousGeneration = -1L
-        var appliedPath: String? = null
+        var appliedPath: String? = if (core != null) networkEpoch.physical?.choice?.path else null
         try {
             while (currentCoroutineContext().isActive && desired) {
                 val epoch = networkEpoch
@@ -258,7 +315,7 @@ class TunnelService : VpnService() {
                         "generation=${latest.generation}; previous_generation=${epoch.generation}; reason=$wakeReason; elapsed_ms=${SystemClock.elapsedRealtime() - retryStarted}; stage=$phase.")
                 }
             }
-        } finally { withContext(NonCancellable) { closeCore() } }
+        } finally { withContext(NonCancellable) { if (!pauseRequested) closeCore() } }
     }
     private data class HealthTarget(val label: String, val address: String)
     private fun healthTargets(): List<HealthTarget> = if (Repository.instrumentedCertificate != null) listOf(
@@ -431,7 +488,7 @@ class TunnelService : VpnService() {
         }
     }
     @Synchronized private fun closeCapture() {
-        val previous = tun; tun = null
+        val previous = tun; tun = null; previouslyExcluded = emptyMap(); bypassHistory = emptyMap()
         val started = SystemClock.elapsedRealtime()
         val released = runCatching { previous?.close() }.onFailure { Repository.log("WARN", "capture.close_failed", it.javaClass.simpleName) }
         if (ownsSession) runCatching { setUnderlyingNetworks(null) }
@@ -464,16 +521,65 @@ class TunnelService : VpnService() {
             lastUp = maxOf(lastUp, up); lastDown = maxOf(lastDown, down); lastTime = now
         }
     }
-    @Synchronized private fun openTun(mtu: Int): Int {
-        tun?.let { return it.fd }
-        val epoch = networkEpoch
-        val builder = Builder().setSession("Personal VPN").setMtu(mtu).addAddress("172.29.255.1", 30).addAddress("fd66:706e:1::1", 126).addRoute("0.0.0.0", 0).addRoute("::", 0).addDnsServer("172.29.255.2").setBlocking(false).setMetered(false)
+    private var previouslyExcluded = emptyMap<String,Int?>()
+    private var bypassHistory = emptyMap<String,BypassMode>()
+    private var captureRevision = 0L
+
+    @Suppress("DEPRECATION")
+    private fun choices(config: Config) = AutomaticBypass.plan(config, isLockdownEnabled) { name ->
+        runCatching {
+            val info = packageManager.getApplicationInfo(name, 0)
+            val uid = info.uid
+            val packages = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+            AppOwnership.resolve(uid, packages)
+        }.getOrNull()
+    }
+
+    private fun buildCapture(mtu: Int, epoch: NetworkEpoch, outside: Set<String>): ParcelFileDescriptor {
+        val builder = Builder().setSession("Personal VPN").setMtu(mtu)
+            .addAddress("172.29.255.1", 30).addAddress("fd66:706e:1::1", 126)
+            .addRoute("0.0.0.0", 0).addRoute("::", 0).addDnsServer("172.29.255.2")
+            .setBlocking(false).setMetered(false)
         builder.setUnderlyingNetworks(epoch.physical?.let { arrayOf(it.network) } ?: emptyArray())
         builder.setConfigureIntent(android.app.PendingIntent.getActivity(this, 10, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
-        tun = builder.establish() ?: error("Android VPN consent was revoked")
-        applyUnderlying(networkEpoch)
-        Repository.log("INFO", "capture.established", "IPv4 and IPv6 capture; all app rules run inside the core.")
-        return tun!!.fd
+        for (name in outside) builder.addDisallowedApplication(name)
+        return builder.establish() ?: error("Android VPN consent was revoked")
+    }
+
+    @Synchronized private fun prepareCapture(config: Config) {
+        val plan = choices(config)
+        var outside = plan.filter { it.mode==BypassMode.os_excluded }.associate { it.target to it.uid }
+        val old = tun
+        if (old == null || outside != previouslyExcluded) {
+            val next = try {
+                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, outside.keys)
+            } catch (error: Exception) {
+                if (outside.isEmpty()) throw error
+                Repository.log("WARN","capture.exclusion_failed","Falling back to full capture")
+                outside = emptyMap()
+                buildCapture(PeregrineSpec.ANDROID_MTU, networkEpoch, emptySet())
+            }
+            // establish switches the OS to the replacement before the old FD
+            // is closed. A failed builder never commits the pending generation.
+            tun = next
+            previouslyExcluded = outside
+            applyUnderlying(networkEpoch)
+            runCatching { old?.close() }.onFailure { Repository.log("WARN","capture.retire_failed",it.javaClass.simpleName) }
+            Repository.log("INFO","capture.established","IPv4 and IPv6 capture, excluded=${outside.size}")
+        }
+        captureRevision++
+        val effective = plan.associate { it.target to if (it.target in outside) BypassMode.os_excluded else BypassMode.policy_direct }
+        for ((index,row) in plan.withIndex()) {
+            val current=effective.getValue(row.target)
+            val reason=if (current!=row.mode) "establish_failed" else row.reason
+            Repository.log("INFO","policy.bypass","rule=${index+1} bypass_mode=$current previous=${bypassHistory[row.target] ?: "none"} reason=$reason generation=$captureRevision")
+        }
+        bypassHistory=effective
+    }
+
+    @Synchronized private fun openTun(mtu: Int): Int {
+        check(mtu == PeregrineSpec.ANDROID_MTU)
+        return checkNotNull(tun) { "Capture must precede the core" }.fd
     }
     private fun protectSocket(fd: Int) {
         check(super.protect(fd)) { "Socket protection failed" }

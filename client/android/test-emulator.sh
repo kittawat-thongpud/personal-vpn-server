@@ -63,6 +63,7 @@ adb shell svc power stayon true
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
+baseline_version=
 case "${CLIENT_VERSION:-}" in
   0.9.7)
     baseline_version=0.9.6

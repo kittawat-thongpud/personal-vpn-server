@@ -7,7 +7,7 @@ import java.net.URLDecoder
 import java.util.Base64
 import java.util.UUID
 
-enum class Action { Tunnel, Bypass, Block, Disabled }
+enum class Action { Tunnel, Bypass, Block, Disabled, TunnelOnly }
 data class Rule(val target: String, val action: Action, val kind: String = "Domain", val name: String = "") {
     val displayName: String get()=name.ifBlank { target }
     fun json() = JSONObject().put("target", target).put("action", action.name).put("kind", kind).put("name",name)
@@ -35,11 +35,11 @@ data class Profile(val id: String = UUID.randomUUID().toString(), val name: Stri
     fun endpoint(protocol: String): String = if (protocol == "REALITY") JSONObject(reality!!).getString("server") else JSONObject(hysteria!!).getString("server")
     companion object { fun parse(o: JSONObject) = Profile(o.getString("id"), o.getString("name"), o.optString("country", "JP"), o.optString("reality").takeIf { it.isNotBlank() && it != "null" }, o.optString("hysteria").takeIf { it.isNotBlank() && it != "null" }) }
 }
-data class Config(val profiles: List<Profile> = emptyList(), val selected: String? = null, val protocol: String = "Hysteria 2", val apps: Policy = Policy(), val sites: Policy = Policy(Action.Tunnel), val ipv6Dns: Boolean = false) {
+data class Config(val profiles: List<Profile> = emptyList(), val selected: String? = null, val protocol: String = "Hysteria 2", val apps: Policy = Policy(), val sites: Policy = Policy(Action.Tunnel), val ipv6Dns: Boolean = false, val dnsShield: Boolean = false) {
     fun fingerprint(): String = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(json().toString().toByteArray(Charsets.UTF_8)))
     fun selectedProfile() = profiles.find { it.id == selected } ?: error("Import and select a server profile first.")
-    fun json() = JSONObject().put("profiles", JSONArray(profiles.map { it.json() })).put("selected", selected).put("protocol", protocol).put("apps", apps.json()).put("sites", sites.json()).put("ipv6Dns", ipv6Dns)
-    companion object { fun parse(text: String): Config { val o = JSONObject(text); return Config(o.optJSONArray("profiles").objects().map(Profile::parse), o.optString("selected").takeIf { it.isNotBlank() && it != "null" }, o.optString("protocol", "Hysteria 2"), Policy.parse(o.optJSONObject("apps")), Policy.parse(o.optJSONObject("sites")), o.optBoolean("ipv6Dns")) } }
+    fun json() = JSONObject().put("profiles", JSONArray(profiles.map { it.json() })).put("selected", selected).put("protocol", protocol).put("apps", apps.json()).put("sites", sites.json()).put("ipv6Dns", ipv6Dns).put("dnsShield",dnsShield)
+    companion object { fun parse(text: String): Config { val o = JSONObject(text); return Config(o.optJSONArray("profiles").objects().map(Profile::parse), o.optString("selected").takeIf { it.isNotBlank() && it != "null" }, o.optString("protocol", "Hysteria 2"), Policy.parse(o.optJSONObject("apps")), Policy.parse(o.optJSONObject("sites")), o.optBoolean("ipv6Dns"),o.optBoolean("dnsShield")) } }
 }
 fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
@@ -150,20 +150,46 @@ object EngineConfig {
         val rules = JSONArray().put(JSONObject().put("action", "sniff")).put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         // The app's health/control traffic cannot be overridden by user rules.
         rules.put(JSONObject().put("package_name", JSONArray().put(APP)).put("outbound", "tunnel"))
+        val apps = if (config.apps.mode == Action.Disabled) emptyList() else AppOwnership.orderedRules(config.apps.rules)
+        val sites = if (config.sites.mode == Action.Disabled) emptyList() else config.sites.rules
         if (config.apps.mode != Action.Disabled) {
             rules.put(JSONObject().put("package_name", JSONArray().put(AppOwnership.UNRESOLVED)).put("action", "reject"))
-            AppOwnership.orderedRules(config.apps.rules).forEach { rules.put(rule(it, "package_name")) }
         }
-        if (config.sites.mode != Action.Disabled) config.sites.rules.forEach { rules.put(rule(it, if (it.kind == "Domain") "domain_suffix" else "ip_cidr")) }
+        // Enforce hard denials across app and destination before exceptions.
+        // Split groups so each CIDR and each domain sorts by its own specificity.
+        val destinations = sites.flatMap { group ->
+            val split = sites.any { it.kind == group.kind && it.action != group.action }
+            val values = if (split) SiteTargets.parse(group.kind,group.target) else listOf(group.target)
+            values.map { target ->
+                val field = if (group.kind == "Domain") "domain_suffix" else "ip_cidr"
+                val score = if (!split) 0 else if (group.kind == "Domain") target.length else target.substringAfter('/', "129").toInt()
+                Triple(group.copy(target=target), field, score)
+            }
+        }.sortedByDescending { it.third }
+        val dnsRules = JSONArray()
+        for (tier in listOf(setOf(Action.Block),setOf(Action.TunnelOnly),setOf(Action.Tunnel, Action.Bypass))) {
+            apps.filter { it.action in tier }.forEach { rules.put(rule(it,"package_name")) }
+            for ((site,field,_) in destinations) {
+                if (site.action !in tier) continue
+                rules.put(rule(site,field))
+                if (field!="domain_suffix") continue
+                val entry=JSONObject().put(field, JSONArray(SiteTargets.parse(site.kind,site.target)))
+                if (site.action==Action.Block) entry.put("action","predefined").put("rcode","REFUSED")
+                else entry.put("server","remote")
+                dnsRules.put(entry)
+            }
+        }
         val fallback = if (config.apps.mode != Action.Disabled) config.apps.mode else if (config.sites.mode != Action.Disabled) config.sites.mode else Action.Tunnel
         if (fallback == Action.Block) rules.put(JSONObject().put("action", "reject"))
         val dns = JSONObject().put("servers", JSONArray().put(JSONObject().put("type", "https").put("tag", "remote").put("server", "1.1.1.1").put("path", "/dns-query").put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com")).put("detour", "tunnel"))).put("strategy", if (config.ipv6Dns) "prefer_ipv4" else "ipv4_only").put("reverse_mapping", true)
+        if (dnsRules.length()>0) dns.put("rules",dnsRules)
         if (fixtureDns) dns.put("servers", JSONArray().put(JSONObject().put("type", "udp").put("tag", "remote").put("server", "198.18.0.1").put("server_port", 15353).put("detour", "tunnel")))
         val tun = JSONObject().put("type", "tun").put("tag", "capture").put("address", JSONArray().put("172.29.255.1/30").put("fd66:706e:1::1/126")).put("mtu", PeregrineSpec.ANDROID_MTU).put("auto_route", true).put("strict_route", true).put("stack", "gvisor")
         return JSONObject().put("log", JSONObject().put("disabled", !fixtureDns).put("level", "debug")).put("dns", dns).put("inbounds", JSONArray().put(tun)).put("outbounds", JSONArray().put(outbound(config.selectedProfile(), config.protocol, resolvedServer)).put(JSONObject().put("type", "direct").put("tag", "direct"))).put("route", JSONObject().put("auto_detect_interface", true).put("rules", rules).put("final", if (fallback == Action.Bypass) "direct" else "tunnel")).toString()
     }
     private fun rule(rule: Rule, field: String) = JSONObject().put(field, if(field=="package_name") JSONArray().put(rule.target) else JSONArray(SiteTargets.parse(rule.kind,rule.target))).put("action", if (rule.action == Action.Block) "reject" else "route").also { if (rule.action != Action.Block) it.put("outbound", if (rule.action == Action.Bypass) "direct" else "tunnel") }
     fun validate(config: Config) {
+        require(config.apps.mode != Action.TunnelOnly && config.sites.mode != Action.TunnelOnly) { "TunnelOnly requires an explicit rule." }
         val profile = config.selectedProfile()
         require(config.protocol in listOf("REALITY", "Hysteria 2")) { "Select a supported VPN protocol." }
         require(if (config.protocol == "REALITY") profile.reality != null else profile.hysteria != null) { "This profile has no credentials for ${config.protocol}. Select its available protocol." }

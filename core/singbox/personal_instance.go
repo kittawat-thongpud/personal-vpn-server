@@ -19,6 +19,7 @@ import (
  "time"
  box "github.com/sagernet/sing-box"
  "github.com/sagernet/sing-box/adapter"
+ "github.com/sagernet/sing-box/option"
  "github.com/sagernet/sing-box/service/powerreport"
  tun "github.com/sagernet/sing-tun"
  "github.com/sagernet/sing/common/bufio"
@@ -33,6 +34,9 @@ type PersonalInstance struct {
 }
 
 func PersonalStart(root, config string, platform PlatformInterface) (*PersonalInstance, error) {
+ return PersonalStartMode(root,config,platform,false)
+}
+func PersonalStartMode(root, config string, platform PlatformInterface, paused bool) (*PersonalInstance, error) {
  // Deliberately do not call Setup(): it redirects stderr to an unbounded crash
  // file. Configs remain in memory and backend events are bounded by the app.
  sBasePath = root; sWorkingPath = root; sTempPath = root; sUserID = os.Getuid(); sGroupID = os.Getgid()
@@ -44,6 +48,19 @@ func PersonalStart(root, config string, platform PlatformInterface) (*PersonalIn
  }
  options, err := parseConfig(ctx, config)
  if err != nil { cancel(); return nil, err }
+ // Keep the TUN, local DNS and policy_direct path live when connection work
+ // is cancelled. No Clash API, listener or user-selectable direct fallback.
+ for i:=range options.Outbounds {
+  if options.Outbounds[i].Tag!="tunnel"{continue}
+  defaultTag:="protected-transport"
+  if paused {defaultTag="paused-reject"}
+  transport:=options.Outbounds[i]
+  transport.Tag="protected-transport"
+  options.Outbounds[i]=option.Outbound{Type:"selector",Tag:"tunnel",Options:&option.SelectorOutboundOptions{
+   Outbounds:[]string{"protected-transport","paused-reject"},Default:defaultTag,InterruptExistConnections:true}}
+  options.Outbounds=append(options.Outbounds,transport,option.Outbound{Type:"block",Tag:"paused-reject",Options:&option.StubOptions{}})
+  break
+ }
  instance, err := box.New(box.Options{Options: options, Context: ctx})
  if err != nil { cancel(); return nil, err }
  result := &PersonalInstance{box: instance, ctx: ctx, cancel: cancel}
@@ -53,6 +70,14 @@ func PersonalStart(root, config string, platform PlatformInterface) (*PersonalIn
  return result, nil
 }
 func (c *PersonalInstance) Close() { if c.cancel != nil { c.cancel() }; c.CancelPending(); c.box.Close() }
+func(c *PersonalInstance) SetPaused(paused bool) bool {
+ out,ok:=c.box.Outbound().Outbound("tunnel")
+ if !ok{return false}
+ selector,ok:=out.(interface{SelectOutbound(string)bool})
+ if !ok{return false}
+ if paused {return selector.SelectOutbound("paused-reject")}
+ return selector.SelectOutbound("protected-transport")
+}
 // Cancel only probes; capture and application transports stay owned by the core.
 func (c *PersonalInstance) CancelPending() {
  c.probeMu.Lock(); pending:=make([]context.CancelFunc,0,len(c.probes));for _,cancel:=range c.probes { pending=append(pending,cancel) };c.probeMu.Unlock()

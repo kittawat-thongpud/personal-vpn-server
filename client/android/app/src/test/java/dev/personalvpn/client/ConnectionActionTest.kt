@@ -13,6 +13,9 @@ class ConnectionActionTest {
         }
         assertEquals(ConnectionAction.Apply,connectionAction(TunnelState("Connected",active=true),true))
         assertEquals(ConnectionAction.Disconnect,connectionAction(TunnelState("Connected",active=true)))
+        assertEquals(TunnelService.CANCEL, surfaceCommand(TunnelState("Verifying",active=true,busy=true)))
+        assertEquals(TunnelService.DISCONNECT, surfaceCommand(TunnelState("Connected",active=true)))
+        assertEquals(ConnectionAction.Retry,connectionAction(TunnelState("Paused",active=true),true))
         assertEquals(ConnectionAction.Connect,connectionAction(TunnelState()))
         assertEquals(ConnectionAction.Stopping,connectionAction(TunnelState("Disconnecting",active=true,busy=true),true))
     }

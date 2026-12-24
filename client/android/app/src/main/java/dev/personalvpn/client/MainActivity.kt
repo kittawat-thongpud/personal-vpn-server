@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
         // The launcher Activity is exported; arbitrary other apps must not be
         // able to disconnect the VPN by fabricating a command Intent.
         if (intent.getStringExtra(Surfaces.CONTROL_TOKEN) != Repository.controlToken) return
-        when (intent.action) { TunnelService.CONNECT -> connect(); TunnelService.DISCONNECT -> TunnelService.command(this, TunnelService.DISCONNECT) }
+        when (intent.action) { TunnelService.CONNECT -> connect(); TunnelService.CANCEL -> TunnelService.command(this,TunnelService.CANCEL); TunnelService.DISCONNECT -> TunnelService.command(this, TunnelService.DISCONNECT) }
     }
     private fun connect() {
         try { EngineConfig.validate(Repository.config.value) } catch (e: Exception) { message = e.message ?: "Import a server profile first."; return }
@@ -219,8 +219,9 @@ class MainActivity : ComponentActivity() {
                             when (page) {
                                 "Home" -> Home(config, state, dirty, latencyResults, { target -> latency.refresh(only=target) }, { page = "Profiles" }, { protocol -> if (state.active) confirmProtocol = protocol else save(config.copy(protocol = protocol)) }, {
                                     when(connectionAction(state,dirty)) {
-                                        ConnectionAction.Cancel,ConnectionAction.Disconnect -> TunnelService.command(this@MainActivity,TunnelService.DISCONNECT)
-                                        ConnectionAction.Connect,ConnectionAction.Apply -> connect()
+                                        ConnectionAction.Cancel -> TunnelService.command(this@MainActivity,TunnelService.CANCEL)
+                                        ConnectionAction.Disconnect -> TunnelService.command(this@MainActivity,TunnelService.DISCONNECT)
+                                        ConnectionAction.Connect,ConnectionAction.Retry,ConnectionAction.Apply -> connect()
                                         ConnectionAction.Stopping -> Unit
                                     }
                                 },managedSettings={openBackgroundSetting(SettingsTarget.Vpn)})
@@ -318,7 +319,10 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics { contentDescription="Choose VPN protocol" }) { Text(config.protocol,Modifier.weight(1f));Text("⌄") }
             Text(state.status,style=MaterialTheme.typography.headlineSmall,color=when { state.status=="Connected"->MaterialTheme.colorScheme.primary;state.active->Color(0xFFAFD5FF);else->MaterialTheme.colorScheme.onSurface })
             Box(if(compact)Modifier.fillMaxWidth().height(enlargedPowerSpace())else Modifier.weight(1f).fillMaxWidth()) { PowerButton(state,dirty,connect) }
-            Text("Exit IP: ${state.exitIp}",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
+            if (state.status=="Paused") {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                TextButton(onClick={TunnelService.command(context,TunnelService.DISCONNECT)},modifier=Modifier.heightIn(min=48.dp)) { Text("Disconnect") }
+            } else Text("Exit IP: ${state.exitIp}",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
             Text(if(connectionAction(state,dirty)==ConnectionAction.Apply) "Settings changed · reconnect to apply" else state.detail.ifBlank { "Android TUN" },style=MaterialTheme.typography.labelMedium,maxLines=if (compact) Int.MAX_VALUE else 2,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(state.detail.startsWith("Always-on"))OutlinedButton(onClick=managedSettings,modifier=Modifier.heightIn(min=48.dp)) { Text("Open Android VPN settings") }
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF30465F))) {

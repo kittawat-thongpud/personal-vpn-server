@@ -30,8 +30,8 @@ object Surfaces {
         val rates = "↑ ${bytes(state.uploadRate)}/s    ↓ ${bytes(state.downloadRate)}/s"
         val detail = "$profile · $protocol\n$rates\nSent ${bytes(state.uploaded)} · Received ${bytes(state.downloaded)}"
         return Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setColor(Color.rgb(20, 198, 162)).setContentTitle("Personal VPN · ${state.status}").setContentText(rates).setStyle(Notification.BigTextStyle().bigText(detail)).setContentIntent(activity(context)).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
-            .addAction(Notification.Action.Builder(null, "Reconnect", command(context, TunnelService.RECONNECT, 1)).build())
-            .addAction(Notification.Action.Builder(null, if(state.active&&state.busy) "Cancel" else "Disconnect", command(context, TunnelService.DISCONNECT, 2)).build()).build()
+            .addAction(Notification.Action.Builder(null, if(state.status=="Paused") "Retry" else "Reconnect", command(context, TunnelService.RECONNECT, 1)).build())
+            .addAction(Notification.Action.Builder(null, if(state.active&&state.busy) "Cancel" else "Disconnect", command(context, if (connectionAction(state)==ConnectionAction.Cancel) TunnelService.CANCEL else TunnelService.DISCONNECT, 2)).build()).build()
     }
     fun rate(context: Context) { try { context.getSystemService(NotificationManager::class.java).notify(1, notification(context)) } catch (_: SecurityException) { /* Permission guidance is in the app; no event spam. */ } }
     fun refresh(context: Context) {
@@ -52,7 +52,7 @@ class VpnWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_connect, connectionAction(state).label)
             // Activity PendingIntent preserves Android's VPN-consent flow and
             // the background activity rules on Android 14.
-            views.setOnClickPendingIntent(R.id.widget_connect, Surfaces.activity(context, if (state.active) TunnelService.DISCONNECT else TunnelService.CONNECT, 3))
+            views.setOnClickPendingIntent(R.id.widget_connect, Surfaces.activity(context, surfaceCommand(state), 3))
             views.setOnClickPendingIntent(R.id.widget_title, Surfaces.activity(context))
             manager.updateAppWidget(ids, views)
         }
@@ -65,7 +65,7 @@ class VpnTile : TileService() {
     }
     override fun onClick() {
         super.onClick()
-        val action = if (Repository.state.value.active) TunnelService.DISCONNECT else TunnelService.CONNECT
+        val action = surfaceCommand(Repository.state.value)
         if (VpnService.prepare(this) == null) { TunnelService.command(this, action); onStartListening() }
         else if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(Surfaces.activity(this, action, 4))
         else launchBeforeAndroid14(action)

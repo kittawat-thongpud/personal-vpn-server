@@ -172,6 +172,20 @@ jobs:
         run: PEREGRINE_VERIFY=1 bash client/android/build-app.sh
       - name: Verify each ELF
         run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Stage isolated Android test inputs for this run
+        if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-leak-cancel')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: emulator-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/outputs/apk/debug/app-debug.apk
+            client/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            client/android/probe/build/outputs/apk/debug/probe-debug.apk
+            client/android/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk
+            client/android/app/libs/test-fixture
+            client/android/app/libs/xray-fixture
+          if-no-files-found: error
+          retention-days: 1
       - name: Collect only synthetic test results
         run: echo "$GITHUB_SHA" > client/android/app/build/test-results/testDebugUnitTest/source.sha
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -280,7 +294,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
-          python3 scripts/ci/junit.py junit PolicyTest SiteTunnelProfileTest BackgroundChecksTest
+          python3 scripts/ci/junit.py junit PolicyTest SiteTunnelProfileTest BackgroundChecksTest AutomaticBypassTest ConnectionActionTest
 
   p2-leak-cancel:
     needs: [p1-baseline, p1-android-abi]
@@ -299,6 +313,26 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
           python3 scripts/ci/junit.py junit RecoveryTest#captureIsReleasedWhenNativeTeardownThrows RecoveryTest#nativeCloseStillRunsAfterCancellationAndCounterErrors RecoveryTest#destructionWaitsForWorkerCleanupBeforeReleasingCaptureAndCancellingScope
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Fetch the matching APKs and loopback test servers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "emulator-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir client/android
+      - name: P2 Android service, TUN ownership and cancellation
+        timeout-minutes: 22
+        run: bash client/android/test-emulator.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/emulator/result.txt
+            client/android/app/build/emulator/*.png
+          if-no-files-found: error
+          retention-days: 7
 
   p3-recovery-unit:
     needs: p1-baseline

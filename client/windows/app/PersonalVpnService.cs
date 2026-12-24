@@ -24,7 +24,7 @@ internal sealed class PersonalVpnService
     private Guid session;
     private Settings? settings;
     private string state = "Disconnected", reason = "", exit = "";
-    private long generation, sent, received;
+    private long generation, sent, received, ticket;
     private int attempts, locked;
     private bool paused, ready;
     private CancellationTokenSource? lifetime;
@@ -153,23 +153,34 @@ internal sealed class PersonalVpnService
                     teardown = Task.Run(Disconnect);
                     break;
                 case "cancel":
+                    if (paused) break;
                     paused = true;
                     Checkpoint();
-                    if (settings.CaptureMode != "TUN" || protection != null) state = "Paused";
+                    state = "Preparing";
                     reason = "UserCancelled";
-                    Send("cancel");
+                    exit = "";
+                    if (ready) Send("cancel");
                     break;
                 case "retry":
                     if (state == "Verifying") break;
-                    if (!ready) throw new InvalidOperationException("Core unavailable");
-                    paused = false; attempts = 0; exit = "";
+                    if (!ready || (paused && state!="Paused")) throw new InvalidOperationException("Core unavailable");
+                    bool wasPaused=paused;
+                    paused = false; attempts = 0; exit = ""; reason="";
                     Checkpoint();
-                    state = "Verifying";
-                    Send("verify");
+                    if (wasPaused) { state="Connecting"; Send("resume"); }
+                    else Verify();
                     break;
             }
             return Snapshot();
         }
+    }
+    private void Verify()
+    {
+        state = "Verifying";
+#if !PEREGRINE_LAB
+        ticket++;
+        Send("verify");
+#endif
     }
     private void Send(string command)
     {
@@ -198,9 +209,9 @@ internal sealed class PersonalVpnService
                 lock (gate)
                 {
                     stop.ThrowIfCancellationRequested();
-                    generation++; ready = false; bypass = null;
+                    generation++; ticket=0; ready = false; bypass = null;
                     Checkpoint();
-                    state = paused ? "Paused" : attempts == 0 ? "Connecting" : "Reconnecting";
+                    state = paused ? "Preparing" : attempts == 0 ? "Connecting" : "Reconnecting";
                     reason = paused ? "UserCancelled" : "";
                 }
                 using var process = new Process { StartInfo = new ProcessStartInfo(CoreIntegrity.Verify("sing-box.exe")) {
@@ -211,6 +222,11 @@ internal sealed class PersonalVpnService
 #if PEREGRINE_LAB
                 process.StartInfo.ArgumentList.Add("--fixture-startup-diagnostics");
 #endif
+                lock (gate)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    if (paused) process.StartInfo.ArgumentList.Add("--paused");
+                }
                 if (!process.Start()) throw new InvalidOperationException();
                 job.Add(process);
                 process.ErrorDataReceived += (_,line) => {
@@ -248,15 +264,17 @@ internal sealed class PersonalVpnService
                                     ready = true;
                                     if (config.Apps.Entries.Any(e=>e.Action=="Bypass") && config.Apps.Mode!="Disabled")
                                         bypass = nameof(BypassMode.policy_direct);
-                                    if (!paused)
-                                    {
-                                        state = "Verifying";
-#if !PEREGRINE_LAB
-                                        Send("verify");
-#endif
-                                    }
+                                    if (paused) Send("cancel");
+                                    else Verify();
                                     break;
-                                case "probe" when !paused:
+                                case "paused" when paused:
+                                    state = "Paused";
+                                    reason = "UserCancelled";
+                                    break;
+                                case "resumed" when !paused:
+                                    Verify();
+                                    break;
+                                case "probe" when !paused && data.GetProperty("ticket").GetInt64()==ticket:
                                     bool valid = data.GetProperty("ok").GetBoolean();
                                     exit = valid ? data.GetProperty("exit").GetString() ?? "" : "";
                                     state = valid ? "Connected" : "Degraded";
@@ -286,7 +304,7 @@ internal sealed class PersonalVpnService
                 lock (gate)
                 {
                     if (++attempts > PeregrineSpec.RETRY_CAP) throw new InvalidOperationException("RetryExhausted");
-                    state = paused ? "Paused" : "Reconnecting";
+                    state = paused ? "Preparing" : "Reconnecting";
                     reason = "Core exited " + process.ExitCode;
                 }
 #if PEREGRINE_LAB

@@ -10,6 +10,6 @@ cd "$project"
 mkdir -p app/src/main/assets
 cp app/libs/LICENSE-sing-box.txt app/src/main/assets/LICENSE-sing-box.txt
 if [[ ${PEREGRINE_VERIFY:-} == 1 ]]; then
-    exec "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:testDebugUnitTest :app:assembleDebug
+    exec "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :probe:assembleDebug :probeAlias:assembleDebug
 fi
 "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :probe:assembleDebug :probeAlias:assembleDebug

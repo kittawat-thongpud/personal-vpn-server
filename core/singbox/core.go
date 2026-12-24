@@ -24,10 +24,13 @@ type coreInstance interface {
 }
 type Core struct { instance coreInstance; platform *mobilePlatform; mu sync.Mutex; probes sync.WaitGroup; pending map[uint64]context.CancelFunc; nextProbe uint64; closeDone chan struct{} }
 func Start(root, config string, platform Platform) (*Core,error) {
+ return StartMode(root,config,platform,false)
+}
+func StartMode(root, config string, platform Platform, paused bool) (*Core,error) {
  var p *mobilePlatform
  var adapter libbox.PlatformInterface
  if platform!=nil {p=&mobilePlatform{callback:platform};adapter=p}
- instance, err := libbox.PersonalStart(root, config, adapter)
+ instance, err := libbox.PersonalStartMode(root, config, adapter, paused)
  if err != nil { return nil,err }
  return &Core{instance:instance,platform:p,closeDone:make(chan struct{})},nil
 }
@@ -62,6 +65,14 @@ func (c *Core) Trace()string{
  if v,ok:=instance.(interface{Trace()string});ok{return v.Trace()};return "{}"
 }
 func (c *Core) cancellationsLocked() []context.CancelFunc { pending:=make([]context.CancelFunc,0,len(c.pending));for _,cancel:=range c.pending{pending=append(pending,cancel)};return pending }
+func (c *Core) SetPaused(paused bool) bool {
+ if paused {c.CancelPending()}
+ value,_,done,err:=c.beginProbe()
+ if err!=nil{return false}
+ defer done()
+ instance,ok:=value.(interface{ SetPaused(bool) bool })
+ return ok && instance.SetPaused(paused)
+}
 func (c *Core) CancelPending() { c.mu.Lock();pending:=c.cancellationsLocked();c.mu.Unlock();for _,cancel:=range pending{cancel()} }
 func (c *Core) Verify() (string,error) { return c.VerifyAt("https://api.ipify.org/", "") }
 func (c *Core) beginProbe() (coreInstance,context.Context,func(),error) {

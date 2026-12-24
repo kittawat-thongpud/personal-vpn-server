@@ -55,7 +55,7 @@ class PolicyTest {
     }
     private fun profile() = Profile(hysteria = """{"server":"192.0.2.1","port":443,"auth":"synthetic","sni":"fixture.local","pin":"${"ab".repeat(32)}","obfs":""}""")
     @Test fun appExceptionWinsSiteAndDefaults() {
-        val p = profile(); val c = Config(listOf(p), p.id, apps = Policy(Action.Block, listOf(Rule("org.example.app", Action.Bypass, "App"))), sites = Policy(Action.Tunnel, listOf(Rule("example.com", Action.Block))))
+        val p = profile(); val c = Config(listOf(p), p.id, apps = Policy(Action.Block, listOf(Rule("org.example.app", Action.Bypass, "App"))), sites = Policy(Action.Tunnel, listOf(Rule("example.com", Action.Tunnel))))
         val config = JSONObject(EngineConfig.compile(c, "192.0.2.1")); val rules = config.getJSONObject("route").getJSONArray("rules").objects()
         val appIndex = rules.indexOfFirst { it.optJSONArray("package_name")?.strings()?.contains("org.example.app") == true }
         val siteIndex = rules.indexOfFirst { it.has("domain_suffix") }
@@ -63,6 +63,28 @@ class PolicyTest {
         assertEquals("direct", rules[appIndex].getString("outbound"))
         assertEquals("reject", rules.last().getString("action"))
         assertEquals("ipv4_only", config.getJSONObject("dns").getString("strategy"))
+    }
+    @Test fun hardRulesCannotBeOverriddenByApplicationBypass() {
+        for (action in listOf(Action.Block, Action.TunnelOnly)) {
+            val p=profile()
+            val c=Config(listOf(p),p.id,apps=Policy(Action.Block,listOf(Rule("org.example.app",Action.Bypass,"App"))),
+                sites=Policy(Action.Tunnel,listOf(Rule("example.com",action))))
+            val doc=JSONObject(EngineConfig.compile(c,"192.0.2.1"))
+            val rules=doc.getJSONObject("route").getJSONArray("rules").objects()
+            val app=rules.indexOfFirst { it.optJSONArray("package_name")?.strings()?.contains("org.example.app")==true }
+            val site=rules.indexOfFirst { it.has("domain_suffix") }
+            assertTrue(site>=0 && app>site)
+            assertEquals("direct",rules[app].getString("outbound"))
+            assertEquals("reject",rules.last().getString("action"))
+            val dns=doc.getJSONObject("dns").getJSONArray("rules").getJSONObject(0)
+            if (action==Action.Block) {
+                assertEquals("reject",rules[site].getString("action"))
+                assertEquals("REFUSED",dns.getString("rcode"))
+            } else {
+                assertEquals("tunnel",rules[site].getString("outbound"))
+                assertEquals("remote",dns.getString("server"))
+            }
+        }
     }
     @Test fun rulesOffRetainsButIgnoresExceptions() {
         val p = profile(); val c = Config(listOf(p), p.id, apps = Policy(Action.Disabled, listOf(Rule("org.example.app", Action.Block, "App"))), sites = Policy(Action.Disabled, listOf(Rule("example.com", Action.Block))))

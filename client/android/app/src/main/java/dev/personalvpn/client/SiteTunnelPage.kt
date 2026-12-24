@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.sp
         if(policy.rules.isEmpty()) Text("No site groups yet.",color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(policy.mode==Action.Disabled) Text("Rules off · saved exceptions are ignored.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if(modeOpen) VpnSheet("Default site action",{modeOpen=false}) { Action.entries.forEach { mode -> TextButton(onClick={if(changed(policy.copy(mode=mode)))modeOpen=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(modeLabel(mode)) } } }
+    if(modeOpen) VpnSheet("Default site action",{modeOpen=false}) { Action.entries.filterNot { it == Action.TunnelOnly }.forEach { mode -> TextButton(onClick={if(changed(policy.copy(mode=mode)))modeOpen=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(modeLabel(mode)) } } }
     editing?.let { index ->
         val original=policy.rules.getOrNull(index)
         SiteGroupSheet(original,error,{editing=null}) { rule ->
@@ -71,8 +71,7 @@ import androidx.compose.ui.unit.sp
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("Domain","IP").forEach { value -> FilterChip(kind==value,{kind=value},label={Text(value)},modifier=Modifier.heightIn(min=48.dp)) } }
         OutlinedTextField(target,{if(it.length<=SiteTargets.INPUT_LIMIT)target=it},label={Text("Targets")},minLines=3,maxLines=6,modifier=Modifier.fillMaxWidth())
         Text(if(kind=="Domain")"Separate domains with commas or new lines. Subdomains are included."else"Separate IPs with commas or new lines. IPv4, IPv6, CIDR and trailing wildcards such as 2.2.2.* are supported.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        val choices: @Composable ()->Unit = { listOf(Action.Tunnel,Action.Bypass,Action.Block).forEach { value -> FilterChip(action==value,{action=value},label={Text(value.name)},modifier=Modifier.heightIn(min=48.dp)) } }
-        if(large) Column(content= { choices() }) else Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { choices() }
+        RuleActionPicker(action) { action=it }
         (inputError?:error)?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         Button(onClick={try { val next=Rule(SiteTargets.clean(kind,target),action,kind,name.trim());SiteTargets.validate(Policy(rules=listOf(next)));inputError=null;save(next) }catch(e:IllegalArgumentException){inputError=e.message}},enabled=target.isNotBlank(),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Save group") }
     }
@@ -93,3 +92,18 @@ import androidx.compose.ui.unit.sp
 }
 
 private fun Modifier.semanticsDescription(value: String)=this.then(Modifier.semantics { contentDescription=value })
+
+@Composable internal fun RuleActionPicker(action: Action, select: (Action)->Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns=if (maxWidth<310.dp || LocalDensity.current.fontScale>1.25f) 1 else 2
+        Column(Modifier.fillMaxWidth()) {
+            listOf(Action.Tunnel,Action.TunnelOnly,Action.Bypass,Action.Block).chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    row.forEach { mode ->
+                        FilterChip(action==mode,{select(mode)},label={Text(mode.name)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                    }
+                }
+            }
+        }
+    }
+}

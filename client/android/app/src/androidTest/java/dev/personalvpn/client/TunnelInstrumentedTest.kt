@@ -250,7 +250,8 @@ class TunnelInstrumentedTest {
         val f=fixture();val profile=Profile(name="Cancellation fixture",reality=f.getJSONObject("reality").toString(),hysteria=f.getJSONObject("hysteria").toString())
         try {
             for(protocol in listOf("Hysteria 2","REALITY")) {
-                val config=Config(listOf(profile),profile.id,protocol=protocol)
+                val config=Config(listOf(profile),profile.id,protocol=protocol,
+                    apps=Policy(Action.Tunnel,listOf(Rule("dev.personalvpn.probe",Action.TunnelOnly,"App"))))
                 for(phase in listOf("Connecting","Verifying")) {
                     Repository.save(config)
                     Repository.instrumentedConnectHold=phase=="Connecting";Repository.instrumentedSlowHealth=phase=="Verifying"
@@ -265,13 +266,22 @@ class TunnelInstrumentedTest {
                         val device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
                         waitFor("Cancel stays enabled",10) { refreshAccessibility();device.findObject(By.text("Cancel"))?.isEnabled==true }
                         if(protocol=="Hysteria 2" && phase=="Verifying")device.takeScreenshot(java.io.File(context.filesDir,"home-pending.png"))
+                        waitFor("TUN held before cancel",3) { captureName()!=null }
+                        val held=captureName()
                         val started=android.os.SystemClock.elapsedRealtime()
                         clickFresh(By.text("Cancel"))
-                        waitFor("Cancel releases core/TUN/notification/service",5) { stoppedCompletely() }
-                        assertTrue("Cancellation waited for the health timeout",android.os.SystemClock.elapsedRealtime()-started<5000)
+                        waitFor("Pause acknowledged under protection",3) { Repository.state.value.status=="Paused" }
+                        assertTrue("Cancel exceeded its deadline",android.os.SystemClock.elapsedRealtime()-started<PeregrineSpec.CANCEL_LIMIT_MS)
+                        assertEquals(held,captureName())
+                        assertTrue(Repository.state.value.active)
                         if(phase=="Verifying")waitFor("Cancelled native request left the server",5) { slowRequests()==0 }
-                        assertTrue("Ordinary app HTTPS works after Cancel",probe(direct=true))
-                        println("Cancellation verified: $protocol $phase; dirty settings; capture/service/notification gone; physical HTTPS works")
+                        assertFalse("Paused traffic left via an external path",probe(direct=true))
+                        assertEquals("Paused",Repository.state.value.status)
+                        clickFresh(By.text("Disconnect"))
+                        waitFor("Disconnect releases core/TUN/notification/service",5) { stoppedCompletely() }
+                        assertTrue("Ordinary app HTTPS works after Disconnect",probe(direct=true))
+                        println("Cancellation verified $protocol $phase under retained protection, explicit release verified")
+
                     }
                     Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false
                 }
@@ -471,14 +481,17 @@ class TunnelInstrumentedTest {
             Repository.save(config); TunnelService.command(context, TunnelService.RECONNECT)
             waitFor("Apply app Block") { Repository.state.value.status == "Connected" && Repository.state.value.appliedConfig == config.fingerprint() }
             assertFalse("App Block must not be an OS Bypass exclusion", probe())
-            config = config.copy(apps = Policy(Action.Block, listOf(Rule("dev.personalvpn.probe", Action.Tunnel, "App"))), sites = Policy(Action.Block, listOf(Rule("unrelated.example,fixture.local", Action.Block, "Domain", "Fixture block group"))))
+            config = config.copy(apps = Policy(Action.Block, listOf(Rule("dev.personalvpn.probe", Action.Tunnel, "App"))), sites = Policy(Action.Block, listOf(Rule("unrelated.example,fixture.local", Action.Bypass, "Domain", "Fixture group"),Rule("10.0.2.2",Action.Block,"IP"))))
             Repository.save(config); TunnelService.command(context, TunnelService.RECONNECT)
             waitFor("Apply App-over-Site policy") { Repository.state.value.status == "Connected" && Repository.state.value.appliedConfig == config.fingerprint() }
-            assertTrue("Explicit App Tunnel must beat Site Block", probe())
+            assertTrue("Explicit App Tunnel wins over ordinary site exceptions", probe())
+            assertFalse("Hard Site Block must defeat an App Tunnel exception",probe(direct=true))
             config = config.copy(apps = Policy(Action.Block, listOf(Rule("dev.personalvpn.probe", Action.Bypass, "App"))))
             Repository.save(config); TunnelService.command(context, TunnelService.RECONNECT)
             waitFor("Apply App Bypass") { Repository.state.value.status == "Connected" && Repository.state.value.appliedConfig == config.fingerprint() }
             assertTrue("Explicit App Bypass must use a working protected Direct socket", probe())
+            assertFalse("Hard Site Block must defeat an App Bypass exception",probe(direct=true))
+            assertTrue(Repository.logs.value.any { it.code=="policy.bypass" && it.detail.contains("bypass_mode=policy_direct") })
             for (reverse in listOf(false,true)) {
                 val exceptions=listOf(Rule("dev.personalvpn.probe",Action.Bypass,"App"),Rule("dev.personalvpn.probe.alias",Action.Block,"App"))
                 config=config.copy(apps=Policy(Action.Tunnel,if(reverse)exceptions.reversed() else exceptions))

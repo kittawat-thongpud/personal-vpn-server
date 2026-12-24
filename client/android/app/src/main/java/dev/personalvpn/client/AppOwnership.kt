@@ -19,7 +19,7 @@ internal object AppOwnership {
     // A socket identifies a UID, not an individual package inside a shared UID.
     // Conflicting explicit exceptions must not depend on the list's edit order.
     fun orderedRules(rules: List<Rule>) = rules.sortedBy { when (it.action) {
-        Action.Block -> 0; Action.Tunnel -> 1; Action.Bypass -> 2; Action.Disabled -> 3
+        Action.Block -> 0; Action.TunnelOnly -> 1; Action.Tunnel -> 2; Action.Bypass -> 3; Action.Disabled -> 4
     } }
 }
 
@@ -32,6 +32,6 @@ internal class OwnerNotices {
         if (last[code]?.let { now - it < 60_000 } == true) return null
         last[code] = now
         return code to if (owner.unresolved) "App owner unavailable (${owner.failure}); rejected while App rules are enabled. No Direct fallback."
-        else "Shared UID has ${owner.packages.size} packages; App exceptions use Block > Tunnel > Bypass."
+        else "Shared UID has ${owner.packages.size} packages; App exceptions use Block > TunnelOnly > Tunnel > Bypass."
     }
 }
