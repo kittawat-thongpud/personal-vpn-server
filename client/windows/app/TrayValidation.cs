@@ -19,20 +19,53 @@ public static class TrayValidation
         var result = new List<string>(); var commands = new List<string>();
         var state = new TrayState("Disconnected", "REALITY", "Proxy", false, false, false, true, "—", true, true,
             new[] { new TrayProfile("test", "Japan & preview", true) });
-        using var tray = new TrayHost(() => state, command => { commands.Add(command); return Task.CompletedTask; }, exception => throw exception, visible: false);
-        // Exercise actual USER32 menu tracking/input from an initially empty
-        // model, rather than calling ToolStrip.Show/Close with synthetic reasons.
+        var sent = new List<object>();
+        string current="initial";
+        void Report(string name,object detail) => NativeTrayValidation.TraceInput(System.Text.Json.JsonSerializer.Serialize(
+            new { at=DateTime.UtcNow, mode=current, name, count=commands.Count, sequence=sent.ToArray(), detail }));
+        NativeTrayMenu? selection=null;
+        using var tray = new TrayHost(() => state, command => {
+            commands.Add(command);
+            sent.Add(new { at=DateTime.UtcNow, command, id=selection?.Selection ?? 0 });
+            Report("dispatched",new {command});
+            return Task.CompletedTask;
+        }, exception => throw exception, visible: false);
+        selection=tray.PopupForTest;
+        selection.Trace=Report;
         var popup = tray.MenuForTest;
         Assert(popup.Items.Count == 0, "The first popup fixture was prepopulated.");
-        tray.Rebuild(); tray.PopupForTest.ValidateDefinition(popup.Items);
-        bool interactive = NativeTrayValidation.Check(tray, "escape");
-        if (interactive)
+        tray.Rebuild(); selection.ValidateDefinition(popup.Items);
+        bool interactive=true;
+        foreach(string mode in new[]{"escape","outside","escape","selection"})
         {
-            foreach (string mode in new[] { "outside", "escape", "selection" })
-                if (!NativeTrayValidation.Check(tray, mode)) { interactive = false; break; }
-            Assert(interactive ? commands.SequenceEqual(new[] { "open" }) : commands.Count == 0, "Native selection dispatched twice or dismissal triggered an action.");
+            current=mode;
+            int before=commands.Count;
+            int opens=selection.Opens;
+            try
+            {
+                Assert(selection.Ready && selection.ActiveMenu==IntPtr.Zero,"Stale menu before input");
+                interactive=NativeTrayValidation.Check(tray,mode);
+                Assert(interactive && selection.Opens==opens+1,"Exactly one native menu must open");
+                // Dismissal cannot convert an unmatched left release into Open.
+                tray.Release(Forms.MouseButtons.Left).GetAwaiter().GetResult();
+                Report("after-dismissal",new { selection.Selection,selection.LastError,selection.SelectedCommand,selection.CommandMessages });
+                Assert(selection.Ready && selection.CommandMessages==0,"Stale handoff or secondary command");
+                if(mode=="selection")
+                    Assert(selection.Selection!=0 && selection.SelectedCommand=="open" && commands.Count==before+1 && commands[^1]=="open",
+                        "Expected exactly one native Open selection");
+                else
+                    Assert(selection.Selection==0 && selection.LastError==0 && commands.Count==before,
+                        "Dismissal must return zero without dispatch");
+            }
+            catch(Exception ex)
+            {
+                Report("failed",new {ex.Message,selection.LastResult});
+                throw;
+            }
         }
-        else Assert(commands.Count == 0, "Unavailable input desktop dispatched an action.");
+        Assert(commands.SequenceEqual(new[] { "open" }), "Native selection dispatched twice or dismissal triggered an action.");
+        selection.Trace=null;
+        sent.Clear();
         commands.Clear();
         result.Add("native HMENU structure, action IDs, checked/disabled entries and submenu flags match the action model");
         result.Add(interactive ? "native input: single-request opening, pointer exit, outside click, Escape and single dispatch passed" : "native input unavailable on this desktop; Explorer/Windows 11 interaction acceptance is pending, not passed");

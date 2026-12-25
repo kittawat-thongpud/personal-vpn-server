@@ -13,6 +13,42 @@ internal sealed class NativeTrayMenu : Forms.NativeWindow, IDisposable
 {
     private readonly Dictionary<uint, string> commands = new();
     private bool disposed;
+    private const uint TPM_RETURNCMD=0x100, TPM_NONOTIFY=0x80, TPM_RIGHTBUTTON=2, TPM_BOTTOMALIGN=0x20;
+    private const uint WM_NULL=0, WM_COMMAND=0x111;
+    private int generation;
+    private int? closedTick;
+    internal bool PendingHandoff { get; private set; }
+    internal uint Selection { get; private set; }
+    internal int LastError { get; private set; }
+    internal string? SelectedCommand { get; private set; }
+    internal int CommandMessages { get; private set; }
+    internal int Opens => generation;
+    internal bool Ready => !disposed && !Tracking && !PendingHandoff;
+    internal bool FreshPress => Ready && (!closedTick.HasValue || unchecked(GetMessageTime()-closedTick.Value)>0);
+    internal Action<string,object>? Trace { get; set; }
+    internal void Record(string step,object data)
+    {
+        Trace?.Invoke(step,new { generation, foreground=GetForegroundWindow().ToInt64(),
+            active=GetActiveWindow().ToInt64(), owner=Handle.ToInt64(), Tracking, PendingHandoff, data });
+    }
+    protected override void WndProc(ref Forms.Message m)
+    {
+        if (m.Msg==WM_COMMAND)
+        {
+            CommandMessages++;
+            Record("unexpected-wm-command",new { id=m.WParam.ToInt64() & 0xffff });
+            return; // Only the synchronous return value can dispatch a command.
+        }
+        if (m.Msg==WM_NULL && PendingHandoff && m.WParam.ToInt64()==generation)
+        {
+            PendingHandoff=false;
+            Record("handoff",new { });
+        }
+        base.WndProc(ref m);
+    }
+    [DllImport("user32.dll")] private static extern int GetMessageTime();
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
     internal bool Tracking { get; private set; }
     internal IntPtr ActiveMenu { get; private set; }
     internal string LastResult { get; private set; } = "not opened";
@@ -58,28 +94,42 @@ internal sealed class NativeTrayMenu : Forms.NativeWindow, IDisposable
 
     internal string? Show(Forms.ToolStripItemCollection entries, Point point)
     {
-        if (disposed || Tracking) return null;
+        if (!Ready) return null;
+        generation++;
+        Selection=0; LastError=0; SelectedCommand=null;
         commands.Clear();
         IntPtr menu = Build(entries);
         try
         {
             ActiveMenu = menu; Tracking = true;
+            Record("before-foreground",new {point.X,point.Y});
             bool foreground = SetForegroundWindow(Handle);
             // Return the selection exactly once; do not also send WM_COMMAND.
-            uint flags = 0x100 | 0x80 | 2 | 0x20;
+            uint flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
             if (GetSystemMetrics(40) != 0) flags |= 8;
             Marshal.SetLastPInvokeError(0);
             uint selected = TrackPopupMenuEx(menu, flags, point.X, point.Y, Handle, IntPtr.Zero);
-            LastResult = "foreground=" + foreground + "; result=" + selected + "; error=" + Marshal.GetLastWin32Error();
-            return commands.TryGetValue(selected, out string? command) ? command : null;
+            LastError = Marshal.GetLastPInvokeError();
+            closedTick = Environment.TickCount;
+            Selection = selected;
+            SelectedCommand = commands.GetValueOrDefault(selected);
+            LastResult = $"foreground={foreground} result={Selection} error={LastError}";
+            Record("track-return",new { flags, foreground, raw=Selection, error=LastError, command=SelectedCommand });
+            return SelectedCommand;
         }
         finally
         {
-            Tracking = false; ActiveMenu = IntPtr.Zero;
+            PendingHandoff = true;
             // Required shell handoff: omitting this can dismiss the next popup
             // immediately, producing the apparent double-right-click bug.
-            PostMessage(Handle, 0, IntPtr.Zero, IntPtr.Zero);
             DestroyMenu(menu); commands.Clear();
+            ActiveMenu=IntPtr.Zero;
+            Tracking=false;
+            if(!disposed && !PostMessage(Handle,WM_NULL,(IntPtr)generation,IntPtr.Zero))
+            {
+                PendingHandoff=false;
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
         }
     }
 
@@ -124,7 +174,7 @@ internal sealed class NativeTrayMenu : Forms.NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr menu);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr window, IntPtr parameters);
-    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool EndMenu();
     [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);

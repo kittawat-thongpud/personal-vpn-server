@@ -25,6 +25,7 @@ public sealed class TrayHost : IDisposable
     private readonly Action<Exception> error;
     private readonly Dictionary<string, Icon> icons = new();
     private bool disposed;
+    private Forms.MouseButtons armed;
     private string lastStatus = "";
     private DateTime lastNotice = DateTime.MinValue;
     public TrayHost(Func<TrayState> state, Func<string, Task> action, Action<Exception> error, bool visible = true)
@@ -37,11 +38,8 @@ public sealed class TrayHost : IDisposable
         // Keep ToolStrip items only as the action model. Never show its custom
         // popup over Explorer's notification overflow panel.
         icon = new Forms.NotifyIcon { Icon = icons["#8395B2"], Text = "Personal VPN" };
-        icon.MouseUp += async (_, e) =>
-        {
-            if (e.Button == Forms.MouseButtons.Right) await OpenMenu(Forms.Cursor.Position);
-            else if (e.Button == Forms.MouseButtons.Left && !popup.Tracking) await Dispatch("open");
-        };
+        icon.MouseDown += (_, e) => Arm(e.Button);
+        icon.MouseUp += async (_, e) => await Release(e.Button);
         icon.BalloonTipClicked += async (_, _) => await Dispatch("open");
         Update(); icon.Visible = visible;
     }
@@ -100,9 +98,24 @@ public sealed class TrayHost : IDisposable
 #if PEREGRINE_LAB
     internal string TooltipForTest => icon.Text;
 #endif
+    private void Arm(Forms.MouseButtons button)
+    {
+        armed=popup.FreshPress ? button : Forms.MouseButtons.None;
+        popup.Record("press",new { button=button.ToString(), accepted=armed==button });
+    }
+    internal async Task Release(Forms.MouseButtons button)
+    {
+        bool allowed=popup.Ready && armed==button;
+        armed=Forms.MouseButtons.None;
+        popup.Record("release",new { button=button.ToString(), allowed });
+        if (!allowed) return;
+        if (button==Forms.MouseButtons.Right) await OpenMenu(Forms.Cursor.Position);
+        else if (button==Forms.MouseButtons.Left) await Dispatch("open");
+    }
     internal async Task OpenMenu(Point point)
     {
-        if (disposed || popup.Tracking) return;
+        if (disposed || !popup.Ready) return;
+        armed=Forms.MouseButtons.None;
         Rebuild();
         string? command = popup.Show(menu.Items, point);
         if (command != null) await Dispatch(command);

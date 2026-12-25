@@ -11,8 +11,57 @@ namespace PersonalVpn;
 
 internal static class NativeTrayValidation
 {
+    private sealed record Geometry(long Popup, Rectangle Bounds, Rectangle Item, Point Target, Point Outside, uint Id);
+    private static Geometry? Measure(TrayHost tray, Rectangle area)
+    {
+        var menu=tray.PopupForTest.ActiveMenu;
+        int index=tray.MenuForTest.Items.IndexOfKey("open");
+        if(menu==IntPtr.Zero || index<0 || !GetMenuItemRect(IntPtr.Zero,menu,(uint)index,out var r)) return null;
+        Rectangle item=Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom);
+        if(item.Width<=0 || item.Height<=0) return null;
+        Point center=new(item.Left+item.Width/2,item.Top+item.Height/2);
+        IntPtr popup=WindowFromPoint(center);
+        var name=new System.Text.StringBuilder(32);
+        if(popup==IntPtr.Zero || !IsWindowVisible(popup) || GetClassName(popup,name,name.Capacity)==0 ||
+           name.ToString()!="#32768" || !GetWindowRect(popup,out var frame) ||
+           GetWindowThreadProcessId(popup,out _)!=GetCurrentThreadId()) return null;
+        Rectangle bounds=Rectangle.FromLTRB(frame.Left,frame.Top,frame.Right,frame.Bottom);
+        if(!bounds.Contains(center) || !area.Contains(center)) return null;
+        int left=bounds.Left-area.Left, right=area.Right-bounds.Right;
+        Point outside = left>=right ? new(area.Left+left/2,area.Top+area.Height/2)
+                                    : new(bounds.Right+right/2,area.Top+area.Height/2);
+        if(!area.Contains(outside) || bounds.Contains(outside)) throw new InvalidOperationException("No outside hit area");
+        return new(popup.ToInt64(),bounds,item,center,outside,GetMenuItemID(menu,index));
+    }
+
+    private static void Move(Point point)
+    {
+        if(!SetCursorPos(point.X,point.Y) || Forms.Cursor.Position!=point)
+            throw new InvalidOperationException("Cursor did not reach measured point "+point);
+    }
+
+    private static void Settle(TrayHost tray)
+    {
+        var clock=Stopwatch.StartNew();
+        do
+        {
+            Forms.Application.DoEvents();
+            Thread.Sleep(12);
+        } while(clock.ElapsedMilliseconds<150 || (!tray.PopupForTest.Ready && clock.ElapsedMilliseconds<2000));
+        var gui=new GuiInfo{Size=(uint)Marshal.SizeOf<GuiInfo>()};
+        if(!GetGUIThreadInfo(GetCurrentThreadId(),ref gui) || (gui.Flags&4)!=0 || gui.MenuOwner!=IntPtr.Zero ||
+           !tray.PopupForTest.Ready || tray.PopupForTest.ActiveMenu!=IntPtr.Zero || Forms.Control.MouseButtons!=Forms.MouseButtons.None)
+            throw new InvalidOperationException("Native menu/input did not return to idle");
+    }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder name,int length);
+    [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr hwnd,IntPtr menu,uint item,out Rect rect);
+    [DllImport("user32.dll")] private static extern uint GetMenuItemID(IntPtr menu,int item);
     internal static bool Check(TrayHost tray, string dismissal)
     {
+        Settle(tray);
+        Geometry? rect=null;
         var area = Forms.Screen.PrimaryScreen!.WorkingArea;
         using var outside = new Forms.Form { ShowInTaskbar = false, StartPosition = Forms.FormStartPosition.Manual,
             FormBorderStyle = Forms.FormBorderStyle.None, TopMost = true, AutoScaleMode = Forms.AutoScaleMode.None,
@@ -42,20 +91,43 @@ internal static class NativeTrayValidation
             {
                 if (watch.ElapsedMilliseconds > 3000) throw new InvalidOperationException("Native tray dismissal timed out: " + dismissal);
                 if (!requested) return;
-                if (phase == 2) return;
+                if (phase == 3) return;
                 var gui = new GuiInfo { Size = (uint)Marshal.SizeOf<GuiInfo>() };
-                if (!GetGUIThreadInfo(GetCurrentThreadId(), ref gui) || (gui.Flags & 4) == 0 || gui.MenuOwner != tray.PopupForTest.Handle)
-                    throw new InvalidOperationException("One right-click request did not enter a real native menu loop.");
-                if (phase == 0)
+                var current=Measure(tray,area);
+                if (!GetGUIThreadInfo(GetCurrentThreadId(), ref gui) || (gui.Flags & 4) == 0 ||
+                    gui.MenuOwner != tray.PopupForTest.Handle || current==null)
                 {
-                    // Moving away alone must never close the popup.
-                    if (!SetCursorPos(area.Left + 20, area.Top + 15)) throw new Win32Exception();
-                    phase = 1; watch.Restart(); return;
+                    if(phase==0) return;
+                    throw new InvalidOperationException("Visible popup disappeared before input");
                 }
-                if (watch.ElapsedMilliseconds < 160) return;
-                phase = 2; watch.Restart();
-                if (dismissal == "outside") Send(Mouse(2), Mouse(4));
-                else if (dismissal == "selection") Send(Key(0x24), Key(0x24, true), Key(0x0D), Key(0x0D, true));
+                if (phase==0)
+                {
+                    rect=current;
+                    tray.PopupForTest.Record("visible",rect);
+                    Move(rect.Outside);
+                    phase=1; watch.Restart(); return;
+                }
+                if(current!=rect) throw new InvalidOperationException("Popup geometry changed");
+                if(watch.ElapsedMilliseconds<180) return;
+                if(dismissal=="selection" && phase==1)
+                {
+                    Move(current.Target);
+                    phase=2; watch.Restart(); return;
+                }
+                var cursor=Forms.Cursor.Position;
+                tray.PopupForTest.Record("before-dismissal",new {cursor,rect,hit=WindowFromPoint(cursor).ToInt64()});
+                phase=3; watch.Restart();
+                if(dismissal=="selection")
+                {
+                    if(!current.Item.Contains(cursor) || WindowFromPoint(cursor).ToInt64()!=current.Popup)
+                        throw new InvalidOperationException("Open item is obscured");
+                    Send(Mouse(2),Mouse(4));
+                }
+                else if(dismissal=="outside")
+                {
+                    if(current.Bounds.Contains(cursor)) throw new InvalidOperationException("Outside target moved");
+                    Send(Mouse(2),Mouse(4));
+                }
                 else Send(Key(0x1B), Key(0x1B, true));
             }
             catch (Exception error) { failure = error; timer.Stop(); tray.PopupForTest.Cancel(); }
@@ -82,17 +154,21 @@ internal static class NativeTrayValidation
             string evidence = $"case={dismissal} session={Process.GetCurrentProcess().SessionId} shell={FindWindow("Shell_TrayWnd",null)} target={outside.Handle} visible={IsWindowVisible(outside.Handle)} hit={hit} point={origin} cursor={Forms.Cursor.Position} area={area}";
             if (hit!=outside.Handle || Forms.Cursor.Position!=origin)
                 throw new InvalidOperationException("No verified interactive input target. "+evidence);
-            TraceInput(evidence);
+            tray.PopupForTest.Record("before-open",new {origin,evidence});
             watch.Restart(); timer.Start();
             Send(Mouse(8), Mouse(0x10));
             var deadline = Stopwatch.StartNew();
             while (opened == null && failure == null && deadline.ElapsedMilliseconds < 5000) { Forms.Application.DoEvents(); Thread.Sleep(10); }
             if (opened == null) throw new InvalidOperationException("Right-click did not reach the isolated tray host.");
             opened.GetAwaiter().GetResult();
+            timer.Stop();
+            Settle(tray);
+            if (dismissal=="selection" && rect?.Id!=tray.PopupForTest.Selection)
+                throw new InvalidOperationException("Raw menu result did not match the measured item");
         }
         finally { timer.Stop(); outside.Close(); }
         if (failure != null) throw failure;
-        if (phase != 2 || tray.PopupForTest.Tracking) throw new InvalidOperationException("Native popup closed before test input: " + dismissal + "; phase=" + phase + "; " + tray.PopupForTest.LastResult);
+        if (phase != 3 || tray.PopupForTest.Tracking) throw new InvalidOperationException("Native popup closed before test input: " + dismissal + "; phase=" + phase + "; " + tray.PopupForTest.LastResult);
         return true;
     }
 #if PEREGRINE_LAB
@@ -103,6 +179,7 @@ internal static class NativeTrayValidation
         using var tray = new TrayHost(() => state, cmd => throw new InvalidOperationException("Unexpected " + cmd),
             ex => throw ex);
         if (tray.TooltipForTest.Length is 0 or >63) throw new InvalidOperationException("Invalid tooltip length");
+        tray.PopupForTest.Trace=(step,data)=>TraceInput(System.Text.Json.JsonSerializer.Serialize(new { at=DateTime.UtcNow,step,data }));
         var taskbar = FindWindow("Shell_TrayWnd",null);
         if (taskbar==IntPtr.Zero) throw new InvalidOperationException("Explorer taskbar absent");
         // Use UI Automation only for hit coordinates. The event entering the
@@ -158,7 +235,10 @@ internal static class NativeTrayValidation
                 if(watch.ElapsedMilliseconds>5000) throw new TimeoutException("Shell tray callback or dismissal");
                 if(phase==0 && tray.PopupForTest.Tracking)
                 {
-                    if(!SetCursorPos(12,12)) throw new Win32Exception();
+                    var geometry=Measure(tray,Forms.Screen.PrimaryScreen!.WorkingArea);
+                    if(geometry==null) return;
+                    tray.PopupForTest.Record("explorer-ready",geometry);
+                    Move(geometry.Outside);
                     phase=1; watch.Restart();
                 }
                 else if(phase==1 && watch.ElapsedMilliseconds>250)
@@ -176,10 +256,13 @@ internal static class NativeTrayValidation
         Send(Mouse(8),Mouse(0x10));
         while(failure==null && phase<3) { Forms.Application.DoEvents(); Thread.Sleep(10); }
         if(failure!=null) throw failure;
+        Settle(tray);
+        if(tray.PopupForTest.Selection!=0 || tray.PopupForTest.LastError!=0 || tray.PopupForTest.Opens!=1 || tray.PopupForTest.CommandMessages!=0)
+            throw new InvalidOperationException("Explorer dismissal failed");
         TraceInput($"Explorer NotifyIcon right-click, pointer exit and outside dismissal passed at {origin} expanded={expanded}");
     }
 #endif
-    private static void TraceInput(string line)
+    internal static void TraceInput(string line)
     {
 #if PEREGRINE_LAB
         if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted")
