@@ -3,6 +3,8 @@ package dev.personalvpn.client
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -300,6 +302,29 @@ class TunnelInstrumentedTest {
             assertFalse(Repository.state.value.active);assertNull(captureName())
         } finally { Repository.instrumentedBackgroundReview=null;assertTrue(preferences.saveManualShown(previousShown));Repository.save(original) }
     }
+    // Keep radio handover separate from experiments that require an unchanged
+    // transport. The emulator can retire a cellular path well after Wi-Fi comes up.
+    // The lifecycle test still requires physical loss, cellular and Wi-Fi recovery.
+    private fun establishWifiBaseline(device: UiDevice) {
+        device.executeShellCommand("svc wifi enable")
+        device.executeShellCommand("svc data disable")
+        val manager = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+        var previous: android.net.Network? = null
+        var since = 0L
+        waitFor("Stable Wi-Fi underlay before same-core checks", 40) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wifi = manager.activeNetwork?.takeIf { n ->
+                manager.getNetworkCapabilities(n)?.let {
+                    it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                } == true && manager.getLinkProperties(n)?.linkAddresses?.isNotEmpty() == true
+            }
+            if (wifi != previous) { previous = wifi; since = now }
+            wifi != null && now - since >= 2000
+        }
+        println("Same-core baseline verified on Wi-Fi with cellular disabled")
+    }
     @Test fun uniqueUidExclusionAndStricterHandover() {
         val original=Repository.config.value
         val f=fixture()
@@ -326,6 +351,7 @@ class TunnelInstrumentedTest {
             println("Android path=$label captured=$expectedCapture elapsed_ms=" + (android.os.SystemClock.elapsedRealtime()-start))
         }
         try {
+            establishWifiBaseline(UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()))
             checkPath("baseline",false,false,true)
             apply(safe)
             checkPath("os_excluded",false,false,true)
@@ -374,6 +400,9 @@ class TunnelInstrumentedTest {
             TunnelService.command(context,TunnelService.RECONNECT)
             waitFor("Resume after retained pause",30) { Repository.state.value.status=="Connected" }
             checkPath("resumed",false,true,true)
+            println("Retention events " + Repository.logs.value.takeLast(60).filter {
+                it.code.startsWith("network.") || it.code.startsWith("core.") || it.code=="backend.retry"
+            }.joinToString { it.code+" "+it.detail })
             assertEquals(captured,captureName())
             assertEquals(stopped,Repository.logs.value.count { it.code=="core.stopped" })
             apply(policy(Action.TunnelOnly))
@@ -397,6 +426,7 @@ class TunnelInstrumentedTest {
             checkPath("tunnel",true,true,true)
         } finally {
             TunnelService.command(context,TunnelService.DISCONNECT)
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).executeShellCommand("svc data enable")
             waitFor("Release isolated UID test",20) { stoppedCompletely() }
             Repository.save(original)
         }
@@ -567,6 +597,7 @@ class TunnelInstrumentedTest {
         var firstName: String? = null
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         try {
+            establishWifiBaseline(device)
             for (protocol in listOf("Hysteria 2", "REALITY")) {
                 // Reproduce the reported policy: Tunnel by default, an unrelated
                 // App Bypass, and only two IP Bypass exceptions. A genuine shared
