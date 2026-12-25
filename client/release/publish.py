@@ -130,6 +130,20 @@ def stage(root: Path, version: str, sha: str, source_branches: list[str]) -> Non
     (root / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
+def release_notes(changelog: str, version: str) -> str:
+    """Keep historical sections in Git, publish only the requested version."""
+    sections = re.split(r"(?m)^##[ \t]+", changelog)
+    pattern = re.compile(r"Client[ \t]+" + re.escape(version) + r"(?:[ \t]+·[^\n]*)?")
+    selected = []
+    for section in sections[1:]:
+        title, _, body = section.partition("\n")
+        if pattern.fullmatch(title.strip()):
+            selected.append(body.strip())
+    if len(selected) != 1 or not selected[0]:
+        raise ValueError(f"Expected one nonempty release note for Client {version}")
+    return selected[0]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--assets", type=Path, required=True)
@@ -138,6 +152,7 @@ def main() -> None:
     version = (client / "VERSION").read_text().strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-dev\.[1-9][0-9]?)?", version):
         raise ValueError("Invalid shared client version")
+    notes = release_notes((client / "RELEASE-NOTES.md").read_text(encoding="utf-8"), version)
     root = args.assets.resolve()
     verify_bundle(root, version)
     repository = os.environ["GITHUB_REPOSITORY"]
@@ -160,7 +175,7 @@ def main() -> None:
     channel = ["--prerelease", "--latest=false"] if development else ["--latest"]
     subprocess.run(["gh", "release", "create", f"client-v{version}", "--repo", repository,
                     "--target", sha, *channel, "--title", f"Personal VPN Client {version}",
-                    "--notes-file", str(client / "RELEASE-NOTES.md"), *map(str, sorted(root.iterdir()))], check=True)
+                    "--notes-file", "-", *map(str, sorted(root.iterdir()))], input=notes.encode("utf-8"), check=True)
 
 
 if __name__ == "__main__":

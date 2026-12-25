@@ -7,9 +7,9 @@ on:
         required: true
         type: string
       stage_installers:
-        description: Stage checked Windows installers in a private draft for desktop acceptance
+        description: Share checked installers as a one-day Actions artifact visible to repository readers
         type: boolean
-        default: true
+        default: false
   workflow_call:
     inputs:
       client_version:
@@ -167,7 +167,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -184,13 +184,16 @@ jobs:
           key: client-dist-${{ github.run_id }}-${{ github.sha }}-windows-x64
           enableCrossOsArchive: true
           fail-on-cache-miss: true
-      - name: Stage one private draft without changing the stable release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify both Windows packages
         run: |
           mkdir windows-review
           cp client-distribution/windows-x86/* client-distribution/windows-x64/* windows-review/
           cd windows-review
           sha256sum -c SHA256SUMS-x86.txt
           sha256sum -c SHA256SUMS-x64.txt
-          gh release create "qa-windows-${{ github.run_id }}" --draft --target "${{ github.sha }}" --title "Windows $CLIENT_VERSION desktop acceptance" --notes "Checked installer staging only. Native HMENU API/state, application tests and installer migration are qualified. Explorer overflow interaction on an actual Windows 11 desktop remains pending. The stable Client release is unchanged." ./*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-review-${{ github.run_attempt }}
+          path: windows-review/
+          if-no-files-found: error
+          retention-days: 1

@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       stage_previews:
-        description: Save synthetic UI screenshots in a private review draft
+        description: Share synthetic UI screenshots as a one-day Actions artifact visible to repository readers
         type: boolean
         default: false
       native_only:
@@ -20,7 +20,7 @@ on:
         required: true
         type: string
       stage_previews:
-        description: Save synthetic UI screenshots in a private review draft
+        description: Share synthetic UI screenshots as a one-day Actions artifact visible to repository readers
         type: boolean
         default: false
       native_only:
@@ -156,7 +156,7 @@ jobs:
       matrix:
         api: ['34', '37.0']
     permissions:
-      contents: write
+      contents: read
     if: ${{ !inputs.native_only }}
     needs: app
     runs-on: ubuntu-24.04
@@ -199,15 +199,13 @@ jobs:
         with:
           path: client/android/app/build/emulator/*.png
           key: client-dist-${{ github.run_id }}-${{ github.sha }}-android-previews
-      - name: Stage synthetic UI previews for review
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && !cancelled() && inputs.stage_previews }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          previews=(client/android/app/build/emulator/*.png)
-          if [ "${#previews[@]}" -eq 0 ]; then exit 0; fi
-          gh release create "qa-android-${{ github.run_id }}-api${{ matrix.api }}" --draft --target "${{ github.sha }}" --title "Android $CLIENT_VERSION API ${{ matrix.api }} UI review" --notes "Synthetic emulator diagnostics only; no production profiles. See the run checks for qualification status. Stable Client release is unchanged." "${previews[@]}"
+        with:
+          name: android-review-api${{ matrix.api }}-${{ github.run_attempt }}
+          path: client/android/app/build/emulator/*.png
+          if-no-files-found: ignore
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         continue-on-error: true

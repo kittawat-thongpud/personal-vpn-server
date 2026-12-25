@@ -26,6 +26,10 @@ on:
       - '.github/workflows/*client*.yml'
   workflow_dispatch:
     inputs:
+      stage_installers:
+        description: Share a non-published test bundle as a one-day Actions artifact visible to repository readers
+        type: boolean
+        default: false
       publish:
         description: Publish the complete client release after qualification
         type: boolean
@@ -67,7 +71,7 @@ jobs:
     if: ${{ needs.version.outputs.build == 'true' }}
     needs: version
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/windows-client.yml
     with:
       client_version: ${{ needs.version.outputs.version }}
@@ -75,7 +79,7 @@ jobs:
     if: ${{ needs.version.outputs.build == 'true' }}
     needs: version
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/android-client.yml
     with:
       client_version: ${{ needs.version.outputs.version }}
@@ -116,13 +120,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 client/release/publish.py --assets client-bundle
-      - name: Stage this run's complete bundle for device acceptance
+      - name: Verify the test bundle without creating a release
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
         env:
-          GH_TOKEN: ${{ github.token }}
           CLIENT_VERSION: ${{ needs.version.outputs.version }}
         run: |
           PYTHONPATH=client/release python3 -c 'import os; from pathlib import Path; from publish import verify_bundle; print(verify_bundle(Path("client-bundle"), os.environ["CLIENT_VERSION"]))'
-          gh release create "qa-client-$GITHUB_RUN_ID" --draft --target "$GITHUB_SHA" \
-            --title "Personal VPN $CLIENT_VERSION device acceptance" \
-            --notes "Qualified build $GITHUB_SHA from Actions run $GITHUB_RUN_ID. Device acceptance pending." client-bundle/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && inputs.stage_installers }}
+        with:
+          name: client-review-${{ github.run_attempt }}
+          path: client-bundle/
+          if-no-files-found: error
+          retention-days: 1

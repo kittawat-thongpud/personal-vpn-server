@@ -7,6 +7,23 @@ from unittest.mock import patch
 import publish
 
 
+class ReleaseNotesTest(unittest.TestCase):
+    def test_one_version_only(self):
+        versions = ("## Client 1.0.2-dev.1\n\nPreview\n\n## Client 1.0.2 · Peregrine\n\n"
+                    "### Windows\n\n- Graph\n\n## Earlier client releases\n\nOld changes")
+        self.assertEqual("### Windows\n\n- Graph", publish.release_notes(versions, "1.0.2"))
+        self.assertEqual("Preview", publish.release_notes(versions, "1.0.2-dev.1"))
+        for text in ("## Client 1.0.20\nUnrelated", "## Client 1.0.2\n\n", versions + "\n" + versions):
+            with self.assertRaises(ValueError):
+                publish.release_notes(text, "1.0.2")
+
+    def test_current_notes(self):
+        client = Path(__file__).resolve().parents[1]
+        notes = publish.release_notes((client/"RELEASE-NOTES.md").read_text(encoding="utf8"),
+                                      (client/"VERSION").read_text().strip())
+        self.assertNotRegex(notes, r"(?im)^## |\b(?:draft|acceptance)\b")
+
+
 class CompleteBundleTest(unittest.TestCase):
     version = "0.7.0"
 

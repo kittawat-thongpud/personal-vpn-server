@@ -135,6 +135,28 @@ public static class MobileValidation
         }
         window.HomeForTest(size, 1, ConnectionAction.Connect, "Disconnected");
     }
+    private static void CheckTrafficWindow()
+    {
+        var chart = new TrafficChart();
+        var replay = new Queue<TrafficSample>();
+        var start = DateTime.UnixEpoch;
+        for (int ms = 0; ms <= 90000; ms += 500)
+        {
+            var point = new TrafficSample(start.AddMilliseconds(ms), ms, ms, 500, 1000, true, 3);
+            TrafficWindow.Append(replay, point);
+            chart.Sample(point);
+            if (ms == 30000) Assert(chart.VisibleSeconds == 30, "Graph fabricated pre-session history.");
+        }
+        Assert(chart.VisibleSeconds == 60 && chart.SampleCount == 121 && replay.Count == 121 &&
+            replay.Peek().Time == start.AddSeconds(30), "500 ms polls truncated the 60-second traffic window.");
+        var reopened = new TrafficChart();
+        foreach (var point in replay) reopened.Sample(point);
+        reopened.Sample(replay.Last());
+        Assert(reopened.VisibleSeconds == 60 && reopened.SampleCount == 121, "Home replay lost history or duplicated the latest point.");
+        reopened.Sample(replay.Last() with { Time = start.AddSeconds(151) });
+        Assert(reopened.SampleCount == 1, "Stale graph points survived a long gap.");
+    }
+
     public static List<string> PolicyChecks()
     {
         var checks = new List<string>();
@@ -191,6 +213,8 @@ public static class MobileValidation
         try
         {
             _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            CheckTrafficWindow();
+            Log("60-second live and reopened traffic graph at 500 ms cadence, warmup and idle gap passed");
             var clean = InspectorExport.Redact(new(DateTime.Now,"INFO","backend.health.trace",
                 "server=192.0.2.5 path=private.example secret=Data failed_stage=tls stages_ms={\"tls\":73} bypass_mode=policy_direct trigger=explicit_user"));
             Assert(clean.Message == "failed_stage=tls bypass_mode=policy_direct trigger=explicit_user tls_ms=73", "Unexpected export fields");
@@ -382,23 +406,7 @@ public static class MobileValidation
             meter.BeginCore(); meter.Update(10,20); chart.Sample(meter.Snapshot); Assert(chart.SampleCount == 2,"Core reconnect must retain current-session graph data.");
             meter.Reset(); chart.Sample(meter.Snapshot); Assert(chart.SampleCount == 0,"New connection retained an old graph.");
             checks.Add("traffic chart clears a new session and retains same-session core recovery");
-            var replay = new Queue<TrafficSample>();
-            var start = DateTime.UnixEpoch;
-            for (int ms = 0; ms <= 90000; ms += 500)
-            {
-                var point = new TrafficSample(start.AddMilliseconds(ms), ms, ms, 500, 1000, true, 3);
-                TrafficWindow.Append(replay, point);
-                chart.Sample(point);
-                if (ms == 30000) Assert(chart.VisibleSeconds == 30, "Graph fabricated pre-session history.");
-            }
-            Assert(chart.VisibleSeconds == 60 && chart.SampleCount == 121 && replay.Count == 121 &&
-                replay.Peek().Time == start.AddSeconds(30), "500 ms polls truncated the 60-second traffic window.");
-            var reopened = new TrafficChart();
-            foreach (var point in replay) reopened.Sample(point);
-            reopened.Sample(replay.Last());
-            Assert(reopened.VisibleSeconds == 60 && reopened.SampleCount == 121, "Home replay lost history or duplicated the latest point.");
-            reopened.Sample(replay.Last() with { Time = start.AddSeconds(151) });
-            Assert(reopened.SampleCount == 1, "Stale graph points survived a long gap.");
+            CheckTrafficWindow();
             checks.Add("60-second live and reopened traffic graph at 500 ms cadence, warmup and idle gap");
             string output = Path.GetFullPath(Program.Option(args, "--output") ?? throw new InvalidOperationException("Layout output folder required.")); Directory.CreateDirectory(output);
             var profile = new ServerProfile { Name = "Japan · preview", Country = "JP", Hysteria = """{"server":"203.0.113.10:443","auth":"synthetic-test-only","tls":{"sni":"test.example","insecure":true,"pinSHA256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}""" };
