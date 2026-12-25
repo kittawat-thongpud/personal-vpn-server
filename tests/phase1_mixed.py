@@ -160,8 +160,8 @@ def video(proxy, target, start, end):
                 rtt=summary(list(samples.values())), abs_delta=summary(delta), status=status)
 
 
-def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000):
-    with shape(b,rtt,jitter,loss,rate,queue_limit), contextlib.closing(Processes(b.work)) as clients:
+def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000, shaper=shape):
+    with shaper(b,rtt,jitter,loss,rate,queue_limit), contextlib.closing(Processes(b.work)) as clients:
         cfgs = [b.config(proto,j) for j,proto in enumerate(participants)]
         # Do not let failures disappear from the per-user throughput vector.
         barrier = threading.Barrier(len(cfgs),timeout=20)
@@ -223,7 +223,10 @@ def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000)
         sizes = [x[0] for x in received]
         denom = len(auth)*sum(v*v for v in sizes)
         queues = re.findall(r'netem (\d+):.*?Sent \d+ bytes (\d+) pkt \(dropped (\d+)',run('tc','-s','qdisc','show','dev','lo'),re.S)
-        check(len(queues)==2, 'missing netem counters')
+        expected_queues=2 if shaper is shape else 2*len(participants)
+        check(len(queues)==expected_queues, 'missing netem counters')
+        if shaper is not shape:
+            check(all(int(sent)>0 for _,sent,_ in queues),'inactive account link')
         return dict(idle_ms=idle,queues=queues,n=len(auth), rtt=rtt,jitter=jitter,loss=loss,rate=rate,seconds=duration,
                     protocols=participants,auth_ms=[a[1] for a in auth], auth_status=[a[2] for a in auth],
                     downloads=received, goodput_mbps=round(8*sum(sizes)/1e6/duration,4),

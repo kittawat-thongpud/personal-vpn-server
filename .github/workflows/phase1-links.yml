@@ -1,0 +1,54 @@
+name: Phase 1 independent and shared access links
+on:
+  push:
+    branches: [bench/phase1-103]
+    paths: ['.github/workflows/phase1-links.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        case: ["links-0","links-1","links-2","links-3"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare digest-pinned cores outside the lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)'
+
+          if ! command -v ethtool >/dev/null || ! sudo modprobe sch_netem; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool "linux-modules-extra-$(uname -r)"
+          fi
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build pinned client transport for loopback controls
+        run: |
+          root=$PWD
+          revision=$(python3 -c 'import json; print(json.load(open("spec/contracts.json"))["sing_box_revision"])')
+          git clone --filter=blob:none https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/core"
+          cd "$RUNNER_TEMP/core"
+          git checkout --detach "$revision"
+          test "$(git rev-parse HEAD)" = "$revision"
+          python3 "$root/core/singbox/patch.py"
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -checklinkname=0' -tags 'with_gvisor,with_quic,with_utls' -o "$root/.cache/phase1-core" ./cmd/sing-box
+      - name: Run isolated scenario
+        run: sudo GITHUB_ACTIONS=true unshare -n "$RUNNER_TEMP/bench/bin/python" -u tests/phase1_links.py ${{ matrix.case }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.case }}
+          path: measurements/*.json
+          retention-days: 30
+          if-no-files-found: error
