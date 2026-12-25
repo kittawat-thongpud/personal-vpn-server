@@ -146,6 +146,16 @@ public static class MobileValidation
                 try
                 {
                     Assert(window.HiddenCloseForTest(), "Taskbar or tray visibility lost");
+                    // A hosted desktop can cap top-level HWNDs below 1180 px.
+                    // Keep a 380 x 590 DIP host. Lay out a full pixel surface first,
+                    // then fit that surface to the live window for presentation only.
+                    var content = (FrameworkElement)window.Content;
+                    window.Content = null;
+                    window.UpdateLayout();
+                    var surface = new Grid();
+                    surface.Children.Add(content);
+                    var host = new Viewbox { Stretch = Stretch.Uniform, Child = surface };
+                    window.Content = host;
                     foreach(int pct in new[]{100,150,200})
                     {
                         double factor = pct/100d;
@@ -159,21 +169,28 @@ public static class MobileValidation
                                 _=>ConnectionAction.Cancel };
                             var size = new Size(380,590);
                             var root = window.HomeForTest(size,1,action,state);
-                            // Scale the real visual tree within an equally enlarged HWND. Keep the
-                            // logical viewport fixed and test transformed pixel bounds at each DPI.
+                            surface.Width = size.Width * factor;
+                            surface.Height = size.Height * factor;
                             root.LayoutTransform = new ScaleTransform(factor,factor);
-                            window.Width = size.Width * factor; window.Height = size.Height * factor;
                             window.UpdateLayout();
                             window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                            Assert(surface.RenderSize == new Size(size.Width*factor, size.Height*factor) &&
+                                   Math.Abs(root.ActualHeight-size.Height)<1 && Math.Abs(root.ActualWidth-size.Width)<1,
+                                   $"Invalid {pct}% viewport: {surface.RenderSize} root={root.RenderSize}");
                             var elements = Elements(root).ToArray();
                             var button = elements.OfType<Button>().Single(x=>x.Name=="ConnectButton");
                             var label = elements.OfType<TextBlock>().Single(x=>x.Name=="PowerLabel");
                             var cause = elements.OfType<TextBlock>().Single(x=>x.Name=="CauseText");
                             var graph=elements.Single(x=>x.Name=="TrafficCard");
                             var top=graph.TransformToAncestor(window).TransformBounds(new Rect(graph.RenderSize)).Top;
+                            var pixelTop=graph.TransformToAncestor(surface).TransformBounds(new Rect(graph.RenderSize)).Top;
                             var dependent=elements.Where(x=>x.IsVisible && x.Name is "ReleaseProtection" or "DiagnoseAction" or "PortalAction" or "ExitCaption" or "DirtyBanner");
                             foreach(var control in new FrameworkElement[]{button,label,cause}.Concat(dependent))
                             {
+                                var pixels = control.TransformToAncestor(surface).TransformBounds(new Rect(control.RenderSize));
+                                Assert(pixels.Left>=-1 && pixels.Top>=-1 && pixels.Height>0 &&
+                                    pixels.Bottom<=surface.Height+1 && pixels.Bottom<=pixelTop+1 && pixels.Right<=surface.Width+1,
+                                    $"Pixel clipping {control.Name} {state} {pct}% {pixels} graphTop={pixelTop} surface={surface.RenderSize}");
                                 var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
                                 Assert(control.IsVisible && bounds.Left>=-1 && bounds.Top>=-1 && bounds.Height>0 &&
                                     bounds.Bottom<=window.ActualHeight+1 && bounds.Bottom<=top+1 && bounds.Right<=window.ActualWidth+1,
@@ -186,10 +203,13 @@ public static class MobileValidation
                             Assert(ratio >= 4.5,$"Insufficient contrast {ratio}");
                             Log($"P4-03 light={light} scale={pct} state={state} contrast={ratio:F3} cause={cause.Text}");
                             if(state is "Verifying" or "Reconnecting" or "Paused" or "Connected")
-                                SavePreview(root, new Size(size.Width*factor,size.Height*factor),Path.Combine(output,$"{light}-{pct}-{state}.png"));
+                                SavePreview(surface, surface.RenderSize,Path.Combine(output,$"{light}-{pct}-{state}.png"));
                             root.LayoutTransform=Transform.Identity;
                         }
                     }
+                    surface.Children.Remove(content);
+                    window.Content = content;
+                    window.UpdateLayout();
                     window.FillPreviewLogs();
                     var inspector = window.LayoutForTest("Diagnostics",new Size(438,750));
                     var log = Elements(inspector).OfType<TextBox>().Single(t=>t.IsReadOnly && t.AcceptsReturn);
