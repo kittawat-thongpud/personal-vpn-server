@@ -87,6 +87,22 @@ jobs:
           docker compose --profile hy2 build xray hysteria
           python3 -m venv "$RUNNER_TEMP/env"
           "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+      - name: Record local OCI digests and verify the deployment bundle
+        if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage') || contains(github.event.head_commit.message, 'qualify snapshots')
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+          "$RUNNER_TEMP/env/bin/python" scripts/ci/stage_peregrine.py snapshot
+          cat server-stage/server.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage')
+        with:
+          name: server-${{ github.sha }}-${{ github.run_attempt }}
+          path: server-stage
+          if-no-files-found: error
+          retention-days: 1
       - name: Mount, port and state isolation
         run: sudo "$RUNNER_TEMP/env/bin/python" scripts/container_smoke.py
       - name: Live revocation and downgrade with original credentials
@@ -556,10 +572,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
-          python3 scripts/ci/junit.py junit ChartScaleTest ConnectionActionTest#textContrastRemainsAtLeastFourPointFiveAcrossEveryButtonGradient
+          python3 scripts/ci/junit.py junit SurfaceTest ChartScaleTest ConnectionActionTest#textContrastRemainsAtLeastFourPointFiveAcrossEveryButtonGradient
 
   p4-click-cancel:
-    needs: [p1-baseline, p1-android-abi]
+    needs: [p1-baseline, p1-android-abi, p2-platform-unit, p2-leak-cancel]
     if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-click-cancel')
     permissions:
       contents: read
@@ -575,6 +591,10 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
           python3 scripts/ci/junit.py junit ConnectionActionTest#pendingWorkCanBeCancelledEvenWhenSettingsAreDirty RecoveryTest#newNetworkWakesBackoffAndCancellationIsPrompt
+
+          gh run download "$GITHUB_RUN_ID" --name "click-windows-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir click-windows
+          gh run download "$GITHUB_RUN_ID" --name "device-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir device
+          python3 scripts/ci/check_click.py
 
   p4-upgrade-package:
     needs: p1-baseline
@@ -602,7 +622,10 @@ jobs:
       - run: python3 scripts/ci/validate.py docs
 
   p4-stage:
-    needs: p1-baseline
+    needs: [p1-baseline, p1-server-integration, p2-platform-unit, p2-windows-runtime, p2-leak-cancel, p4-windows-ui, p4-android-ui, p4-token-surface, p4-click-cancel, p4-docs, p4-upgrade-package]
+    permissions:
+      contents: read
+      actions: read
     if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage')
     runs-on: ubuntu-24.04
     steps:
@@ -612,3 +635,34 @@ jobs:
       - name: Exercise isolated stage and checksums with synthetic packages
         working-directory: client/release
         run: python3 -m unittest -v test_release.CompleteBundleTest.test_staging_identity_and_inventory_without_publication
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: stage-x86
+          key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-x86
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: stage-x64
+          key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-x64
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: android-stage
+          key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
+          fail-on-cache-miss: true
+      - name: Verify exact packages from this run without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "device-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir device
+          gh run download "$GITHUB_RUN_ID" --name "server-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir server-stage
+          python3 scripts/ci/stage_peregrine.py check
+          cat qualified/CLIENT-RELEASE.json qualified/server.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualified-${{ github.sha }}-${{ github.run_attempt }}
+          path: qualified
+          if-no-files-found: error
+          retention-days: 14

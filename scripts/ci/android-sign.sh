@@ -14,7 +14,7 @@ unset STORE_B64
 "$tools/zipalign" -P 16 4 "$input" "$RUNNER_TEMP/aligned.apk"
 input="$RUNNER_TEMP/aligned.apk"
 "$tools/zipalign" -c -P 16 4 "$input"
-"$tools/apksigner" sign --ks "$store" --ks-type PKCS12 --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out "$output" "$input"
+"$tools/apksigner" sign --v4-signing-enabled false --ks "$store" --ks-type PKCS12 --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out "$output" "$input"
 unset STORE_PASS
 "$tools/apksigner" verify --verbose --print-certs "$output" > android-stage/ANDROID-SIGNATURE.txt
 test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' android-stage/ANDROID-SIGNATURE.txt)" = f3b001e35be832185f44fa115dccc3033cfbff0b7bb91f2cae819b7608abe896

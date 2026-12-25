@@ -88,6 +88,8 @@ def select(event, branch, version, subject, paths):
             selected.update(("p2-platform-unit","p2-windows-runtime","p4-windows-ui"))
         if any(p.startswith(("client/android/","scripts/ci/android")) for p in paths):
             selected.update(("p2-android-runtime","p2-leak-cancel","p4-android-ui"))
+        if "qualify snapshots" in subject:
+            selected.update(("p1-server-unit","p1-server-integration"))
         if "qualify upgrade" in subject:
             selected.update(("p2-android-runtime","p2-leak-cancel","p4-upgrade-package"))
         if any(p.startswith(("spec/","scripts/ci/validate")) for p in paths):
