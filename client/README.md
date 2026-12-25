@@ -14,8 +14,11 @@ No partial platform release is published if a required platform fails. Signing
 keeps the existing Android identity so a normal APK update preserves settings.
 Builds and installer uploads occur in Actions. The optional manual `publish=false`
 run qualifies code without publishing a stable release or modifying snapshot branches.
-Private QA drafts can hold checked installers and synthetic UI diagnostics for
-review, and are removed after publication.
+GitHub Releases shows only the matching version section from RELEASE-NOTES.md.
+Client test runs do not create draft releases. Optional review uploads
+(`stage_installers` and `stage_previews`) are off by default and retained as
+Actions artifacts for one day. Repository readers can download those artifacts.
+Use synthetic data only and keep personal profiles and credentials out of uploads.
 For an already published version, changes limited to release automation/docs
 validate without rebuilding or replacing its installers. App/native/package
 changes still require a version increment.
