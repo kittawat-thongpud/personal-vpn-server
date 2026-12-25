@@ -1,0 +1,46 @@
+name: Phase 1 container recovery
+on:
+  push:
+    branches: [bench/phase1-103]
+    paths: ['.github/workflows/phase1-crash.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        case: ["crash"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare digest-pinned cores outside the lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)'
+
+          if ! command -v ethtool >/dev/null || ! sudo modprobe sch_netem; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool "linux-modules-extra-$(uname -r)"
+          fi
+      - name: Run isolated scenario
+        run: |
+          docker compose --profile hy2 build xray hysteria
+          anchor='alpine:3.22.2@sha256:4b7ce07002c69e8f3d704a9c5d6fd3053be500b7f1c69fc0d80990c2ad8dd412'
+          docker run -d --name pvn-isolated-ci --network none --read-only --cap-drop ALL "$anchor" sleep 1800
+          trap 'docker rm -f pvn-isolated-ci' EXIT
+          pid=$(docker inspect -f '{{.State.Pid}}' pvn-isolated-ci)
+          sudo GITHUB_ACTIONS=true nsenter -t "$pid" -n "$RUNNER_TEMP/bench/bin/python" -u tests/phase1_recovery.py crash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.case }}
+          path: measurements/*.json
+          retention-days: 30
+          if-no-files-found: error
