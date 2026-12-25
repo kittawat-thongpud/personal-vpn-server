@@ -1,4 +1,4 @@
-name: Phase 1 multi-user jitter matrix
+name: Phase 1 multi-user jitter matrix with verified UDP peers
 on:
   push:
     branches: [bench/phase1-103]
