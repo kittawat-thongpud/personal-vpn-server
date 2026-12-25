@@ -181,6 +181,12 @@ public static class MobileValidation
                             var button = elements.OfType<Button>().Single(x=>x.Name=="ConnectButton");
                             var label = elements.OfType<TextBlock>().Single(x=>x.Name=="PowerLabel");
                             var cause = elements.OfType<TextBlock>().Single(x=>x.Name=="CauseText");
+                            var serverCard=elements.OfType<Button>().Single(x=>x.Name=="ServerCard");
+                            var endpoint=elements.OfType<TextBlock>().Single(x=>x.Name=="ProfileDetail");
+                            var endpointRect=endpoint.TransformToAncestor(serverCard).TransformBounds(new Rect(endpoint.RenderSize));
+                            Assert(endpointRect.Height>0 && endpointRect.Bottom<=serverCard.ActualHeight-serverCard.Padding.Bottom-serverCard.BorderThickness.Bottom+0.5 &&
+                                   endpoint.ActualHeight+1>=endpoint.DesiredSize.Height-endpoint.Margin.Top-endpoint.Margin.Bottom,
+                                   $"Profile endpoint cut short at {pct}% {endpointRect}");
                             var graph=elements.Single(x=>x.Name=="TrafficCard");
                             var top=graph.TransformToAncestor(window).TransformBounds(new Rect(graph.RenderSize)).Top;
                             var pixelTop=graph.TransformToAncestor(surface).TransformBounds(new Rect(graph.RenderSize)).Top;

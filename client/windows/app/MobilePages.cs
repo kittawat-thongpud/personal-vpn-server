@@ -42,6 +42,9 @@ public sealed partial class MainWindow
         card.Children.Add(flag);
         var labels = Stack(); var name = Text(profile?.Name ?? "Add your server", 14); name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; labels.Children.Add(name);
         var endpointLabel = Text(profile == null ? "Import a device profile" : backend.Running ? $"Applied · {displayed.Protocol} · {backend.CaptureStatus}" : DisplayEndpoint(profile), 11, "Secondary"); endpointLabel.TextWrapping = TextWrapping.NoWrap; endpointLabel.TextTrimming = TextTrimming.CharacterEllipsis; endpointLabel.ToolTip = endpointLabel.Text; labels.Children.Add(endpointLabel); Grid.SetColumn(labels, 1); card.Children.Add(labels);
+        name.Margin = new Thickness(0);
+        endpointLabel.Name = "ProfileDetail";
+        endpointLabel.Margin = new Thickness(0, 1, 0, 0);
         activeHeader=name; activeInfo=endpointLabel;
         if (profile != null) { var measured = LatencyLabel(profile); Grid.SetColumn(measured,2); card.Children.Add(measured); }
         var arrow = Text("›", 24, "Link"); arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);

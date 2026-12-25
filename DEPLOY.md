@@ -1,172 +1,46 @@
-# Install a private GitHub Release on the VPS
+# Deploy Personal VPN · Peregrine 1.0.0
 
-This path downloads everything from GitHub to the VPS. No upload from the client
-in China and no image build on the VPS are needed.
+Use this procedure for a **fresh** Linux amd64 installation during an approved deployment window. An existing installation needs [the migration and rollback runbook](docs/reforge/SERVER_UPGRADE_v1.md). Never run `init` over an existing server. CI qualification does not publish images or authorize deployment.
 
-The default release image archive supports **Linux x64/amd64** (the selected Vultr
-plan). Private GHCR images also support arm64, through `compose.registry.yaml`.
+## Prepare a verified bundle
 
-## Download the private release
-
-On Ubuntu 24.04, install the GitHub CLI from Ubuntu's package repository:
-
-```sh
-sudo apt-get update
-sudo apt-get install -y gh
-```
-
-For this private repository, use a fine-grained GitHub token restricted to
-`kittawat-thongpud/personal-vpn-server` with **Contents: Read-only**. Set a short
-expiry. The token is only needed for downloading release assets; the image archive
-does not require a GHCR token. Enter it at the password-style prompt below; do not
-put the token literal in a command or send it in chat.
-
-Run these commands in **Bash on the VPS**:
+Obtain the approved `personal-vpn-v<version>.tar.gz`, matching linux/amd64 image archives and authenticated checksums for one build. Check the source revision, archive hashes and Xray/Hysteria digests against `release.json` and the trusted build record. Inspect the archive contents before extracting as root. Stop if the assets or provenance are missing. Commands below assume a root shell on a clean host with Docker Engine, Compose v2, Python 3 and venv. Set BUNDLE, XRAY_IMAGE and HY2_IMAGE to verified absolute paths.
 
 ```bash
-mkdir -p "$HOME/vpn-release-v0.1.1"
-cd "$HOME/vpn-release-v0.1.1"
-read -r -s -p 'GitHub read-only token: ' GH_TOKEN
-printf '\n'
-export GH_TOKEN
-gh release download v0.1.1 --repo kittawat-thongpud/personal-vpn-server \
-  --pattern 'personal-vpn-*.tar.gz' --pattern 'images-linux-amd64-*.tar.gz' --pattern SHA256SUMS
-unset GH_TOKEN
-sha256sum -c SHA256SUMS
-```
-
-The first release must have finished publishing in Actions before download works.
-Failed checksum or missing assets: stop and inspect the failed download rather than
-loading images. `read -s` prevents terminal echo; the token value is not stored in
-shell history. `unset` clears it from the current shell after download.
-
-## Install Docker and load the prebuilt images
-
-On the **first installation**, use a fresh deployment directory:
-
-```bash
-sudo install -d -m 0755 /opt/personal-vpn
-sudo tar -xzf personal-vpn-v0.1.1.tar.gz -C /opt/personal-vpn
+set -eu
+umask 077
+test ! -e /opt/personal-vpn
+mkdir /opt/personal-vpn
 cd /opt/personal-vpn
-sudo sh scripts/install-docker-ubuntu.sh
+tar -xzf "$BUNDLE"
+docker load -i "$XRAY_IMAGE"
+docker load -i "$HY2_IMAGE"
+docker compose version
+docker compose --profile '*' config --images
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-The helper follows Docker's official Ubuntu APT repository. It installs Docker
-Engine, Compose, and Python venv. It leaves existing working Docker installations
-in place, does not reboot, and does not change firewall rules.
+Local image tags must match `compose.yaml` exactly. If an authenticated registry deployment was approved instead, use the digest-pinned `compose.registry.yaml` and pass `--registry` to check-deployment, start and revoke-device --apply. Authenticate with read-only access before pulling. Never put credentials in the bundle.
 
-Load the image archive downloaded above (replace the path if you used a different
-account or download directory):
+## Configure one device
+
+Allow TCP 443 for REALITY and UDP 443 for Hysteria 2. Keep SSH management access restricted. Pinned TLS uses the `hy2` profile. For ACME use `--hy2-mode acme --hy2-domain NAME --acme-email EMAIL` with a valid DNS record and TCP 80 for `hy2-acme`. Both modes require the literal VPS IP. Select a reachable TLS 1.3 / HTTP/2 target and matching SNI. Set VPS_IP, TARGET_HOST and SERVER_NAME in the shell.
 
 ```bash
-sudo docker load -i "$HOME/vpn-release-v0.1.1/images-linux-amd64-v0.1.1.tar.gz"
-sudo python3 -m venv .venv
-sudo .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python vpnctl.py init --endpoint "$VPS_IP" \
+  --reality-target "$TARGET_HOST:443" --reality-sni "$SERVER_NAME" --hy2-mode pinned
+.venv/bin/python vpnctl.py add-device laptop
+.venv/bin/python vpnctl.py doctor
+.venv/bin/python vpnctl.py check-deployment
+.venv/bin/python vpnctl.py start
+docker compose --profile '*' ps
 ```
 
-## Select the REALITY target, initialize, and start
+Check read-only runtime mounts for Xray GID 10001 and Hysteria GID 10002. Keep directories 750 and files 640. For a missing mount, verify the working directory, group and mode. Restore authoritative state from an encrypted backup before `vpnctl.py render` if state is missing. Never initialize replacement keys for a mount failure. The local doctor and startup checks do not verify the Internet path. Import only the intended device's files from `exports/laptop/` (xray.json, hysteria.json, links.txt) over a secure channel. Verify authenticated HTTPS and expected exit address from a controlled client for each protocol.
 
-Replace both `YOUR_TARGET_HOST` and `YOUR_TARGET_SNI` with a selected TLS1.3/H2
-target reachable from the VPS. Do not use these placeholders literally.
+## Operate and recover
 
-```bash
-sudo install -d -m 0750 -g 10001 runtime
-sudo docker compose run --rm --no-deps --interactive=false xray tls ping YOUR_TARGET_HOST:443
-sudo .venv/bin/python vpnctl.py init \
-  --endpoint YOUR_VPS_IP \
-  --reality-target YOUR_TARGET_HOST:443 \
-  --reality-sni YOUR_TARGET_SNI
-sudo .venv/bin/python vpnctl.py add-device windows
-sudo .venv/bin/python vpnctl.py start
-sudo docker compose --profile hy2 ps
-```
+Use the same venv for all management commands. `vpnctl.py list-devices` checks membership and `vpnctl.py export laptop` refreshes that device's export. Use a unique name for every device. After add-device, configure or render, run doctor, check-deployment and start during a maintenance window. Start recreates containers and interrupts sessions. After `vpnctl.py rotate-certificate` for pinned TLS, redistribute the new pin before reconnecting.
 
-The release `compose.yaml` has **no build instructions** and uses `pull_policy:
-never`, so it uses only the versioned images from `docker load`. Native services
-still use the same nonroot UID, read-only filesystem, and isolated Docker bridge.
-Secrets are generated on the VPS, not in GitHub Actions.
-
-`start` checks the state, required runtime files and container GID permissions,
-normalizes Compose and checks both config bind mounts, and runs Xray's config test
-**inside its image** before starting both services. It uses explicit absolute
-project/Compose paths. It also verifies the mounts on the resulting containers.
-You can run it from another directory using absolute paths:
-
-```bash
-sudo /opt/personal-vpn/.venv/bin/python /opt/personal-vpn/vpnctl.py check-deployment
-sudo /opt/personal-vpn/.venv/bin/python /opt/personal-vpn/vpnctl.py start
-```
-
-`check-deployment` leaves the VPN services stopped if they were stopped; its Xray
-validation uses a temporary container without publishing ports. `start` recreates
-both services to apply the current config, interrupting existing sessions. Neither
-command builds an image. Local running status does not establish public tunnel
-reachability or REALITY target compatibility.
-
-## Missing config or mount errors
-
-The image contains the core binary. The host deployment must contain:
-
-```text
-/opt/personal-vpn/.state/server.json  # authoritative server/device credentials
-/opt/personal-vpn/runtime/xray.json
-/opt/personal-vpn/runtime/hysteria.json
-/opt/personal-vpn/runtime/tls.crt     # pinned mode
-/opt/personal-vpn/runtime/tls.key     # pinned mode
-```
-
-Compose mounts the **directory** `./runtime` read-only at `/etc/vpn` in both
-containers. Paths resolve from the selected Compose project. Do not copy the two
-Compose files to another directory while leaving the state/runtime behind, and
-do not replace this bind mount with an empty named volume. Docker is configured
-to reject a missing host directory rather than silently create one.
-
-If `.state/server.json` exists but generated JSON files are missing, regenerate
-them in the same deployment; this preserves device credentials and the TLS pin:
-
-```bash
-sudo /opt/personal-vpn/.venv/bin/python /opt/personal-vpn/vpnctl.py render
-sudo /opt/personal-vpn/.venv/bin/python /opt/personal-vpn/vpnctl.py start
-```
-
-Missing TLS key/certificate files require restoration from backup. Do not run
-`rotate-certificate` as a file-path fix: rotation changes the pin on every client.
-If the state file is absent, locate the original deployment/backup before running
-`init`; initialization is for a genuinely new server. Do not share state, runtime
-or exported client profiles when reporting errors. `doctor` and `check-deployment`
-report file paths and validation status without printing credential contents.
-
-For manual `docker compose run` commands in pasted Bash scripts, use
-`--interactive=false`. Compose's default stdin attachment can otherwise consume
-the remaining script input, leaving subsequent startup commands unexecuted.
-
-Allow cloud firewall TCP443 and UDP443, plus SSH22 restricted to your admin IP.
-TCP80 is only needed later for ACME HTTP challenges. See README.md for credentials,
-client exports, pin enforcement, certificate rotation, tuning, and revocation.
-
-## Updates and rollback
-
-For a new version, download its release assets to a **new** directory, verify
-SHA256SUMS, and load the image archive. Back up existing `.state/`, `runtime/`, and
-the named ACME volume before changing deployment files. Do not replace these state
-directories with files from another server or rerun `init` on an existing deployment.
-
-Replace only the release-managed source/configuration templates with the new
-version, run `vpnctl.py render`, then `vpnctl.py start` with the deployment's venv.
-Keep the previous Compose files and images for rollback. Do not run `down -v`.
-
-## Direct private GHCR pull (optional)
-
-`compose.registry.yaml` uses exact image SHA256 digests and supports amd64/arm64.
-Private container pulls require authentication to `ghcr.io` with a token allowed
-to read those packages (GitHub documents a classic PAT with `read:packages`).
-Use `docker login ghcr.io --password-stdin` with that token, then consistently use
-`vpnctl.py start --registry` or
-`docker compose -f compose.registry.yaml --profile hy2 ...` for this deployment.
-The default release-archive path above only needs read access to this repository's
-release assets and avoids storing registry credentials on the VPS.
-
-References: [GitHub private release download](https://cli.github.com/manual/gh_release_download),
-[fine-grained repository permissions](https://docs.github.com/en/rest/releases/assets),
-[GHCR authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),
-[Docker Ubuntu installation](https://docs.docker.com/engine/install/ubuntu/).
+To revoke, run `.venv/bin/python vpnctl.py revoke-device laptop --apply`, check both fresh start times and confirm that the revoked credentials fail. Repeat --apply if verification fails. Preserve current revocations when rolling back. Protect backups of state, runtime, image digests and ACME volume data. Never share raw exports, secrets or server state in an issue.

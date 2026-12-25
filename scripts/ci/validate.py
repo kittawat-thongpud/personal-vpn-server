@@ -88,6 +88,38 @@ def docs():
     assert all(k in text for k in ["doctor","revoke-device","--apply","install -m 640","hy2-acme",
                                     "check-deployment","Roll back","docker load","digest","0.1.1"])
     assert "Gate 1" in Path("docs/reforge/PHASE_LEDGER.md").read_text(encoding="utf8")
+    registry = json.loads(Path("spec/runtime_registry.json").read_text())
+    release = Path("VERSION").read_text().strip().split("-")[0]
+    checks = {
+        "README.md": ["TCP {server_port}", "UDP {server_port}", "DDNS", "Inspector"],
+        "DEPLOY.md": ["TCP {acme_port}", "GID {xray_id}", "GID {hysteria_id}", "check-deployment",
+                      "--registry", "--apply", "links.txt", "xray.json", "hysteria.json"],
+        "client/windows/README.md": ["PersonalVpnService", "asInvoker", "19041", "MTU {mtu}",
+            "HTTP {proxy_http_port}", "SOCKS {proxy_socks_port}", "TunnelOnly", "WinINet", "x86", "x64", "Disconnect & exit"],
+        "client/android/README.md": ["arm64-v8a", "x86_64", "API 29", "0.9.8", "MTU {android_mtu}", "Import files"],
+        "ROUTING.md": ["Block", "TunnelOnly", "policy_direct", "os_excluded", "bypass_mode"],
+        "client/android/ROUTING.md": ["UID", "addDisallowedApplication", "DNS Shield", "bypass_mode"],
+        "RECOVERY.md": ["{retry_cap} retries", "{jitter_percent}%", "{log_max_entries}", "{log_max_bytes}",
+                        str(registry["policy_direct_recovery_ms"]//1000)+" s", "Diagnose"],
+        "client/android/RECOVERY.md": ["Paused", "Cancel", "Diagnose", "Disconnect", "Force-stop"],
+    }
+    cli = Path("vpnctl.py").read_text(encoding="utf8")
+    for name, fields in checks.items():
+        path = Path(name)
+        body = path.read_text(encoding="utf8")
+        expected = [s.format_map(registry) for s in fields]
+        for value in [*expected, "Peregrine "+release]:
+            assert value in body, (name, value)
+        links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", body)
+        for link in links:
+            target = (path.parent / link).resolve()
+            assert target.is_relative_to(ROOT) and target.is_file(), (name, link)
+        if name == "DEPLOY.md":
+            commands = "\n".join(line for line in body.replace("\\\n", " ").splitlines() if "vpnctl.py " in line)
+            for token in re.findall(r"vpnctl\.py ([a-z-]+)", body)+re.findall(r"(?<!\w)--[a-z0-9-]+", commands):
+                assert f'"{token}"' in cli, (name, token)
+        print("P4-13", name, "links", len(links), "checked", ", ".join(expected))
+        text += "\n"+body
     for block in re.findall(r"\x60{3}bash\n(.*?)\x60{3}",text,re.S):
         subprocess.run(["bash","-n"],input=block,text=True,check=True)
 
