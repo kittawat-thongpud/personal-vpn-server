@@ -137,8 +137,8 @@ def video(proxy, target, start, end):
                 rtt=summary(list(samples.values())), abs_delta=summary(delta), status=status)
 
 
-def trial(b, participants, rtt, jitter, loss, rate, duration):
-    with shape(b,rtt,jitter,loss,rate), contextlib.closing(Processes(b.work)) as clients:
+def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000):
+    with shape(b,rtt,jitter,loss,rate,queue_limit), contextlib.closing(Processes(b.work)) as clients:
         cfgs = [b.config(proto,j) for j,proto in enumerate(participants)]
         # Do not let failures disappear from the per-user throughput vector.
         barrier = threading.Barrier(len(cfgs),timeout=20)

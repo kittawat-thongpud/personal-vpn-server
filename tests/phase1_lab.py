@@ -181,7 +181,7 @@ def lab(cpu, users, handler=Echo, external=False):
 
 
 @contextlib.contextmanager
-def shape(b, rtt=100, jitter=0, loss=0, rate=100):
+def shape(b, rtt=100, jitter=0, loss=0, rate=100, queue_limit=10000):
     # Use separate downstream/upstream queues, shared by all accounts and protocols.
     # Only encrypted transport ports are selected. Neither SOCKS nor the target is shaped.
     run('tc','qdisc','add','dev','lo','root','handle','1:','prio','bands','3','priomap',*(['0']*16))
@@ -194,7 +194,7 @@ def shape(b, rtt=100, jitter=0, loss=0, rate=100):
                 params += ['loss',f'{loss}%']
             params += ['rate',f'{rate}mbit']
             run('tc','qdisc','add','dev','lo','parent',f'1:{band}','handle',f'{band}0:',
-                'netem','limit','10000',*params)
+                'netem','limit',str(queue_limit),*params)
             for proto, port in zip((6,17),b.transport):
                 run('tc','filter','add','dev','lo','protocol','ip','parent','1:', 'prio','1',
                     'u32','match','ip','protocol',str(proto),'0xff',
