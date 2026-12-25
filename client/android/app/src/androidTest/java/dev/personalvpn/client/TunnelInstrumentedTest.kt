@@ -306,23 +306,50 @@ class TunnelInstrumentedTest {
     // transport. The emulator can retire a cellular path well after Wi-Fi comes up.
     // The lifecycle test still requires physical loss, cellular and Wi-Fi recovery.
     private fun establishWifiBaseline(device: UiDevice) {
+        check(!Repository.state.value.active && captureName() == null)
+        val manager = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+        val target = java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(10,0,2,2)),18445)
+        fun awaitRadio(transport: Int, label: String) {
+            var previous: android.net.Network? = null
+            var since = 0L
+            var cause = "no usable network"
+            // Only the emulator's private test listener, before the measured
+            // interval. OS capabilities can precede a usable NAT path.
+            try {
+                waitFor("Reachable $label fixture underlay", 40) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val link = manager.activeNetwork?.takeIf { n ->
+                        manager.getNetworkCapabilities(n)?.let {
+                            it.hasTransport(transport) &&
+                                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        } == true && manager.getLinkProperties(n)?.linkAddresses?.isNotEmpty() == true
+                    }
+                    if (link != previous) { previous = link; since = now }
+                    if (link == null) return@waitFor false
+                    try {
+                        link.socketFactory.createSocket().use { it.connect(target, 1000) }
+                        java.net.Socket(java.net.Proxy.NO_PROXY).use { it.connect(target, 1000) }
+                        now - since >= 2000 && manager.activeNetwork == link
+                    } catch (e: java.io.IOException) {
+                        since = now
+                        cause = e.javaClass.simpleName + " " + e.message
+                        false
+                    }
+                }
+            } catch (e: IllegalStateException) {
+                error("Fixture precondition failed on $label network=$previous cause=$cause " + e.message)
+            }
+            println("Transport ready before measurement: $label network=$previous bound+default sockets")
+        }
+        // Retire the boot-time Wi-Fi association and recreate it via the
+        // same physical handover as the live recovery test.
+        device.executeShellCommand("svc wifi disable")
+        device.executeShellCommand("svc data enable")
+        awaitRadio(NetworkCapabilities.TRANSPORT_CELLULAR, "cellular")
         device.executeShellCommand("svc wifi enable")
         device.executeShellCommand("svc data disable")
-        val manager = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
-        var previous: android.net.Network? = null
-        var since = 0L
-        waitFor("Stable Wi-Fi underlay before same-core checks", 40) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            val wifi = manager.activeNetwork?.takeIf { n ->
-                manager.getNetworkCapabilities(n)?.let {
-                    it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                } == true && manager.getLinkProperties(n)?.linkAddresses?.isNotEmpty() == true
-            }
-            if (wifi != previous) { previous = wifi; since = now }
-            wifi != null && now - since >= 2000
-        }
+        awaitRadio(NetworkCapabilities.TRANSPORT_WIFI, "wifi")
         println("Same-core baseline verified on Wi-Fi with cellular disabled")
     }
     @Test fun uniqueUidExclusionAndStricterHandover() {
