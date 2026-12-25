@@ -53,6 +53,27 @@ internal sealed class AppFamilyMatcher
         }
     }
 
+    // Resolve in the caller's account, before changing a running session.
+    // Keep unrelated, absent plain Bypass paths intact for removable disks.
+    internal static int RefreshInstalledPaths(TunnelPolicy policy,CancellationToken cancel)
+    {
+        if (policy.Mode=="Disabled") return 0;
+        var changes=new List<(TunnelException Entry,string Path)>();
+        var paths=new HashSet<string>(Paths);
+        foreach(var rule in policy.Entries.Where(e=>e.ParentImage==null))
+        {
+            cancel.ThrowIfCancellationRequested();
+            var path=PackagedImage.Resolve(rule.Value);
+            if(!paths.Add(path))
+                throw new InvalidOperationException("Two rules refer to the same updated app. Remove the duplicate in App Tunnel.");
+            if((rule.IncludeFamily || rule.Action=="TunnelOnly") && !File.Exists(path))
+                throw new InvalidOperationException($"Cannot find {Path.GetFileName(path)}. In App Tunnel, edit the rule and choose the installed .exe again. No changes applied.");
+            if(!Paths.Equals(path,rule.Value)) changes.Add((rule,path));
+        }
+        foreach(var (entry,path) in changes) entry.Value=path;
+        return changes.Count;
+    }
+
     internal static void Prepare(TunnelPolicy policy,CancellationToken cancel)
     {
         if(policy.Mode=="Disabled") return;
@@ -76,14 +97,21 @@ internal sealed class AppFamilyMatcher
         foreach(var root in roots.Values)
         {
             string folder=Path.GetDirectoryName(Path.GetFullPath(root.Value))!;
-            if(Path.GetPathRoot(folder)==folder || folder.StartsWith(@"\\",StringComparison.Ordinal) ||
-                (File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0 ||
-                new[]{Environment.SpecialFolder.Windows,Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
-                    Environment.SpecialFolder.UserProfile,Environment.SpecialFolder.LocalApplicationData}
-                    .Any(f=>Paths.Equals(folder,Environment.GetFolderPath(f))))
-                throw new InvalidOperationException("Select a dedicated local installation directory.");
-            var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true, IgnoreInaccessible=false,AttributesToSkip=FileAttributes.ReparsePoint};
-            foreach(string image in Directory.EnumerateFiles(folder,"*.exe",options).OrderBy(p=>p,Paths)) Add(root,image);
+            try
+            {
+                if(Path.GetPathRoot(folder)==folder || folder.StartsWith(@"\\",StringComparison.Ordinal) ||
+                    (File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0 ||
+                    new[]{Environment.SpecialFolder.Windows,Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
+                        Environment.SpecialFolder.UserProfile,Environment.SpecialFolder.LocalApplicationData}
+                        .Any(f=>Paths.Equals(folder,Environment.GetFolderPath(f))))
+                    throw new InvalidOperationException("Select a dedicated local installation directory.");
+                var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true, IgnoreInaccessible=false,AttributesToSkip=FileAttributes.ReparsePoint};
+                foreach(string image in Directory.EnumerateFiles(folder,"*.exe",options).OrderBy(p=>p,Paths)) Add(root,image);
+            }
+            catch(Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException($"Cannot read all helpers for {Path.GetFileName(root.Value)}. Choose the installed .exe again or check folder access. No changes applied.",e);
+            }
         }
         var matcher=new AppFamilyMatcher();
         foreach(var item in LiveProcessDiscovery.Snapshot().OrderBy(x=>x.Key.Created))

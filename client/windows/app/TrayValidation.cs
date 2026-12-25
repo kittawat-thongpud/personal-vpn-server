@@ -92,6 +92,7 @@ public static class TrayValidation
         state = state with { Stopping = true }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);
         Assert(!menu["connect"].Enabled && menu["connect"].Text == "Stopping…", "Stop must block repeated actions during cleanup.");
         state = state with { Stopping = false, Status = "Connected", HasReality = false }; tray.Rebuild(); menu = Items(tray.MenuForTest.Items).Where(x => x.Name != "").ToDictionary(x => x.Name);
+        Assert(menu["release"].Enabled && menu["release"].Text=="Disconnect","Pending edits must retain an explicit Disconnect.");
         Assert(!menu["protocol:REALITY"].Enabled && menu["connect"].Text == "Apply & reconnect", "Unsupported protocol or dirty state incorrect.");
         tray.Dispose(); tray.Dispose(); tray.Update();
         result.Add("tray menu state, dispatch, profile / protocol checks, busy guards and idempotent disposal");

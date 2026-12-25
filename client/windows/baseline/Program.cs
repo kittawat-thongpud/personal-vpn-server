@@ -66,6 +66,7 @@ foreach (string name in args)
     }
     if(name=="FamilyIdentity")
     {
+        RuleRegression.Run();
         var tree=new AppFamilyMatcher();
         var images=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase){@"C:\Suite\host.exe"};
         var parent=new OpenImage(new(10,100),1,@"C:\Suite\host.exe","host",1);

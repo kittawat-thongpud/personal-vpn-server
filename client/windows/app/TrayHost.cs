@@ -92,7 +92,7 @@ public sealed class TrayHost : IDisposable
         var primary = ConnectionActions.Current(s.Status, s.Running, s.Busy, s.Stopping, s.Dirty);
         bool pending = primary is ConnectionAction.Cancel or ConnectionAction.Stopping;
         menu.Items.Add(Item("connect", ConnectionActions.Label(primary), ConnectionActions.Enabled(primary, s.Profiles.Count > 0)));
-        if (s.Status=="Paused" && s.Running)
+        if ((s.Status=="Paused" || primary==ConnectionAction.Apply) && s.Running)
             menu.Items.Add(Item("release","Disconnect",!pending));
         else menu.Items.Add(Item("reconnect", "Reconnect", s.Running && !pending));
         if (s.CanRetry && s.Status=="Reconnecting" && !s.Stopping) menu.Items.Add(Item("retry-now","Retry now"));

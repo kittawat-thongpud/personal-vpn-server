@@ -13,6 +13,11 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PersonalVpn;
 
+internal sealed class ReconfigurationRequiredException : InvalidOperationException
+{
+    internal ReconfigurationRequiredException() : base("The active session must be disconnected before applying these changes.") { }
+}
+
 internal record SessionRequest(string Operation, Guid Session, Settings? Configuration = null)
 {
     public void Validate()
@@ -32,7 +37,8 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
 }
 internal record SessionReply(Guid Session, string State, string Reason, string ExitIp,
     long Sent, long Received, int Locks, long Generation, string? Bypass = null, int CorePid = 0, string Mode = "", int ExcludedPrefixes = 0,
-    string? HealthTrace=null,int Retries=0,long? Due=null,long NetworkEventMs=0, string? Diagnosis=null, int LeasedRows=0);
+    string? HealthTrace=null,int Retries=0,long? Due=null,long NetworkEventMs=0, string? Diagnosis=null, int LeasedRows=0,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RequiresDisconnect=false);
 internal static class SessionChannel
 {
     private const string Name = "PersonalVpnService.Peregrine.1";

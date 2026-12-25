@@ -72,6 +72,7 @@ internal static class UplinkChecks
             if(!body.StartsWith("HTTP/1.1 200 ") || !body.EndsWith("\r\n\r\nuplink-ok"))
                 throw new IOException("Missing authenticated origin payload");
         }
+        var appDir=Directory.CreateTempSubdirectory("pv-uplink-");
         bool started=false;
         try
         {
@@ -87,6 +88,34 @@ internal static class UplinkChecks
                 throw new IOException("Missing service lease, core or WFP");
             Check(0,0);
             await Payload();
+
+            // Exercise a real live edit and the two outcomes of the dialog:
+            // rejection keeps this session intact, explicit Disconnect allows
+            // a fresh session with the entire installed family protected.
+            var proposal=settings.Snapshot();
+            string main=Path.Combine(appDir.FullName,"sample.exe");
+            File.Copy(Environment.ProcessPath!,main);
+            File.Copy(main,Path.Combine(appDir.CreateSubdirectory("bin").FullName,"helper.exe"));
+            proposal.Apps.Entries.Add(new(){Kind="App",Value=main,Action="TunnelOnly",IncludeFamily=true});
+            AppFamilyMatcher.RefreshInstalledPaths(proposal.Apps,CancellationToken.None);
+            AppFamilyMatcher.Prepare(proposal.Apps,CancellationToken.None);
+            if(proposal.Apps.Entries.Count!=2) throw new IOException("Missing helper");
+            var pending=await SessionChannel.Call(new("connect",session,proposal),CancellationToken.None);
+            var unchanged=await Command("status");
+            if(!pending.RequiresDisconnect || pending.Reason!="Request rejected" || pending.Session!=session ||
+                unchanged.CorePid!=active.CorePid || unchanged.Locks!=active.Locks || unchanged.Generation!=active.Generation)
+                throw new IOException("Live edit changed a running session before explicit disconnect");
+            await Command("disconnect");
+            await Wait("Disconnected"); started=false;
+            Check(1,fixture.WeakHostSend);
+            session=Guid.NewGuid();
+            settings=proposal;
+            await Command("connect"); started=true;
+            var applied=await Wait("Verifying");
+            if(applied.Locks!=2 || applied.LeasedRows<1 || applied.CorePid==0 || PhysicalGuard.InstalledCount()!=36)
+                throw new IOException($"Unexpected app family protection: locks={applied.Locks}, filters={PhysicalGuard.InstalledCount()}");
+            Console.WriteLine($"PASS {protocol}: pending rules retained, explicit reapply locked parent and nested helper");
+            Check(0,0);
             await Command("cancel");
             await Wait("Paused");
             Check(0,0);
@@ -108,6 +137,7 @@ internal static class UplinkChecks
                 current.Forwarding=original.Forwarding; current.WeakHostSend=original.WeakHostSend;
                 PhysicalNetwork.Write(ref current);
                 Check(original.Forwarding,original.WeakHostSend);
+                appDir.Delete(true);
             }
         }
     }

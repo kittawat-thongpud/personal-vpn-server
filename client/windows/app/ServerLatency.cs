@@ -42,14 +42,21 @@ internal sealed class ServerLatency : IDisposable
     private readonly SemaphoreSlim workers = new(2);
     private CancellationTokenSource? foreground;
     private DateTime due;
-    private LatencyTarget[] targets = Array.Empty<LatencyTarget>();
-    public LatencyResult Get(LatencyTarget? target) => target != null && cache.TryGetValue(target.Key, out var result) ? result : new();
-    public void Profiles(IEnumerable<ServerProfile> profiles, string protocol)
+    private (string? Xray,string? Hysteria,string Protocol) selection;
+    public LatencyTarget? Selected { get; private set; }
+    public LatencyResult Get(LatencyTarget? target) => target != null && cache.TryGetValue(target.Key, out var result) &&
+        (result.Pending || DateTime.UtcNow-result.Checked<TimeSpan.FromMinutes(5)) ? result : new();
+    public void Select(ServerProfile? profile, string protocol)
     {
-        var next = profiles.Select(x => LatencyTarget.From(x,protocol)).OfType<LatencyTarget>().Distinct().ToArray();
-        if (!next.SequenceEqual(targets)) { Tick(false); due = DateTime.MinValue; }
-        targets = next;
-        foreach (string key in cache.Keys.Where(x => targets.All(t => t.Key != x)).ToArray()) cache.Remove(key);
+        var key=(profile?.Xray,profile?.Hysteria,protocol);
+        if (selection==key) return;
+        selection=key;
+        var next = profile==null ? null : LatencyTarget.From(profile,protocol);
+        if (Selected==next) return;
+        Tick(false);
+        due=DateTime.MinValue;
+        Selected=next;
+        foreach (string id in cache.Keys.Where(x=>x!=next?.Key).ToArray()) cache.Remove(id);
     }
     public void Tick(bool visible)
     {
@@ -61,24 +68,29 @@ internal sealed class ServerLatency : IDisposable
             return;
         }
         if (foreground == null) { foreground = new CancellationTokenSource(); due = DateTime.MinValue; }
-        if (DateTime.UtcNow >= due) { due = DateTime.UtcNow.AddMinutes(5); Refresh(false); }
+        if (DateTime.UtcNow >= due)
+        {
+            Refresh(false);
+            var last=Get(Selected);
+            due=last.Checked!=default && !last.Pending ? last.Checked.AddMinutes(5) : DateTime.UtcNow.AddMinutes(5);
+        }
     }
     public void Refresh(bool force = true, LatencyTarget? only = null)
     {
-        if (foreground == null || targets.Length != 1 || (only != null && only != targets[0])) return;
+        // Timer probes only the displayed VPS. A different configured endpoint
+        // requires an explicit tap on its own latency control.
+        var target=only??Selected;
+        if (foreground==null || target==null || (!force && target!=Selected)) return;
         NetworkInterface[] links;
         try { links = NetworkInterface.GetAllNetworkInterfaces().Where(x => x.OperationalStatus == OperationalStatus.Up && x.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 &&
             !(x.Name + " " + x.Description).Contains("VPN", StringComparison.OrdinalIgnoreCase) && !(x.Name + " " + x.Description).Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) && !(x.Name + " " + x.Description).Contains("Tailscale", StringComparison.OrdinalIgnoreCase) &&
             x.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any))).ToArray(); }
         catch (NetworkInformationException) { links = Array.Empty<NetworkInterface>(); }
         string network = string.Join(";", links.Select(x => x.Id + ":" + string.Join(",", x.GetIPProperties().UnicastAddresses.Select(a => a.Address))).OrderBy(x => x));
-        foreach (var target in only == null ? targets : new[] { only })
-        {
-            var previous = Get(target);
-            if (pending.Contains(target.Key) || (!force && previous.Network == network && previous.Checked != default && DateTime.UtcNow - previous.Checked < TimeSpan.FromMinutes(5))) continue;
-            pending.Add(target.Key); cache[target.Key] = previous with { Pending = true };
-            _ = Measure(target, links, network, foreground.Token);
-        }
+        var previous = Get(target);
+        if (pending.Contains(target.Key) || (!force && previous.Network==network && previous.Checked!=default)) return;
+        pending.Add(target.Key); cache[target.Key] = previous with { Pending = true };
+        _ = Measure(target, links, network, foreground.Token);
     }
     private async Task Measure(LatencyTarget target, NetworkInterface[] links, string network, CancellationToken token)
     {
@@ -106,7 +118,12 @@ internal sealed class ServerLatency : IDisposable
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { reason = "Timeout"; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e) when (e is SocketException or NetworkInformationException or InvalidOperationException or ArgumentException) { reason = "TCP unavailable"; }
-                if (!token.IsCancellationRequested && targets.Any(t => t.Key == target.Key)) cache[target.Key] = new(elapsed, DateTime.UtcNow, false, reason, network);
+                if (!token.IsCancellationRequested)
+                {
+                    var now=DateTime.UtcNow;
+                    cache[target.Key] = new(elapsed,now,false,reason,network);
+                    if (target==Selected) due=now.AddMinutes(5);
+                }
             }
             finally { workers.Release(); }
         }

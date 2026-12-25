@@ -35,7 +35,7 @@ public sealed partial class MainWindow : Window
     }
 #endif
     private readonly ServerLatency latency = new();
-    private readonly List<(TextBlock Text, LatencyTarget? Target)> latencyLabels = new();
+    private readonly List<(TextBlock Text, LatencyTarget? Target, bool Home)> latencyLabels = new();
     private Settings settings;
     private readonly ContentControl content;
     private readonly TextBlock subtitle;
@@ -137,7 +137,7 @@ public sealed partial class MainWindow : Window
                     if (ReferenceEquals(connect, button)) button.Focus();
                 }));
         };
-        IsVisibleChanged += (_, _) => { if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized && CanMeasureLatency); };
+        IsVisibleChanged += (_, _) => { RefreshLatency(); };
         Closed += (_, _) => latency.Dispose();
         Navigate("Home");
         if (!previewOnly) ContentRendered += async (_, _) =>
@@ -169,16 +169,26 @@ public sealed partial class MainWindow : Window
             {
                 settings.SystemProxy = settings.CaptureMode == "Proxy";
                 Store.Save(settings);
-                await backend.ConnectAsync(settings.Snapshot(), request.Token);
+                var proposal=settings.Snapshot();
+                try { await backend.ConnectAsync(proposal, request.Token); }
+                catch (ReconfigurationRequiredException) when (backend.Running)
+                {
+                    // The service only permits a proven, additive live lock.
+                    // Never translate an arbitrary rejection into a protection gap.
+                    if (request.IsCancellationRequested || requestedRevision!=settingsRevision) return;
+                    var answer=MessageBox.Show(this,
+                        "Disconnect and reconnect with the new rules?\n\nDisconnect releases the current VPN and Tunnel Only locks. Apps may use the regular network until protection resumes.\n\nChoose No to keep the current connection and leave changes pending.",
+                        "Disconnect and apply changes",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
+                    if(answer!=MessageBoxResult.Yes || requestedRevision!=settingsRevision || request.IsCancellationRequested) return;
+                    backend.Log.Add("INFO","backend.inspector.policy","trigger=explicit_user reason=ApplyReconnect");
+                    await backend.StopAsync();
+                    request.Token.ThrowIfCancellationRequested();
+                    await backend.ConnectAsync(proposal,request.Token);
+                }
                 dirty = requestedRevision != settingsRevision;
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (InvalidOperationException) when (backend.Running && backend.State == "Reconnecting")
-        {
-            // Recovery keeps running in the background. Home and the tray
-            // continue to show Cancel while it retries.
-        }
         finally { connectionRequest = null; connectBusy = false; Refresh(); }
     }
     private static TextBlock Text(string value, double size = 14, string color = "Body") => new()
@@ -224,7 +234,7 @@ public sealed partial class MainWindow : Window
     private void Navigate(string target)
     {
         if (target == "AppTunnel" && settings.CaptureMode != "TUN" && !previewOnly) return;
-        CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
+        CloseSheet(); latencyLabels.Clear();
         proxyChoice = tunChoice = null;
         activeHeader=activeInfo=null;
         page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Inspector", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = retryNow = null; inspectorBadge = null; logText = null; lastLogText = "";
@@ -399,14 +409,21 @@ public sealed partial class MainWindow : Window
             if (logText == initialView) initialView.ScrollToEnd();
         }));
     }
+    private void RefreshLatency()
+    {
+        if (previewOnly) return;
+        latency.Select(backend.AppliedProfile ?? settings.Profiles.FirstOrDefault(p=>p.Id==settings.SelectedId),
+                       backend.AppliedProtocol ?? settings.Protocol);
+        latency.Tick(CanMeasureLatency);
+    }
     private void Refresh()
     {
         if (exiting || quitInProgress) return;
         if (exitRequest?.WaitOne(0) == true) { _ = QuitApplication(); return; }
         if (showRequest?.WaitOne(0) == true) { RestoreFromTray(); return; }
         tray?.Update(); RefreshCaptureChoices();
-        if (!previewOnly) latency.Tick(IsVisible && WindowState != WindowState.Minimized && CanMeasureLatency);
-        foreach (var label in latencyLabels) { var measured = CanMeasureLatency ? latency.Get(label.Target) : new LatencyResult(); label.Text.Text = measured.Label; label.Text.ToolTip = measured.Detail; }
+        RefreshLatency();
+        foreach (var label in latencyLabels) { var measured = CanMeasureLatency ? latency.Get(label.Home ? latency.Selected : label.Target) : new LatencyResult(); label.Text.Text = measured.Label; label.Text.ToolTip = measured.Detail; }
         if ((!IsVisible || WindowState == WindowState.Minimized) && !previewOnly) return;
         var action = previewConnection?.Action ?? PrimaryConnectionAction();
         string state = previewConnection?.State ?? backend.State;
@@ -471,7 +488,7 @@ public sealed partial class MainWindow : Window
         }
         if (releaseProtection != null)
         {
-            releaseProtection.Visibility=paused ? Visibility.Visible : Visibility.Collapsed;
+            releaseProtection.Visibility=paused || action==ConnectionAction.Apply ? Visibility.Visible : Visibility.Collapsed;
             releaseProtection.IsEnabled=!stopBusy && !connectBusy;
         }
         if (captureDetail != null)

@@ -221,10 +221,13 @@ public sealed class Backend : IAsyncDisposable
     public TrafficMeter Traffic { get; } = new();
     public string State { get; private set; } = "Disconnected";
     public long? RetryDue { get; private set; }
+    private string? proxyStatus;
     public string Caption
     {
         get
         {
+            if (State=="Connected" && proxyStatus=="ProxyListenerMissing")
+                return "Check Windows proxy · local proxy unavailable";
             string cause = Detail switch
             {
                 "EndpointTls" => "Server TLS check failed",
@@ -340,8 +343,32 @@ public sealed class Backend : IAsyncDisposable
         Traffic.Update(reply.Sent,reply.Received);
     }
 
+    private async Task ObserveSystemProxy(Guid id,CancellationToken token)
+    {
+        // A healthy service path does not prove that an app can reach a
+        // configured local proxy. Inspect OS state only, never edit or dial it.
+        try
+        {
+            while (!token.IsCancellationRequested && id==session)
+            {
+                string result=await Task.Run(TunProxyCheck.Read,token);
+                if(token.IsCancellationRequested || session!=id) break;
+                if(proxyStatus!=result)
+                {
+                    proxyStatus=result;
+                    Log.Add(result=="ProxyListenerMissing" ? "WARN" : "INFO",
+                        "backend.inspector.proxy","reason="+result);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(20),token);
+            }
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested) { }
+    }
+
     private async Task Monitor(Guid id,CancellationToken token)
     {
+        proxyStatus=null;
+        if(active?.CaptureMode=="TUN") _=ObserveSystemProxy(id,token);
         while (!token.IsCancellationRequested && id==session)
         {
             try
@@ -390,8 +417,23 @@ public sealed class Backend : IAsyncDisposable
         var next=source.Snapshot();
         next.Validate();
         next.Profiles=[next.Selected];
-        if(next.CaptureMode=="TUN" && next.Apps.Entries.Any(e=>e.IncludeFamily))
-            await Task.Run(()=>AppFamilyMatcher.Prepare(next.Apps,token),token);
+        if(next.CaptureMode=="TUN" && next.Apps.Mode!="Disabled")
+        {
+            try
+            {
+                int changed=await Task.Run(()=>{
+                    int count=AppFamilyMatcher.RefreshInstalledPaths(next.Apps,token);
+                    AppFamilyMatcher.Prepare(next.Apps,token);
+                    return count;
+                },token);
+                if(changed>0) Log.Add("INFO","backend.inspector.policy",$"reason=PackageUpdated updated={changed}");
+            }
+            catch(InvalidOperationException)
+            {
+                Log.Add("WARN","backend.inspector.policy","reason=AppPreflightFailed");
+                throw;
+            }
+        }
         await lifecycle.WaitAsync(token);
         try
         {
@@ -404,13 +446,20 @@ public sealed class Backend : IAsyncDisposable
             // Cancel is a separate, acknowledged operation on the same id.
             var request=Running && JsonSerializer.Serialize(active)==JsonSerializer.Serialize(next)
                 ? new SessionRequest("retry",id) : new SessionRequest("connect",id,next);
-            var reply=await SessionChannel.Call(request,CancellationToken.None);
+            SessionReply reply;
+            try { reply=await SessionChannel.Call(request,CancellationToken.None); }
+            catch { State=previousState; throw; }
             if (reply.Session!=id || reply.Reason is "Request rejected" or Policy.TunnelRequired)
             {
                 State=previousState;
-                throw new InvalidOperationException(Running && reply.Reason=="Request rejected"
-                    ? "The current rules remain active. Disconnect before changing the capture path or releasing locks."
-                    : reply.Reason);
+                if (Running && reply.Session==id && request.Configuration!=null && reply.RequiresDisconnect && reply.Reason=="Request rejected")
+                {
+                    Log.Add("INFO","backend.inspector.policy",$"reason=DisconnectRequired locks={reply.Locks}");
+                    throw new ReconfigurationRequiredException();
+                }
+                Log.Add("WARN","backend.inspector.policy","reason=PolicyRejected");
+                throw new InvalidOperationException(reply.Reason==Policy.TunnelRequired ? Policy.TunnelRequired :
+                    "The service could not apply the rules. Check App Tunnel and Inspector. Existing protection has not been released.");
             }
             if (Running && request.Configuration!=null)
                 Log.Add("INFO","backend.inspector.policy",$"strengthened locks={reply.Locks} generation={reply.Generation}");

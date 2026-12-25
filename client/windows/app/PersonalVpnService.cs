@@ -220,8 +220,10 @@ internal sealed class PersonalVpnService
                 }
                 catch (Exception e)
                 {
-                    lock (gate) result = Snapshot() with { Reason = e.Message == Policy.TunnelRequired ?
-                        Policy.TunnelRequired : "Request rejected" };
+                    lock (gate) result = Snapshot() with {
+                        Reason = e.Message == Policy.TunnelRequired ? Policy.TunnelRequired : "Request rejected",
+                        RequiresDisconnect = e is ReconfigurationRequiredException
+                    };
                 }
 #if PEREGRINE_LAB
                 // Simulate an admitted request whose acknowledgement is in flight.
@@ -317,7 +319,7 @@ internal sealed class PersonalVpnService
             current.CaptureMode!="TUN" || current.Apps.Mode=="Disabled" ||
             current.Apps.Entries.Count!=next.Apps.Entries.Count ||
             state is not ("Connected" or "Verifying" or "Paused" or "Degraded"))
-            throw new InvalidOperationException("Disconnect required");
+            throw new ReconfigurationRequiredException();
         var projected=current.Snapshot();
         int added=0;
         for (int i=0; i<projected.Apps.Entries.Count; ++i)
@@ -333,7 +335,7 @@ internal sealed class PersonalVpnService
             !System.Text.Json.Nodes.JsonNode.DeepEquals(
                 PeregrinePlan.Compile(current,paths,out _,out _),
                 PeregrinePlan.Compile(next,paths,out _,out _)))
-            throw new InvalidOperationException("Disconnect required");
+            throw new ReconfigurationRequiredException();
 
         var targets=next.Apps.Entries.Where(e=>e.Action=="TunnelOnly").Select(e=>e.Value).ToArray();
         if (targets.Length!=locked+added) throw new InvalidOperationException("Unexpected protection count");

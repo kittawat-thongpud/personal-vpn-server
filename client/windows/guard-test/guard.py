@@ -125,7 +125,7 @@ def command(verb):
     raw = subprocess.check_output([exe,"command",verb,session],text=True,timeout=8)
     state = json.loads(raw)
     if verb=="rollback":
-        if state["Reason"]!="Request rejected":
+        if state["Reason"]!="Request rejected" or state.get("RequiresDisconnect") is not True:
             raise RuntimeError("Service permitted a downgrade before Disconnect")
         return state
     if state["State"]=="ActionRequired" or state["Reason"]=="Request rejected":

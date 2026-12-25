@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         endpointLabel.Name = "ProfileDetail";
         endpointLabel.Margin = new Thickness(0, 1, 0, 0);
         activeHeader=name; activeInfo=endpointLabel;
-        if (profile != null) { var measured = LatencyLabel(profile); Grid.SetColumn(measured,2); card.Children.Add(measured); }
+        if (profile != null) { var measured = LatencyLabel(profile,home:true); Grid.SetColumn(measured,2); card.Children.Add(measured); }
         var arrow = Text("›", 24, "Link"); arrow.TextWrapping = TextWrapping.NoWrap; arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);
         var server = Action("", () => Navigate("Profiles")); server.Content = card; server.HorizontalContentAlignment = HorizontalAlignment.Stretch; server.Name = "ServerCard"; server.Height = compact ? 54 : 75; if (compact) server.Padding = new Thickness(12,6,12,6); server.Margin = new Thickness(0, 0, 0, compact ? 4 : 8); Put(body, server, 0);
         // Keep room for the cause, recovery controls and graph in a short viewport.
@@ -382,6 +382,14 @@ public sealed partial class MainWindow
         var name = new TextBox { Name="SiteGroupName", Text = previous?.Name ?? "", MaxLength = 80 };
         if (!apps) { panel.Children.Add(Text("Group name (optional)", 13)); panel.Children.Add(name); panel.Children.Add(Text("Targets", 13)); }
         var value = new TextBox { Name="ExceptionTargets", Text = previous?.Value ?? selected ?? "", MaxLength = apps ? 1024 : SiteTargets.InputLimit, AcceptsReturn = !apps, MinHeight = apps ? 0 : 100, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; panel.Children.Add(value);
+        if(apps && previous!=null)
+        {
+            value.Text=PackagedImage.Resolve(value.Text);
+            panel.Children.Add(Action("Choose another .exe",()=>{
+                var picker=new OpenFileDialog { Filter="Windows app (*.exe)|*.exe", CheckFileExists=true };
+                if(picker.ShowDialog(this)==true) value.Text=picker.FileName;
+            }));
+        }
         panel.Children.Add(Text(apps ? "Use a dedicated app folder. Helpers outside this folder or installed later may start unprotected." : "Separate targets with commas or new lines. Domain includes subdomains. IP supports IPv4, IPv6, CIDR and trailing wildcards such as 2.2.2.*.", 11, "Secondary")); panel.Children.Add(Text("Action", 13));
         var family=new CheckBox{Content="Include installed helpers in this folder and subfolders",Foreground=Color("Body"),IsChecked=previous?.IncludeFamily==true};
         if(apps) panel.Children.Add(family);
@@ -395,6 +403,8 @@ public sealed partial class MainWindow
             try
             {
                 var next = new TunnelException { IncludeFamily=apps && family.IsChecked==true, Kind = (string)kind.SelectedItem, Name = apps ? "" : name.Text.Trim(), Value = apps ? value.Text.Trim() : SiteTargets.Clean((string)kind.SelectedItem, value.Text), Action = (string)action.SelectedItem == "Tunnel Only" ? "TunnelOnly" : (string)action.SelectedItem };
+                if (apps && (next.IncludeFamily || next.Action=="TunnelOnly") && !File.Exists(next.Value))
+                    throw new InvalidOperationException("Choose an installed .exe before including helpers or locking the app.");
                 var entries = policy.Entries.ToList(); if (previous == null) entries.Add(next); else entries[entries.IndexOf(previous)] = next;
                 if (next.Action == "TunnelOnly" && settings.CaptureMode != "TUN") throw new InvalidOperationException(Policy.TunnelRequired);
                 Policy.ValidateTunnel(new TunnelPolicy { Mode = policy.Mode, Entries = entries }, apps);

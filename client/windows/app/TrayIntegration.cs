@@ -111,7 +111,7 @@ public sealed partial class MainWindow
         if (command == "hide") { HideToTray(); return; }
         if (command == "clear-logs") { ClearSessionLogs(); return; }
         if (command == "copy-exit") { if (backend.ExitIp != "—") Clipboard.SetText(backend.ExitIp); return; }
-        if (command=="release" && backend.State=="Paused") { await ReleaseProtection(); return; }
+        if (command=="release" && (backend.State=="Paused" || PrimaryConnectionAction()==ConnectionAction.Apply)) { await ReleaseProtection(); return; }
         if (command == "retry-now" && backend.State=="Reconnecting" && backend.RetryDue.HasValue)
         {
             await backend.RetryAsync();
