@@ -30,6 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -285,9 +289,14 @@ class MainActivity : ComponentActivity() {
                                         Card(onClick = { save(config.copy(selected = profile.id)) }, modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(14.dp)) {
                                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                                    Text("${flag(profile.country)}  ${profile.name}${if(profile.id==config.selected) "  ✓" else ""}",Modifier.weight(1f),fontWeight=FontWeight.Medium,maxLines=2)
+                                                    Text("${flag(profile.country)}  ${singleLineName(profile.name)}", Modifier.weight(1f),
+                                                        fontWeight=FontWeight.Medium, maxLines=1, softWrap=false, overflow=TextOverflow.Ellipsis)
+                                                    if (profile.id==config.selected) Text("✓")
                                                     val measured=if(measure) profile.latencyTarget(config.protocol)?.let { latencyResults[it.key] }?:LatencyResult() else LatencyResult()
-                                                    TextButton(onClick={latencyDetail=measured.detail},enabled=measure,modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
+                                                    TextButton(onClick={latencyDetail=measured.detail},enabled=measure,
+                                                        modifier=Modifier.width(84.dp).heightIn(min=48.dp),contentPadding=PaddingValues(2.dp)) {
+                                                        HomeLine(measured.label,style=LocalTextStyle.current.copy(fontSize=12.sp),color=MaterialTheme.colorScheme.secondary)
+                                                    }
                                                 }
                                                 Row { TextButton(onClick = { editing = profile }) { Text("Configure") }; TextButton(onClick = { if (profile.id == config.selected && state.active) message = "Disconnect before deleting the active server." else save(config.copy(profiles = config.profiles.filterNot { it.id == profile.id }, selected = config.selected.takeUnless { it == profile.id })) }) { Text("Delete") } }
                                             }
@@ -315,7 +324,8 @@ class MainActivity : ComponentActivity() {
                                         colors=ButtonDefaults.textButtonColors(
                                             containerColor=if(current) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                                             contentColor=if(current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)) {
-                                        Text(tab,fontSize=15.sp,fontWeight=if(current) FontWeight.SemiBold else FontWeight.Medium)
+                                        HomeLine(tab, style=LocalTextStyle.current.copy(fontSize=15.sp,
+                                            fontWeight=if(current) FontWeight.SemiBold else FontWeight.Medium))
                                     }
                                 }
                             }
@@ -351,6 +361,40 @@ class MainActivity : ComponentActivity() {
 
 }
 
+private val lineBreaks = Regex("[\r\n\u0085\u2028\u2029]+")
+private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
+
+@Composable private fun ProfileSummary(name: String, dirty: Boolean, modifier: Modifier) {
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        // Name and caption share one local type scale. A long user-supplied name
+        // can elide, but it cannot take space from the flag or latency column.
+        val titleSize = with(density) { minOf(16.sp.toDp(), maxWidth / 8f) }
+        val captionSize = with(density) { minOf(11.sp.toDp(), titleSize * (11f / 16f)) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(singleLineName(name), fontSize = with(density) { titleSize.toSp() }, lineHeight = 1.3.em,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            HomeLine(if (dirty) "Applied · changes pending" else "Server profiles",
+                shorter = if (dirty) "Changes pending" else null, align = TextAlign.Start,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = with(density) { captionSize.toSp() }),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, onLayout = {
+                    if (Repository.instrumentedDiagnostics) {
+                        instrumentedProfileText = ProfileTextLayout(it.layoutInput.text.text, density.fontScale,
+                            it.lineCount, it.hasVisualOverflow || it.isLineEllipsized(0))
+                    }
+                })
+        }
+    }
+}
+
+@Composable private fun RowScope.TrafficValue(rate: String, total: String, tint: Color) {
+    Column(Modifier.weight(1f)) {
+        HomeLine(rate, align=TextAlign.Start, color=tint,
+            style=MaterialTheme.typography.bodyLarge.copy(fontSize=18.sp,fontFeatureSettings="tnum"))
+        HomeLine(total, align=TextAlign.Start, style=MaterialTheme.typography.labelMedium.copy(fontSize=10.sp))
+    }
+}
+
 @Composable private fun Home(config: Config,state: TunnelState,dirty: Boolean,latencies: Map<String,LatencyResult>,refresh: (LatencyTarget)->Unit,profiles: ()->Unit,protocol: (String)->Unit,connect: ()->Unit,managedSettings: ()->Unit) {
     var expanded by remember { mutableStateOf(false) }
     var latencyInfo by remember { mutableStateOf(false) }
@@ -360,37 +404,46 @@ class MainActivity : ComponentActivity() {
         val compact=maxHeight<555.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.15f
         Column((if(compact)Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Card(onClick=profiles,modifier=Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text(profile?.let { flag(it.country) }?:"◎",fontSize=28.sp);Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) { Text(state.profile(config),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis);Text(if(dirty) "Applied · changes pending" else "Server profiles",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
-                    TextButton(onClick={latencyInfo=true},enabled=target!=null,modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp) };Text("›",fontSize=24.sp)
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)) {
+                    val latencyWidth = (maxWidth * .22f).coerceIn(56.dp, 84.dp)
+                    val density = LocalDensity.current
+                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+                        Text(profile?.let { flag(it.country) } ?: "◎", fontSize=with(density) { 28.dp.toSp() },
+                            lineHeight=1.2.em, maxLines=1, softWrap=false)
+                        Spacer(Modifier.width(10.dp))
+                        ProfileSummary(state.profile(config), dirty, Modifier.weight(1f))
+                        TextButton(onClick={latencyInfo=true}, enabled=target!=null,
+                            modifier=Modifier.width(latencyWidth).heightIn(min=48.dp), contentPadding=PaddingValues(2.dp)) {
+                            HomeLine(measured.label, style=LocalTextStyle.current.copy(fontSize=12.sp))
+                        }
+                        Text("›",fontSize=with(density) { 24.dp.toSp() },lineHeight=1.2.em,maxLines=1)
+                    }
                 }
             }
             OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
                 .semantics { contentDescription="Choose VPN protocol" }) {
-                Text(state.appliedProtocol(config),Modifier.weight(1f))
+                HomeLine(state.appliedProtocol(config), Modifier.weight(1f), align=TextAlign.Start)
                 Text("⌄")
             }
             Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                Text(state.status,style=MaterialTheme.typography.headlineSmall,color=when {
+                HomeLine(state.status,style=MaterialTheme.typography.headlineSmall,color=when {
                     state.hasError || state.hasWarning -> issueColor(state)
                     state.live -> MaterialTheme.colorScheme.primary
                     state.active -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.onSurface
                 })
-                Text(state.cause,Modifier.semantics { contentDescription="Connection cause" },
-                    style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),
-                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                HomeLine(state.cause, Modifier.semantics { contentDescription="Connection cause" },
+                    style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp), color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box(if(compact)Modifier.fillMaxWidth().height(enlargedPowerSpace())else Modifier.weight(1f).fillMaxWidth()) { PowerButton(state,dirty,connect) }
             Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                Text(if(state.live) "Exit IP: "+state.exitIp else "Exit IP: —",fontSize=13.sp,
+                HomeLine(if(state.live) "Exit IP: "+state.exitIp else "Exit IP: —",style=LocalTextStyle.current.copy(fontSize=13.sp),
                     color=if(state.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(when {
+                HomeLine(when {
                     !state.active -> "Android TUN"
                     state.locks>0 -> "TUN · "+state.locks+" locked"
                     else -> "TUN · Fail-Closed"
-                },fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if(state.active && (state.canRetry || state.hasWarning || state.hasError)) {
                 val context=androidx.compose.ui.platform.LocalContext.current
@@ -409,7 +462,12 @@ class MainActivity : ComponentActivity() {
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Text("TUNNEL TRAFFIC",fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth()) { Column(Modifier.weight(1f)) { Text(if(state.live) "↑ "+bytes(state.uploadRate)+"/s" else "↑ —",style=MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings="tnum"),color=MaterialTheme.colorScheme.primary,fontSize=18.sp);Text("${bytes(state.uploaded)} sent",fontSize=10.sp) };Column(Modifier.weight(1f)) { Text(if(state.live) "↓ "+bytes(state.downloadRate)+"/s" else "↓ —",style=MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings="tnum"),color=MaterialTheme.colorScheme.secondary,fontSize=18.sp);Text("${bytes(state.downloaded)} received",fontSize=10.sp) } }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        TrafficValue(if(state.live) "↑ "+bytes(state.uploadRate)+"/s" else "↑ —",
+                            "${bytes(state.uploaded)} sent", MaterialTheme.colorScheme.primary)
+                        TrafficValue(if(state.live) "↓ "+bytes(state.downloadRate)+"/s" else "↓ —",
+                            "${bytes(state.downloaded)} received", MaterialTheme.colorScheme.secondary)
+                    }
                     TrafficGraph(if(state.live) state.history else emptyList())
                 }
             }

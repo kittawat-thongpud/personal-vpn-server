@@ -23,6 +23,13 @@ public sealed partial class MainWindow
     private static readonly string[] ModeLabels = { "Tunnel by default", "Bypass by default", "Block by default", "Rules off · tunnel all" };
     private static readonly string[] ModeValues = { "Tunnel", "Bypass", "Block", "Disabled" };
     private static string ModeName(string mode) => ModeLabels[Math.Max(0, Array.IndexOf(ModeValues, mode))];
+    // Each slot may shrink its own text, never the surrounding page or hit target.
+    private static Viewbox HomeLine(TextBlock label)
+    {
+        label.TextWrapping = TextWrapping.NoWrap;
+        return new Viewbox { Child = label, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+    }
+
     private UIElement MobileHome()
     {
         bool compact = lastCompactHome = CompactHome;
@@ -34,7 +41,7 @@ public sealed partial class MainWindow
         var flag = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = Color("#F4F7FB"), VerticalAlignment = VerticalAlignment.Center };
         flag.Child = profile?.Country == "JP" ? new System.Windows.Shapes.Ellipse { Width = 15, Height = 15, Fill = Color("#CC2944") } : new TextBlock { Text = profile?.Country ?? "+", Foreground = Color("#23334C"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.Bold };
         card.Children.Add(flag);
-        var labels = Stack(); var name = Text(profile?.Name ?? "Add your server", 14); name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; labels.Children.Add(name);
+        var labels = Stack(); var name = Text(profile?.Name ?? "Add your server", 14); name.Name = "ProfileName"; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; labels.Children.Add(name);
         var endpointLabel = Text("Server profiles", 11, "Secondary"); endpointLabel.TextWrapping = TextWrapping.NoWrap; endpointLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         labels.Children.Add(endpointLabel); Grid.SetColumn(labels, 1); card.Children.Add(labels);
         name.Margin = new Thickness(0);
@@ -42,7 +49,7 @@ public sealed partial class MainWindow
         endpointLabel.Margin = new Thickness(0, 1, 0, 0);
         activeHeader=name; activeInfo=endpointLabel;
         if (profile != null) { var measured = LatencyLabel(profile); Grid.SetColumn(measured,2); card.Children.Add(measured); }
-        var arrow = Text("›", 24, "Link"); arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);
+        var arrow = Text("›", 24, "Link"); arrow.TextWrapping = TextWrapping.NoWrap; arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);
         var server = Action("", () => Navigate("Profiles")); server.Content = card; server.HorizontalContentAlignment = HorizontalAlignment.Stretch; server.Name = "ServerCard"; server.Height = compact ? 54 : 75; if (compact) server.Padding = new Thickness(12,6,12,6); server.Margin = new Thickness(0, 0, 0, compact ? 4 : 8); Put(body, server, 0);
         // Keep room for the cause, recovery controls and graph in a short viewport.
         var capture = new Grid();
@@ -76,7 +83,7 @@ public sealed partial class MainWindow
         status = new TextBlock { Name = "StateHeadline", Text = backend.State, Style = (Style)FindResource("ConnectionStatusText"),
             Margin = compact ? new Thickness(0) : new Thickness(0,3,0,5) };
         if (compact || enlarged) status.FontSize = (compact ? 20 : 22) * homeTextScale;
-        Put(center, status, 0);
+        Put(center, HomeLine(status), 0);
         connect = new Button { Name = "ConnectButton", Style = (Style)FindResource("PowerButton") };
         connect.Click += async (_, _) => { try { await ToggleConnection(); } catch (Exception error) { ShowError(error); } };
         connect.Width = connect.Height = enlarged ? Math.Min(268, 134 * homeTextScale) : 172;
@@ -102,17 +109,17 @@ public sealed partial class MainWindow
         detail.Name = "CauseText";
         detail.TextAlignment = TextAlignment.Center;
         detail.Margin = new Thickness(0,0,0,2);
-        Put(center, detail, 1);
+        Put(center, HomeLine(detail), 1);
         exit = Text("Exit IP: —", 13, "Safe");
         exit.Name = "ExitCaption";
         exit.Margin = new Thickness(0);
         exit.TextAlignment = TextAlignment.Center;
-        Put(center, exit, 3);
+        Put(center, HomeLine(exit), 3);
         captureDetail = Text("", 11, "Secondary");
         captureDetail.Name = "CaptureCaption";
         captureDetail.Margin = new Thickness(0,1,0,1);
         captureDetail.TextAlignment = TextAlignment.Center;
-        Put(center, captureDetail, 4);
+        Put(center, HomeLine(captureDetail), 4);
         releaseProtection=AsyncAction("Disconnect",ReleaseProtection);
         releaseProtection.Name="ReleaseProtection";
         releaseProtection.ToolTip="Disconnect and remove the retained network protection.";
@@ -141,7 +148,7 @@ public sealed partial class MainWindow
         Put(center,checks,6);
         draftNotice = Text("", 11 * homeTextScale, "Caution"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.Name="DirtyBanner";
-        draftNotice.TextAlignment = TextAlignment.Center; Put(center, draftNotice, 5); Put(body, center, 2);
+        draftNotice.TextAlignment = TextAlignment.Center; Put(center, HomeLine(draftNotice), 5); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);
         return enlarged ? WidgetScroll(body) : body;
     }

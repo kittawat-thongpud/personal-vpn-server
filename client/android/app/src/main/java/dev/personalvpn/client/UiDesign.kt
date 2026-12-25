@@ -23,7 +23,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
@@ -122,6 +128,50 @@ internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppear
         lerp(ink(PeregrineSpec.UI_ALABASTER_BREAST_ATTENTION), DayScheme.onSurface, .48f)
     else -> ink(PeregrineSpec.UI_NIGHT_PLUMAGE_ATTENTION)
 }
+// Fit a single label inside its immediate parent. Use the actual glyph width
+// at the OS font scale, including nonlinear scaling. Never scale the hit target.
+@Composable internal fun HomeLine(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    color: Color = Color.Unspecified,
+    shorter: String? = null,
+    align: TextAlign = TextAlign.Center,
+    onLayout: ((TextLayoutResult) -> Unit)? = null
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val width = constraints.maxWidth
+        val (label, fitted) = remember(text, shorter, style, measurer, density, width) {
+            val normal = style.copy(lineHeight = 1.3.em, letterSpacing = 0.01.em)
+            fun pixels(value: String, type: TextStyle = normal) =
+                measurer.measure(value, style = type, softWrap = false, maxLines = 1).size.width
+            val full = pixels(text)
+            val value = if (shorter != null && full > width) shorter else text
+            val needed = if (value == text) full else pixels(value)
+            // Re-measure after conversion to sp. Font hinting can make the
+            // first proportional estimate a pixel wider than the slot.
+            var type = normal
+            var measured = needed
+            repeat(3) {
+                if (measured > width) {
+                    val size = with(density) { (type.fontSize.toPx() * (width - 2).coerceAtLeast(1) / measured).toSp() }
+                    type = type.copy(fontSize = size)
+                    measured = pixels(value, type)
+                }
+            }
+            value to type
+        }
+        val semantics = if (label == text) Modifier else Modifier.semantics { contentDescription = text }
+        Text(label, semantics.fillMaxWidth(), style = fitted, color = color, textAlign = align,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, onTextLayout = onLayout)
+    }
+}
+
+internal data class ProfileTextLayout(val text: String, val scale: Float, val lines: Int, val overflow: Boolean)
+@Volatile internal var instrumentedProfileText: ProfileTextLayout? = null
+
 @Composable internal fun PowerButton(state: TunnelState,dirty: Boolean,click: () -> Unit) {
     val appearance=powerAppearance(state,MaterialTheme.colorScheme.background==DayScheme.background);val tint=appearance.tint
     val action=connectionAction(state,dirty)
@@ -134,22 +184,24 @@ internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppear
             Button(onClick=click,enabled=action!=ConnectionAction.Stopping,contentPadding=PaddingValues(horizontal=if (enlarged) 18.dp else 10.dp, vertical=10.dp),shape=CircleShape,
                 modifier=Modifier.fillMaxSize().shadow(12.dp,CircleShape).background(Brush.verticalGradient(listOf(lerp(tint,Color.White,.12f),tint,lerp(tint,Color.Black,.12f))),CircleShape).border(1.dp,Color.White.copy(alpha=.28f),CircleShape),
                 colors=ButtonDefaults.buttonColors(containerColor=Color.Transparent,contentColor=appearance.content,disabledContainerColor=Color.Transparent,disabledContentColor=appearance.content)) {
-                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if (enlarged) 6.dp else 10.dp)) {
-                    Icon(painterResource(R.drawable.ic_notification),null,Modifier.size(if (enlarged) 26.dp else 34.dp))
-                    Text(action.label,style=labelStyle,textAlign=androidx.compose.ui.text.style.TextAlign.Center,
-                        onTextLayout = {
+                BoxWithConstraints {
+                    val mark = (maxWidth * .22f).coerceIn(22.dp, 44.dp)
+                    Column(horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.spacedBy(mark / 4f)) {
+                        Icon(painterResource(R.drawable.ic_notification), null, Modifier.size(mark))
+                        HomeLine(action.label, style = labelStyle, onLayout = {
                             if (Repository.instrumentedDiagnostics) {
                                 Repository.instrumentedPowerText = PowerTextLayout(action.label, density.fontScale,
-                                    with(density) { labelStyle.fontSize.toPx() }, it.hasVisualOverflow)
+                                    with(density) { it.layoutInput.style.fontSize.toPx() }, it.hasVisualOverflow || it.isLineEllipsized(0), it.lineCount)
                             }
                         })
+                    }
                 }
             }
         }
     }
 }
 
-internal data class PowerTextLayout(val label: String, val scale: Float, val fontPixels: Float, val overflow: Boolean)
+internal data class PowerTextLayout(val label: String, val scale: Float, val fontPixels: Float, val overflow: Boolean, val lines: Int)
 
 @Composable internal fun TrafficGraph(history: List<Pair<Long,Long>>,modifier: Modifier=Modifier) {
     val scale=remember(history.isEmpty()) { ChartScale() }

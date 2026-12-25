@@ -3,7 +3,7 @@
   <Style x:Key="ConnectionStatusText" TargetType="TextBlock">
     <Setter Property="FontSize" Value="22"/>
     <Setter Property="TextAlignment" Value="Center"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="TextWrapping" Value="NoWrap"/>
   </Style>
   <Style TargetType="RadioButton">
     <Setter Property="Foreground" Value="{DynamicResource MutedInk}"/><Setter Property="Background" Value="Transparent"/>
@@ -43,7 +43,9 @@
     <Setter Property="FontSize" Value="18"/>
     <Setter Property="MinWidth" Value="96"/><Setter Property="MinHeight" Value="96"/>
     <Setter Property="ContentTemplate"><Setter.Value><DataTemplate>
-      <TextBlock x:Name="PowerLabel" Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap" />
+      <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center">
+        <TextBlock x:Name="PowerLabel" Text="{Binding}" TextAlignment="Center" TextWrapping="NoWrap"/>
+      </Viewbox>
     </DataTemplate></Setter.Value></Setter>
     <Setter Property="Template"><Setter.Value>
 <ControlTemplate TargetType="Button">
@@ -53,7 +55,7 @@
               <Ellipse x:Name="PowerSurface" Margin="10" Fill="{TemplateBinding Background}" Stroke="#70EBFFF5" StrokeThickness="1"/>
 
               <StackPanel Margin="22,0" VerticalAlignment="Center">
-                <Path Data="{Binding Source={x:Static local:PeregrineSpec.UI_EMBLEM_PATH}}" Fill="{TemplateBinding Foreground}" Width="24" Height="24" Stretch="Uniform" Margin="0,0,0,5"/>
+                <Path x:Name="PowerMark" Data="M 12,1 L 12,11 M 5,5 C -1,11 3,22 12,22 C 21,22 25,11 19,5" Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="25" Height="25" Stretch="Uniform" Margin="0,0,0,5"/>
                 <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
               </StackPanel>
             </Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PowerSurface" Property="Stroke" Value="#D0F5F8FF"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="PowerSurface" Property="StrokeThickness" Value="2"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PowerSurface" Property="Stroke" Value="{DynamicResource PowerPendingInk}"/><Setter TargetName="PowerSurface" Property="StrokeThickness" Value="2"/></Trigger></ControlTemplate.Triggers>

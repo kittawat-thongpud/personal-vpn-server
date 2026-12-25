@@ -52,14 +52,14 @@ public static class MobileValidation
             Assert(label.Text == ConnectionActions.Label(action) && label.FontSize >= 18 * scale / 100.0, $"Power label or font lost at {scale}% ({action}).");
             var formatted = new FormattedText(label.Text, CultureInfo.CurrentUICulture, label.FlowDirection,
                 new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch), label.FontSize,
-                label.Foreground, VisualTreeHelper.GetDpi(label).PixelsPerDip)
-            {
-                MaxTextWidth = label.ActualWidth,
-                TextAlignment = TextAlignment.Center,
-                Trimming = TextTrimming.None
-            };
-            var origin = label.TransformToAncestor(button).Transform(new Point());
-            var ink = formatted.BuildGeometry(origin).Bounds;
+                label.Foreground, VisualTreeHelper.GetDpi(label).PixelsPerDip);
+            // The caption now has its own fit box. Measure the actual transformed
+            // ink, including its scale, against the same circular boundary.
+            var transform = label.TransformToAncestor(button);
+            var ink = transform.TransformBounds(formatted.BuildGeometry(new Point()).Bounds);
+            Assert(label.TextWrapping == TextWrapping.NoWrap && label.ActualWidth+1 >= formatted.Width &&
+                label.ActualHeight <= formatted.Height+1, $"Power label split at {scale}% ({action}).");
+            Assert(ink.Height >= 9 && ink.Width > 0, $"Unreadable power label at {scale}% ({action}).");
             var radius = button.ActualWidth / 2 - 10;
             foreach (var corner in new[] { ink.TopLeft, ink.TopRight, ink.BottomLeft, ink.BottomRight })
             {
@@ -67,6 +67,12 @@ public static class MobileValidation
                 Assert(distance.Length <= radius, $"Power label extends past the circle at {scale}% ({action}).");
             }
             Assert(formatted.Height <= label.ActualHeight + 1, $"Power label clipped at {scale}% ({action}).");
+            if (action == ConnectionAction.Apply)
+            {
+                var notice = Elements(root).OfType<TextBlock>().Single(x => x.Name=="DirtyBanner");
+                Assert(notice.IsVisible && notice.TextWrapping==TextWrapping.NoWrap && notice.ActualHeight>0,
+                    $"Pending change notice lost at {scale}%");
+            }
             SavePreview(root, size, Path.Combine(output, $"Home-{action}-{scale}.png"));
         }
         window.HomeForTest(size, 1, ConnectionAction.Connect, "Disconnected");
@@ -198,6 +204,15 @@ public static class MobileValidation
                                 Assert(!elements.Any(x=>x.IsVisible && x.Name is "RetryNow" or "DiagnoseAction"),"Unwanted recovery action");
                             var serverCard=elements.OfType<Button>().Single(x=>x.Name=="ServerCard");
                             var endpoint=elements.OfType<TextBlock>().Single(x=>x.Name=="ProfileDetail");
+                            var title = elements.OfType<TextBlock>().Single(x => x.Name=="ProfileName");
+                            var latency = elements.OfType<TextBlock>().Single(x => x.Name=="ProfileLatency");
+                            Assert(title.TextTrimming == TextTrimming.CharacterEllipsis && title.Text==p.Name &&
+                                Bounds(title).Bottom <= Bounds(endpoint).Top + 1 &&
+                                Math.Max(Bounds(title).Right, Bounds(endpoint).Right) <= Bounds(latency).Left + 1,
+                                $"Profile labels overlap at {pct}% {state}");
+                            foreach (var line in new[]{title,endpoint,latency,headline,cause,label,caption,exit})
+                                Assert(line.TextWrapping==TextWrapping.NoWrap && !line.Text.Contains('\n') &&
+                                    Bounds(line).Width > 0 && Bounds(line).Height > 0, $"Invalid single line {line.Name} {state} {pct}%");
                             var endpointRect=endpoint.TransformToAncestor(serverCard).TransformBounds(new Rect(endpoint.RenderSize));
                             Assert(endpointRect.Height>0 && endpointRect.Bottom<=serverCard.ActualHeight-serverCard.Padding.Bottom-serverCard.BorderThickness.Bottom+0.5 &&
                                    endpoint.ActualHeight+1>=endpoint.DesiredSize.Height-endpoint.Margin.Top-endpoint.Margin.Bottom,
@@ -231,6 +246,10 @@ public static class MobileValidation
                     surface.Children.Remove(content);
                     window.Content = content;
                     window.UpdateLayout();
+                    var homeOutput = Path.Combine(output, light ? "day" : "night");
+                    Directory.CreateDirectory(homeOutput);
+                    CheckHomeLabels(window, homeOutput);
+                    Log($"Home single-line Power and profile slots passed at 100/150/200% light={light}");
                     var mobile = new Size(438,750);
                     window.HomeForTest(mobile,1,ConnectionAction.Cancel,"Degraded");
                     var warning = window.LayoutForTest("Settings",mobile);

@@ -940,6 +940,17 @@ class TunnelInstrumentedTest {
             }
             val result = checkNotNull(Repository.instrumentedPowerText)
             assertFalse("$label overflows at $scale", result.overflow)
+            assertEquals("Power label wrapped at $scale", 1, result.lines)
+            val dirty = Repository.state.value.let { it.active && it.appliedConfig != applied }
+            val allowed = if (dirty) setOf("Applied · changes pending", "Changes pending") else setOf("Server profiles")
+            waitFor("Settled profile at $scale with $label", 10) {
+                val line = instrumentedProfileText
+                line != null && kotlin.math.abs(line.scale - scale) < .01f && line.text in allowed
+            }
+            val profileLine = checkNotNull(instrumentedProfileText)
+            assertEquals("Profile caption wrapped at $scale", 1, profileLine.lines)
+            assertFalse("Profile caption clipped at $scale", profileLine.overflow)
+            println("Home lines scale=$scale caption=${profileLine.text} power=$label overflow=false")
             val bounds = device.findObject(By.text(label)).visibleBounds
             assertTrue("Caption outside viewport: $label", bounds.left >= 0 && bounds.right <= device.displayWidth &&
                 bounds.top >= 0 && bounds.bottom <= device.displayHeight && bounds.height() > 0)
@@ -1018,6 +1029,20 @@ class TunnelInstrumentedTest {
                         assertTrue(device.takeScreenshot(java.io.File(context.filesDir,name)))
                     }
                 }
+                // A multi-line profile must not move the controls below the card.
+                val pending = cases.first { it.first == "Apply & reconnect" }.second
+                Repository.state.value = pending
+                measure("Apply & reconnect", scale)
+                val protocol = By.desc("Choose VPN protocol")
+                val originalBounds = device.findObject(protocol).visibleBounds
+                val longName = "Japan · preview\n" + "東京 · Very long profile ".repeat(5)
+                Repository.state.value = pending.copy(profileName=longName)
+                waitFor("Long profile at $scale", 10) {
+                    refreshAccessibility()
+                    device.hasObject(By.textStartsWith("Japan · preview 東京"))
+                }
+                measure("Apply & reconnect", scale)
+                assertEquals("Long name moved the protocol selector at $scale", originalBounds, device.findObject(protocol).visibleBounds)
                 assertTrue(device.hasObject(By.text("Settings")))
                 for (failure in listOf("Degraded","ActionRequired","WaitingForInternet")) {
                     Repository.state.value=TunnelState(status=failure,active=true,busy=true,detail="Check failed · capture · tls",appliedConfig="other")
@@ -1043,6 +1068,7 @@ class TunnelInstrumentedTest {
             else device.executeShellCommand("settings put system font_scale $originalFont")
             Repository.state.value=originalState
             Repository.instrumentedPowerText=null
+            instrumentedProfileText=null
             Repository.save(original)
         }
     }

@@ -246,9 +246,15 @@ public sealed partial class MainWindow : Window
     private UIElement TrafficPanel(bool compact = false)
     {
         var panel = Stack(); if (!compact) panel.Children.Add(Text("TUNNEL TRAFFIC", 10, "Secondary"));
+        static Viewbox TrafficLine(TextBlock label)
+        {
+            var slot = HomeLine(label);
+            slot.HorizontalAlignment = HorizontalAlignment.Left;
+            return slot;
+        }
         var values = new Grid(); values.ColumnDefinitions.Add(new ColumnDefinition()); values.ColumnDefinitions.Add(new ColumnDefinition());
-        var tx = Stack(); uploadRate = Text("↑ 0 B/s", 19, "Safe"); tx.Children.Add(uploadRate); uploadTotal = Text("0 B sent", 10, "Secondary"); tx.Children.Add(uploadTotal); values.Children.Add(tx);
-        var rx = Stack(); downloadRate = Text("↓ 0 B/s", 19, "Link"); rx.Children.Add(downloadRate); downloadTotal = Text("0 B received", 10, "Secondary"); rx.Children.Add(downloadTotal); Grid.SetColumn(rx, 1); values.Children.Add(rx); panel.Children.Add(values);
+        var tx = Stack(); uploadRate = Text("↑ 0 B/s", 19, "Safe"); tx.Children.Add(TrafficLine(uploadRate)); uploadTotal = Text("0 B sent", 10, "Secondary"); tx.Children.Add(TrafficLine(uploadTotal)); values.Children.Add(tx);
+        var rx = Stack(); downloadRate = Text("↓ 0 B/s", 19, "Link"); rx.Children.Add(TrafficLine(downloadRate)); downloadTotal = Text("0 B received", 10, "Secondary"); rx.Children.Add(TrafficLine(downloadTotal)); Grid.SetColumn(rx, 1); values.Children.Add(rx); panel.Children.Add(values);
         foreach(var number in new[]{ uploadRate,downloadRate,uploadTotal,downloadTotal })
             System.Windows.Documents.Typography.SetNumeralAlignment(number,FontNumeralAlignment.Tabular);
         if (compact) { uploadRate.FontSize = downloadRate.FontSize = 17; uploadTotal.Margin = downloadTotal.Margin = new Thickness(0, 0, 0, 3); }
@@ -267,7 +273,11 @@ public sealed partial class MainWindow : Window
         foreach (var profile in settings.Profiles.ToArray())
         {
             var row = Stack(); var heading = new Grid(); heading.ColumnDefinitions.Add(new ColumnDefinition()); heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            heading.Children.Add(Text(Country(profile.Country) + "    " + profile.Name + (settings.SelectedId == profile.Id ? "   ✓" : ""), 15));
+            var profileLabel = Text(Country(profile.Country) + "    " + profile.Name.ReplaceLineEndings(" ") + (settings.SelectedId == profile.Id ? "   ✓" : ""), 15);
+            profileLabel.TextWrapping = TextWrapping.NoWrap;
+            profileLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            profileLabel.ToolTip = profileLabel.Text;
+            heading.Children.Add(profileLabel);
             var measured = LatencyLabel(profile); Grid.SetColumn(measured,1); heading.Children.Add(measured); row.Children.Add(heading);
             row.Children.Add(Text(profile.Endpoint, 12, "Secondary")); var actions = new WrapPanel();
             actions.Children.Add(Action("Select", () => { settings.SelectedId = profile.Id; Changed(); Navigate("Home"); }));
@@ -430,6 +440,8 @@ public sealed partial class MainWindow : Window
                 "Ready to connect" when connectBusy => "Opening the tunnel",
                 var caption => caption
             };
+            detail.Text = detail.Text.ReplaceLineEndings(" ");
+            detail.ToolTip = detail.Text;
             detail.Visibility = Visibility.Visible;
         }
         if(signIn!=null) signIn.Visibility=state=="CaptivePortal" ? Visibility.Visible : Visibility.Collapsed;
@@ -446,7 +458,7 @@ public sealed partial class MainWindow : Window
         {
             var current=backend.AppliedProfile;
             var selected=current??settings.Profiles.FirstOrDefault(p=>p.Id==settings.SelectedId);
-            activeHeader.Text=selected?.Name??"Add your server";
+            activeHeader.Text=(selected?.Name??"Add your server").ReplaceLineEndings(" ");
             activeHeader.ToolTip=activeHeader.Text;
             activeInfo.Text = selected == null ? "Import a device profile" : "Server profiles";
             activeInfo.ToolTip=state=="Connected" ? activeInfo.Text+" · Exit IP "+backend.ExitIp : activeInfo.Text;

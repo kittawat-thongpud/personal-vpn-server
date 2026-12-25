@@ -36,7 +36,7 @@ public sealed partial class MainWindow
     private FrameworkElement LatencyLabel(ServerProfile profile)
     {
         var target=LatencyTarget.From(profile,settings.Protocol); var measured=CanMeasureLatency ? latency.Get(target) : new LatencyResult();
-        var text=Text(measured.Label,11,"Link"); text.VerticalAlignment=VerticalAlignment.Center; text.ToolTip=measured.Detail;
+        var text=Text(measured.Label,11,"Link"); text.Name="ProfileLatency"; text.TextWrapping=TextWrapping.NoWrap; text.VerticalAlignment=VerticalAlignment.Center; text.ToolTip=measured.Detail;
         latencyLabels.Add((text,target));
         var frame=new Border { Child=text, MinWidth=55, MinHeight=38, Padding=new Thickness(5,0,5,0), Background=Brushes.Transparent, Focusable=true, Cursor=Cursors.Hand };
         AutomationProperties.SetName(frame,"Server latency for " + profile.Name);
