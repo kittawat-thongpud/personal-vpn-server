@@ -22,7 +22,7 @@ import java.net.NetworkInterface
 @RunWith(AndroidJUnit4::class)
 class TunnelInstrumentedTest {
     @Before fun enableFixtureDiagnostics() { Repository.instrumentedDiagnostics = true; Repository.instrumentedCertificate = fixture().getString("ca") }
-    @After fun disableFixtureDiagnostics() { Repository.instrumentedBackgroundReview=null;Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false;Repository.instrumentedHealthFailure = 0; Repository.instrumentedDiagnostics = false; Repository.instrumentedCertificate = null }
+    @After fun disableFixtureDiagnostics() { Repository.instrumentedCancelPhase=""; Repository.instrumentedBackgroundReview=null;Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false;Repository.instrumentedHealthFailure = 0; Repository.instrumentedDiagnostics = false; Repository.instrumentedCertificate = null }
     private fun fixture() = JSONObject(String(java.util.Base64.getDecoder().decode(InstrumentationRegistry.getArguments().getString("fixture")!!)))
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private fun launchHome(): ActivityScenario<MainActivity> {
@@ -409,12 +409,19 @@ class TunnelInstrumentedTest {
             for(protocol in listOf("Hysteria 2","REALITY")) {
                 val config=Config(listOf(profile),profile.id,protocol=protocol,
                     apps=Policy(Action.Tunnel,listOf(Rule("dev.personalvpn.probe",Action.TunnelOnly,"App"))))
-                for(phase in listOf("Connecting","Verifying")) {
+                for(phase in listOf("Preparing","Connecting","Verifying","Reconnecting")) {
                     Repository.save(config)
+                    Repository.instrumentedCancelPhase=phase
+                    Repository.instrumentedHealthFailure=if(phase=="Reconnecting") 2 else 0
+                    val expectedStatus=if(phase=="Preparing") "Connecting" else phase
+                    val readyBefore=Repository.logs.value.count { it.code=="fixture.capture_ready" }
                     Repository.instrumentedConnectHold=phase=="Connecting";Repository.instrumentedSlowHealth=phase=="Verifying"
                     launchHome().use {
                         clickFresh(By.text("Connect"))
-                        waitFor("Reach cancellable $protocol $phase",30) { Repository.state.value.status==phase && Repository.state.value.active }
+                        waitFor("Reach cancellable $protocol $phase",45) {
+                            Repository.state.value.status==expectedStatus && Repository.state.value.active &&
+                                (phase!="Preparing" || Repository.logs.value.count { it.code=="fixture.capture_ready" }>readyBefore)
+                        }
                         if(phase=="Verifying")waitFor("Actual HTTPS request is stalled",15) { slowRequests()>0 }
                         // Dirty settings must never turn a pending Cancel into
                         // Apply & reconnect, including before appliedConfig exists.
@@ -428,7 +435,10 @@ class TunnelInstrumentedTest {
                         val started=android.os.SystemClock.elapsedRealtime()
                         clickFresh(By.text("Cancel"))
                         waitFor("Pause acknowledged under protection",3) { Repository.state.value.status=="Paused" }
-                        assertTrue("Cancel exceeded its deadline",android.os.SystemClock.elapsedRealtime()-started<PeregrineSpec.CANCEL_LIMIT_MS)
+                        val elapsed=android.os.SystemClock.elapsedRealtime()-started
+                        assertTrue("Cancel exceeded its deadline",elapsed<PeregrineSpec.CANCEL_LIMIT_MS)
+                        waitFor("Cancelled UI reaches Paused",3) { refreshAccessibility();device.hasObject(By.text("Paused")) }
+                        assertTrue(device.takeScreenshot(java.io.File(context.filesDir,"click-"+protocol.replace(" ","")+"-"+phase+".png")))
                         assertEquals(held,captureName())
                         assertTrue(Repository.state.value.active)
                         if(phase=="Verifying")waitFor("Cancelled native request left the server",5) { slowRequests()==0 }
@@ -437,9 +447,11 @@ class TunnelInstrumentedTest {
                         clickFresh(By.text("Disconnect"))
                         waitFor("Disconnect releases core/TUN/notification/service",5) { stoppedCompletely() }
                         assertTrue("Ordinary app HTTPS works after Disconnect",probe(direct=true))
-                        println("Cancellation verified $protocol $phase under retained protection, explicit release verified")
+                        println("Cancellation verified $protocol $phase under retained protection, explicit release verified input_to_paused_ms=$elapsed")
 
                     }
+                    Repository.instrumentedCancelPhase=""
+                    Repository.instrumentedHealthFailure=0
                     Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false
                 }
                 for(phase in listOf("Connecting","Verifying","Connected")) {

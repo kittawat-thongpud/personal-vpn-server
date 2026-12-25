@@ -199,6 +199,10 @@ class TunnelService : VpnService() {
                     update("ActionRequired", tun!=null, false,"Could not apply capture policy. Check VPN permission.")
                     awaitCancellation()
                 }
+                if (BuildConfig.DEBUG && Repository.instrumentedDiagnostics && Repository.instrumentedCancelPhase=="Preparing") {
+                    Repository.log("INFO","fixture.capture_ready","TUN established before core admission")
+                    awaitCancellation()
+                }
                 currentCoroutineContext().ensureActive()
                 if (core != null) {
                     if (core?.setPaused(false) != true) closeCore()
@@ -433,6 +437,8 @@ class TunnelService : VpnService() {
                     Repository.log("WARN", "backend.retry", "Attempt $attempt; generation=${epoch.generation}; stage=$phase; reason=${Repository.cause(error)}; retry in ${delayMs}ms; no Direct fallback.")
                     update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}", decision.due ?: 0L)
                     closeCore(); appliedPath = null
+                    if (BuildConfig.DEBUG && Repository.instrumentedDiagnostics && Repository.instrumentedCancelPhase=="Reconnecting")
+                        awaitCancellation()
                     val retryStarted = SystemClock.elapsedRealtime()
                     awaitNetworkChange(wake, delayMs) {
                         val latest = networkEpoch
