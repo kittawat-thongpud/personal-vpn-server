@@ -57,7 +57,7 @@ class EventRing {
     private fun size(event: BackendEvent) = event.level.toByteArray().size + event.code.toByteArray().size + event.detail.toByteArray().size + 64
     @Synchronized fun clear() { values.clear(); bytes = 0 }
 }
-data class TunnelState(val status: String = "Disconnected", val active: Boolean = false, val busy: Boolean = false, val exitIp: String = "—", val detail: String = "", val appliedConfig: String = "", val profileName: String = "", val protocol: String = "", val uploadRate: Long = 0, val downloadRate: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val history: List<Pair<Long, Long>> = emptyList(), val retryAt:Long=0, val locks:Int=0)
+data class TunnelState(val status: String = "Disconnected", val active: Boolean = false, val busy: Boolean = false, val exitIp: String = "—", val detail: String = "", val appliedConfig: String = "", val profileName: String = "", val protocol: String = "", val uploadRate: Long = 0, val downloadRate: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val history: List<TrafficReading> = emptyList(), val retryAt:Long=0, val locks:Int=0, val appliedEndpoint: LatencyTarget?=null)
 object Repository {
     internal val serviceGeneration = java.util.concurrent.atomic.AtomicLong()
     internal val serviceLifecycle = kotlinx.coroutines.sync.Mutex()

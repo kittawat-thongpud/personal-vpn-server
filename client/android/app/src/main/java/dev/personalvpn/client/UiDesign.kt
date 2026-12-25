@@ -222,9 +222,9 @@ internal data class ProfileTextLayout(val text: String, val scale: Float, val li
 
 internal data class PowerTextLayout(val label: String, val scale: Float, val fontPixels: Float, val overflow: Boolean, val lines: Int)
 
-@Composable internal fun TrafficGraph(history: List<Pair<Long,Long>>,modifier: Modifier=Modifier) {
+@Composable internal fun TrafficGraph(history: List<TrafficReading>,modifier: Modifier=Modifier) {
     val scale=remember(history.isEmpty()) { ChartScale() }
-    val peak=remember(history) { scale.update(history.maxOfOrNull { max(it.first,it.second).toDouble() }?:0.0) }
+    val peak=remember(history) { scale.update(history.maxOfOrNull { max(it.upload,it.download).toDouble() }?:0.0) }
     val density=LocalDensity.current
     val palette=MaterialTheme.colorScheme
     val paint=remember(density,palette) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=palette.onSurfaceVariant.toArgb();textSize=with(density){minOf(9.sp.toPx(), 11.dp.toPx())} } }
@@ -237,10 +237,11 @@ internal data class PowerTextLayout(val label: String, val scale: Float, val fon
             paint.textAlign=when(n){0->Paint.Align.LEFT;4->Paint.Align.RIGHT;else->Paint.Align.CENTER}
             drawContext.canvas.nativeCanvas.drawText(if(n==4) "now" else "−${60-15*n}s",x,size.height-2.dp.toPx(),paint)
         };paint.textAlign=Paint.Align.LEFT
-        val values=history.takeLast(60);if(values.size<2)return@Canvas
+        if(history.size<2)return@Canvas
+        val latest=history.last().at
         for(up in listOf(true,false)) {
             val color=if (up) palette.primary else palette.secondary
-            val points=values.mapIndexed { i,v->Offset(left+width*(60-values.size+i)/59f,bottom-h*((if(up)v.first else v.second)/peak).toFloat().coerceIn(0f,1f)) }
+            val points=history.map { v->Offset(left+width*v.fraction(latest),bottom-h*((if(up)v.upload else v.download)/peak).toFloat().coerceIn(0f,1f)) }
             val line=Path().apply { moveTo(points[0].x,points[0].y);points.zipWithNext().forEach { (a,b)->val mid=(a.x+b.x)/2;cubicTo(mid,a.y,mid,b.y,b.x,b.y) } }
             val area=Path().apply { addPath(line);lineTo(points.last().x,bottom);lineTo(points.first().x,bottom);close() }
             drawPath(area,Brush.verticalGradient(listOf(color.copy(alpha=.16f),color.copy(alpha=.015f)),top,bottom));drawPath(line,color.copy(alpha=.85f),style=Stroke(1.6.dp.toPx(),cap=StrokeCap.Round))

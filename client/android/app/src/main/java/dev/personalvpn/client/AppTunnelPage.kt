@@ -3,6 +3,9 @@ package dev.personalvpn.client
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,11 +36,14 @@ import androidx.compose.ui.unit.sp
 @Composable fun AppTunnelPage(policy: Policy, sessionActive: Boolean, changed: (Policy) -> Boolean) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
-    val catalog by produceState(InstalledApps.peek(), refresh) { value = InstalledApps.load(context, refresh > 0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
+    val catalog by produceState(InstalledApps.peek(), refresh) {
+        if (refresh>0) value = InstalledApps.load(context, refresh=true)
+    }
     var search by rememberSaveable { mutableStateOf("") }
     var actionFilter by rememberSaveable(policy.rules.isEmpty()) { mutableStateOf<Action?>(null) }
     var category by rememberSaveable { mutableStateOf("All apps") }
-    val recent = remember(category,refresh,catalog) { RecentTunnelApps.snapshot() }
+    var issuesOnly by rememberSaveable { mutableStateOf(false) }
     var exceptionsOnly by rememberSaveable(policy.rules.isEmpty()) { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var action by rememberSaveable { mutableStateOf(Action.Bypass) }
@@ -59,15 +65,16 @@ import androidx.compose.ui.unit.sp
         }
     } }
     val rules = remember(policy.rules) { policy.rules.associateBy { it.target } }
-    val apps = remember(catalog, policy.rules) {
-        val known = catalog.apps.flatMap { it.packages }.toSet()
-        catalog.apps + policy.rules.filter { it.target !in known }.map { InstalledApp(it.target, it.target, false, false) }
+    val apps = remember(catalog, policy.rules) { catalog.rowsWithRules(policy) }
+    val issues = remember(catalog, apps, policy.rules) {
+        if (catalog.loaded && !catalog.failed) reviewAppRules(apps,policy) else emptyMap()
     }
-    val shown = remember(apps, category, recent, exceptionsOnly, search, rules, actionFilter) {
-        apps.filter { app -> (when(category) {
+    val reviewing = issuesOnly && issues.isNotEmpty()
+    LaunchedEffect(issues.isEmpty()) { if(issues.isEmpty()) issuesOnly=false }
+    val shown = remember(apps, category, reviewing, issues, exceptionsOnly, search, rules, actionFilter) {
+        apps.filter { app -> (!reviewing || app.packageName in issues) && (when(category) {
             "User apps" -> !app.system
             "System apps" -> app.system
-            "Recent" -> app.packages.any(recent::contains)
             else -> true
         }) &&
             (!exceptionsOnly || app.packages.any(rules::containsKey)) && app.matches(search) &&
@@ -76,10 +83,12 @@ import androidx.compose.ui.unit.sp
     val duplicateNames = remember(apps) { apps.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
     val checked = selected.toSet()
     val chosen = apps.filter { it.packageName in checked }.flatMap { it.packages }.toSet()
+    val removalOnly = checked.any { issues[it]==AppRuleIssue.Missing || issues[it]==AppRuleIssue.Invalid }
     val limited = apps.any { it.packageName in checked && it.incomplete }
     LaunchedEffect(catalog) { selected=arrayListOf();actionsOpen=false;enableRules=false;details=null }
+    LaunchedEffect(reviewing) { if(shown.isNotEmpty()) listState.scrollToItem(0) }
     fun select(id: String) { saved = false; selected = ArrayList(if (id in checked) selected.filterNot { it == id } else selected + id) }
-    fun apply(base: Policy = policy) { if(changed(AppRules.apply(base,chosen,action))) { selected=arrayListOf();actionsOpen=false;saved=true } }
+    fun apply(base: Policy = policy) { if(!removalOnly && chosen.isNotEmpty() && changed(AppRules.apply(base,chosen,action))) { selected=arrayListOf();actionsOpen=false;saved=true } }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box {
@@ -87,16 +96,6 @@ import androidx.compose.ui.unit.sp
         }
         AnimatedVisibility(controlsVisible || searchFocused) {
             Column {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    for ((source,label) in listOf("Recent" to "Open apps", "All apps" to "+ Choose apps")) {
-                        val selectedSource=if(source=="Recent") category==source else category!="Recent"
-                        OutlinedButton(onClick={ category=source;exceptionsOnly=false;actionFilter=null;search="";refresh++ },
-                            modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=4.dp),
-                            colors=ButtonDefaults.outlinedButtonColors(
-                                containerColor=if(selectedSource) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-                                contentColor=MaterialTheme.colorScheme.onSurface)) { Text(label) }
-                    }
-                }
                 if(policy.rules.isNotEmpty()) RuleFilters(actionFilter) { actionFilter=it }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search installed apps") },
@@ -105,7 +104,7 @@ import androidx.compose.ui.unit.sp
                         Text("↻",fontSize=22.sp)
                     }
                 }
-                if(category!="Recent") androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     items(listOf("User apps","System apps")) { option ->
                         FilterChip(category==option, { category=if(category==option) "All apps" else option }, label={ Text(option) })
                     }
@@ -113,29 +112,40 @@ import androidx.compose.ui.unit.sp
                         FilterChip(exceptionsOnly, { exceptionsOnly = !exceptionsOnly }, label = { Text("Exceptions") })
                     }
                 }
-                if(category=="Recent") Text("Apps seen in TUN in the last 15 minutes. Refresh to update.",fontSize=12.sp)
             }
         }
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment = Alignment.CenterVertically) {
             val allShown = shown.isNotEmpty() && shown.all { it.packageName in chosen }
             Checkbox(allShown, { selected = ArrayList(if (allShown) selected.filterNot { id -> shown.any { it.packageName == id } } else (selected + shown.map { it.packageName }).distinct()) }, enabled = shown.isNotEmpty())
-            Text("Select shown · ${shown.size}", Modifier.weight(1f), fontSize = 12.sp)
+            Text("Select shown · ${shown.size}",Modifier.weight(1f),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if (issues.isNotEmpty()) TextButton(
+                onClick={
+                    issuesOnly=!reviewing;selected=arrayListOf()
+                    search="";category="All apps";exceptionsOnly=false;actionFilter=null
+                    controlsVisible=true
+                },
+                modifier=Modifier.heightIn(min=48.dp).semantics { contentDescription="Review app issues" },
+                contentPadding=PaddingValues(horizontal=6.dp)
+            ) { Text(if(reviewing) "Show all" else "Review (${issues.size})",color=MaterialTheme.colorScheme.error, fontSize=12.sp) }
             if (!controlsVisible && !searchFocused) TextButton(onClick={ controlsVisible=true }) { Text("Search") }
         }
         Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(18.dp),
             border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
             when {
                 !catalog.loaded && !catalog.failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp)) }
-                catalog.failed && !catalog.loaded -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) { Text("Could not read installed apps. Tap ↻ to retry.") }
+                catalog.failed -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) { Text("Could not read installed apps. Tap ↻ to retry.") }
                 shown.isEmpty() -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) { Text(if (exceptionsOnly) "No matching app exceptions" else "No matching apps") }
                 else -> Box(Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.fillMaxSize().nestedScroll(scroll), state=listState) {
                     items(shown, key = { it.packageName }) { app ->
-                        Row(Modifier.fillMaxWidth().toggleable(app.packageName in chosen, role = Role.Checkbox, onValueChange = { select(app.packageName) }).semantics { contentDescription = "Select app ${app.packageName}" }.heightIn(min=64.dp).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val issue=issues[app.packageName]
+                        val row=if(issue==null) Modifier else Modifier.border(1.dp,MaterialTheme.colorScheme.error,RoundedCornerShape(12.dp))
+                        Row(row.fillMaxWidth().toggleable(app.packageName in chosen, role = Role.Checkbox, onValueChange = { select(app.packageName) }).semantics { contentDescription = "Select app ${app.packageName}" }.heightIn(min=64.dp).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AppIcon(app, refresh)
                             Column(Modifier.weight(1f)) {
-                                Text(app.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (!app.installed) Text("Not installed",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(app.name, fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
+                                    color=if(issue==null) LocalContentColor.current else MaterialTheme.colorScheme.error)
+                                if (issue!=null) Text(issue.label,fontSize=11.sp,color=MaterialTheme.colorScheme.error,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 else if (app.incomplete) Text("Limited package visibility", fontSize=11.sp)
                                 else if (app.packages.size>1) Text("Shared UID · "+app.packages.size+" apps",fontSize=11.sp)
                                 else if (app.name in duplicateNames) Text(app.packageName,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -173,17 +183,25 @@ import androidx.compose.ui.unit.sp
         if (chosen.size>selected.size) Text("Changes affect all "+chosen.size+" visible packages in the selected groups.")
         if (limited) Text("Android hid some package information. OS exclusion is unavailable.")
         Text("App exceptions take priority over site rules.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        if(policy.mode !in setOf(Action.Block,Action.Disabled) && chosen.none { it in rules } && !limited)
-            TextButton(onClick={
-                if(changed(AppRules.apply(policy,chosen,Action.Bypass))) { selected=arrayListOf();actionsOpen=false;saved=true }
-            }) { Text("Game Direct · apply Bypass") }
-        if(action==Action.TunnelOnly) Text("Protected while Android holds the VPN. Disconnect, revocation or force stop ends this lock.",fontSize=12.sp)
-        RuleActionPicker(action) { action=it }
-        Button(onClick={ if(policy.mode==Action.Disabled) { actionsOpen=false;enableRules=true } else apply() },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Apply to ${selected.size} apps") }
+        if(removalOnly) {
+            Text("Select available apps separately. Use default removes all selected exceptions, including missing apps.",color=MaterialTheme.colorScheme.error)
+        } else {
+            if(action==Action.TunnelOnly) Text("Protected while Android holds the VPN. Disconnect, revocation or force stop ends this lock.",fontSize=12.sp)
+            RuleActionPicker(action) { action=it }
+            Button(onClick={ if(policy.mode==Action.Disabled) { actionsOpen=false;enableRules=true } else apply() },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Apply to ${selected.size} apps") }
+        }
         OutlinedButton(onClick={ if(changed(AppRules.remove(policy,chosen))) { selected=arrayListOf();actionsOpen=false;saved=true } },enabled=chosen.any { it in rules },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Use default") }
     }
     details?.let { app -> VpnSheet(app.name,{details=null}) {
-        if (!app.installed) Text("Not installed or not visible")
+        issues[app.packageName]?.let { issue ->
+            Text(issue.detail,color=MaterialTheme.colorScheme.error)
+            Button(onClick={
+                details=null
+                selected=arrayListOf(app.packageName)
+                action=app.effective(rules)?.action?.takeUnless { it==Action.Disabled } ?: Action.Tunnel
+                actionsOpen=true
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Review rule") }
+        }
         if (app.incomplete) Text("Android cannot confirm all packages. OS exclusion is unavailable.")
         if (app.packages.size>1) {
             Text("Shared UID "+app.uid)

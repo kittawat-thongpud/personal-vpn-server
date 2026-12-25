@@ -21,3 +21,15 @@ internal class ChartScale {
         }
     }
 }
+
+// elapsedRealtime includes sleep. The graph must not compress an old session
+// into the current minute after the screen turns back on.
+data class TrafficReading(val at: Long, val upload: Long, val download: Long) {
+    fun fraction(latest: Long) = (1f - (latest-at)/60000f).coerceIn(0f,1f)
+}
+
+internal fun List<TrafficReading>.appendReading(next: TrafficReading): List<TrafficReading> {
+    if (isEmpty() || next.at < last().at) return listOf(next)
+    val from=next.at-60000L
+    return (filter { it.at >= from && it.at < next.at } + next).takeLast(121)
+}

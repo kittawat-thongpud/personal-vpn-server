@@ -4,15 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PolicyTest {
-    @Test fun recentAppsAreBoundedAndSessionLocal() {
-        RecentTunnelApps.clear()
-        RecentTunnelApps.observe((0..300).map { "app.$it" }, 10L)
-        assertEquals(256, RecentTunnelApps.snapshot(20L).size)
-        assertFalse("app.0" in RecentTunnelApps.snapshot(20L))
-        assertTrue(RecentTunnelApps.snapshot(900011L).isEmpty())
-        RecentTunnelApps.clear()
-        assertTrue(RecentTunnelApps.snapshot(20L).isEmpty())
-    }
     @Test fun routingPresetsRespectExplicitDeniesAndFallBackToCapture() {
         val p=profile()
         val group=Rule("10.1.1.1,10.1.1.2",Action.Block,"IP","Protected")

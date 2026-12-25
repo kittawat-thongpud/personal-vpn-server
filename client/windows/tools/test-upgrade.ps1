@@ -12,7 +12,7 @@ $expected = if ($Architecture -eq 'x86') { '217c71a27c8ac0796eb63c137d2255f0e753
 if ((Get-FileHash $oldSetup).Hash -ne $expected) { throw 'Previous installer hash mismatch' }
 $stableSetup = $null
 $baseline = switch ($Version) {
-    { $_ -match '^1\.0\.[012](-dev\.\d+)?$' } { @{ Version='0.9.8'; x86='14cd8b672985f9c9b49cedbcbde39e61a6a116124f87bf400144aac7e52dcd61'; x64='343dc5271d92e694c181e72f55cf033b619c7f368af144f25d2da6f55187ea1b' } }
+    { $_ -match '^1\.0\.[0123](-dev\.\d+)?$' } { @{ Version='0.9.8'; x86='14cd8b672985f9c9b49cedbcbde39e61a6a116124f87bf400144aac7e52dcd61'; x64='343dc5271d92e694c181e72f55cf033b619c7f368af144f25d2da6f55187ea1b' } }
     '0.9.7' { @{ Version='0.9.6'; x86='5b1eebd460933bb25bc47623e246375b46ceca130fecefaa0ce705f4e6ea4818'; x64='9919b272005e65b77993f4f476b2158f2ed5e7a7b8e6f35b5fadf95dbc890592' } }
     '0.9.8' { @{ Version='0.9.7'; x86='924732c1ae874a076b64b7bd010612ab7133bf63596009f8e4538bc4f7e625f3'; x64='20d38df2b0e550697dd5506dc6803bcab4262f922dd0bfcb9e331bd68b988f8e' } }
 }
@@ -139,7 +139,7 @@ if ($stableSetup) {
     VerifyInstalled
     Write-Output "Stable $stableVersion → $Version in-place upgrade retained the DPAPI profile and Site Tunnel rule"
 }
-if ($Version -match '^1\.0\.[12](-dev\.\d+)?$') {
+if ($Version -match '^1\.0\.[123](-dev\.\d+)?$') {
     $file = "PersonalVPN-Setup-1.0.0-$Architecture.exe"
     $prior = Join-Path $env:RUNNER_TEMP $file
     gh release download client-v1.0.0 --repo $env:GITHUB_REPOSITORY --pattern $file --dir $env:RUNNER_TEMP
@@ -154,7 +154,7 @@ if ($Version -match '^1\.0\.[12](-dev\.\d+)?$') {
     VerifyInstalled
     Write-Output "Stable 1.0.0 to $Version in-place upgrade retained encrypted settings"
 }
-if ($Version -match '^1\.0\.2(-dev\.\d+)?$') {
+if ($Version -match '^1\.0\.[23](-dev\.\d+)?$') {
     $file = "PersonalVPN-Setup-1.0.1-$Architecture.exe"
     $prior = Join-Path $env:RUNNER_TEMP $file
     gh release download client-v1.0.1 --repo $env:GITHUB_REPOSITORY --pattern $file --dir $env:RUNNER_TEMP
@@ -168,6 +168,21 @@ if ($Version -match '^1\.0\.2(-dev\.\d+)?$') {
     if (-not $priorGui.WaitForExit(15000)) { throw 'Previous GUI remained open after upgrade' }
     VerifyInstalled
     Write-Output "Stable 1.0.1 to $Version in-place upgrade retained encrypted settings"
+}
+if ($Version -match '^1\.0\.3(-dev\.\d+)?$') {
+    $file = "PersonalVPN-Setup-1.0.2-$Architecture.exe"
+    $prior = Join-Path $env:RUNNER_TEMP $file
+    gh release download client-v1.0.2 --repo $env:GITHUB_REPOSITORY --pattern $file --dir $env:RUNNER_TEMP
+    if ($LASTEXITCODE) { throw 'Missing 1.0.2 upgrade baseline' }
+    $expected = @{x64='f467dc96e72b71d874de2db54a81b984624c1b088a3f4ba48aff2ecb88a6b967';x86='554c1b37762d98c0915d9b2af502e25d63d083da387aff796196b2594ac20505'}
+    if ((Get-FileHash $prior).Hash -ne $expected[$Architecture]) { throw 'Incorrect 1.0.2 baseline' }
+    Install $prior 'install-peregrine-102-baseline'
+    if ((Get-Content (Join-Path $root 'CLIENT-VERSION.txt') -Raw).Trim() -ne '1.0.2') { throw 'Wrong previous version' }
+    $priorGui = LaunchIdle (Join-Path $root 'PersonalVPN.exe')
+    Install $setup 'upgrade-peregrine-102-in-place'
+    if (-not $priorGui.WaitForExit(15000)) { throw 'Previous GUI remained open after upgrade' }
+    VerifyInstalled
+    Write-Output "Stable 1.0.2 to $Version in-place upgrade retained encrypted settings"
 }
 # Same-version reinstall updates the same product/directory while a GUI is open.
 $current = LaunchIdle (Join-Path $root 'PersonalVPN.exe')

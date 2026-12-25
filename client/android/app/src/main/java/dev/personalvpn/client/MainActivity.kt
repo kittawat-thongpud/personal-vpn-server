@@ -206,12 +206,12 @@ class MainActivity : ComponentActivity() {
             val state by Repository.state.collectAsStateWithLifecycle()
             val latencyResults by latency.results.collectAsStateWithLifecycle()
             val dirty = remember(config, state.active, state.appliedConfig) { state.active && config.fingerprint() != state.appliedConfig }
-            val measure = !dirty && state.live
-            LaunchedEffect(config.profiles,config.selected,config.protocol,measure) {
-                latency.profiles(listOfNotNull(config.profiles.firstOrNull { measure && it.id == config.selected }),config.protocol)
+            val homeEndpoint=remember(config, state.active, state.appliedEndpoint) { state.homeEndpoint(config) }
+            LaunchedEffect(config.profiles,config.protocol,homeEndpoint) {
+                latency.profiles(homeEndpoint,config.profiles,config.protocol)
             }
             var page by remember { mutableStateOf("Home") }
-            var latencyDetail by remember { mutableStateOf<String?>(null) }
+            var latencyDetail by remember { mutableStateOf<LatencyTarget?>(null) }
             var pasted by remember { mutableStateOf(false) }
             var editing by remember { mutableStateOf<Profile?>(null) }
             var confirmProtocol by remember { mutableStateOf<String?>(null) }
@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Box(Modifier.weight(1f)) {
                             when (page) {
-                                "Home" -> Home(config, state, dirty, latencyResults, { target -> latency.refresh(only=target) }, { profileOrigin="Home";page="Profiles" }, { protocol -> if (state.active) confirmProtocol = protocol else save(config.copy(protocol = protocol)) }, {
+                                "Home" -> Home(config, state, dirty, homeEndpoint, latencyResults, { target -> latency.refresh(only=target) }, { profileOrigin="Home";page="Profiles" }, { protocol -> if (state.active) confirmProtocol = protocol else save(config.copy(protocol = protocol)) }, {
                                     when(connectionAction(state,dirty)) {
                                         ConnectionAction.Cancel -> TunnelService.command(this@MainActivity,TunnelService.CANCEL)
                                         ConnectionAction.Disconnect -> TunnelService.command(this@MainActivity,TunnelService.DISCONNECT)
@@ -284,7 +284,7 @@ class MainActivity : ComponentActivity() {
                                         OutlinedButton(onClick = { pasted = true }) { Text("Paste links") }
                                         TextButton(onClick = { editing = Profile() }) { Text("Add") }
                                     }
-                                    TextButton(onClick={latency.refresh()},enabled=measure,modifier=Modifier.fillMaxWidth()) { Text("Refresh latency")
+                                    TextButton(onClick={latency.refresh()},enabled=homeEndpoint!=null,modifier=Modifier.fillMaxWidth()) { Text("Refresh Home latency")
                                     }
                                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) { items(config.profiles, key = { it.id }) { profile ->
                                         Card(onClick = { save(config.copy(selected = profile.id)) }, modifier = Modifier.fillMaxWidth()) {
@@ -293,8 +293,9 @@ class MainActivity : ComponentActivity() {
                                                     Text("${flag(profile.country)}  ${singleLineName(profile.name)}", Modifier.weight(1f),
                                                         fontWeight=FontWeight.Medium, maxLines=1, softWrap=false, overflow=TextOverflow.Ellipsis)
                                                     if (profile.id==config.selected) Text("✓")
-                                                    val measured=if(measure) profile.latencyTarget(config.protocol)?.let { latencyResults[it.key] }?:LatencyResult() else LatencyResult()
-                                                    TextButton(onClick={latencyDetail=measured.detail},enabled=measure,
+                                                    val endpoint=remember(profile,config.protocol) { profile.latencyTarget(config.protocol) }
+                                                    val measured=endpoint?.let { latencyResults[it.key] }?:LatencyResult()
+                                                    TextButton(onClick={ latencyDetail=endpoint; if(measured.checked==0L) latency.refresh(endpoint) },enabled=endpoint!=null,
                                                         modifier=Modifier.width(84.dp).heightIn(min=48.dp),contentPadding=PaddingValues(2.dp)) {
                                                         HomeLine(measured.label,style=LocalTextStyle.current.copy(fontSize=12.sp),color=MaterialTheme.colorScheme.secondary)
                                                     }
@@ -334,7 +335,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            latencyDetail?.let { text -> VpnSheet("Server latency",{latencyDetail=null}) { Text(text) } }
+            latencyDetail?.let { target ->
+                VpnSheet("Server latency",{latencyDetail=null}) {
+                    val sample=latencyResults[target.key] ?: LatencyResult()
+                    Text(sample.label)
+                    Text(sample.detail)
+                    Button(onClick={latency.refresh(target)},enabled=!sample.pending) { Text("Refresh latency") }
+                }
+            }
             siteImportPreview?.let { policy ->
                 AlertDialog(
                     onDismissRequest = { siteImportPreview = null },
@@ -400,11 +408,11 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
     }
 }
 
-@Composable private fun Home(config: Config,state: TunnelState,dirty: Boolean,latencies: Map<String,LatencyResult>,refresh: (LatencyTarget)->Unit,profiles: ()->Unit,protocol: (String)->Unit,connect: ()->Unit,managedSettings: ()->Unit) {
+@Composable private fun Home(config: Config,state: TunnelState,dirty: Boolean,target: LatencyTarget?,latencies: Map<String,LatencyResult>,refresh: (LatencyTarget)->Unit,profiles: ()->Unit,protocol: (String)->Unit,connect: ()->Unit,managedSettings: ()->Unit) {
     var expanded by remember { mutableStateOf(false) }
     var latencyInfo by remember { mutableStateOf(false) }
     val profile=config.profiles.find { it.id==config.selected }
-    val target=profile?.takeIf { !dirty && state.live }?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
+    val measured=target?.let { latencies[it.key] }?:LatencyResult()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Reserve space for the card, controls and chart. Only short parents
         // need a scroll fallback, independent of the user's font setting.

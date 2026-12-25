@@ -568,10 +568,9 @@ class TunnelInstrumentedTest {
             launchHome().use { activity ->
                 val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
                 openSettingsDestination("App Tunnel")
-                waitFor("App picker row") { device.hasObject(By.text("Open apps")) && device.hasObject(By.text("+ Choose apps")) }
-                val open=device.findObject(By.text("Open apps")).visibleBounds
-                val choose=device.findObject(By.text("+ Choose apps")).visibleBounds
-                assertTrue("App sources should share one row",open.right<=choose.left && open.centerY()==choose.centerY())
+                waitFor("Installed apps open directly") { device.hasObject(By.desc("Refresh installed apps")) && device.hasObject(By.clazz("android.widget.EditText")) }
+                assertFalse("Recent process picker is Windows only",device.hasObject(By.text("Open apps")))
+                assertFalse("Redundant Android picker",device.hasObject(By.text("+ Choose apps")))
                 val filters=By.desc("Filter exceptions by action")
                 assertFalse("Filters before first exception",device.hasObject(filters))
                 fun filterApps(text: String) {
@@ -618,6 +617,21 @@ class TunnelInstrumentedTest {
                 waitFor("Bulk exceptions removed", 10) { Repository.config.value.apps.rules.isEmpty() }
                 waitFor("Hide filters after last removal") { refreshAccessibility(); !device.hasObject(filters) }
                 assertEquals(Action.Tunnel, Repository.config.value.apps.mode)
+                val missing="dev.personalvpn.removed"
+                val stale=Policy(Action.Tunnel,listOf(Rule(missing,Action.Bypass,"App")))
+                Repository.save(original.copy(apps=stale))
+                val review=By.desc("Review app issues")
+                waitFor("Missing package can be reviewed") { refreshAccessibility();device.hasObject(review) }
+                clickFresh(review)
+                waitFor("Only the unavailable rule is shown") { refreshAccessibility();device.hasObject(By.text("App unavailable")) && !device.hasObject(By.desc("Select app dev.personalvpn.probe")) }
+                assertEquals(stale,Repository.config.value.apps)
+                clickFresh(By.desc("App details $missing"))
+                clickFresh(By.text("Review rule"))
+                waitFor("Remove-only action sheet") { refreshAccessibility();device.hasObject(By.text("Use default")) }
+                assertFalse("Missing package cannot be applied",device.hasObject(By.text("Apply to 1 apps")))
+                clickFresh(By.text("Use default"))
+                waitFor("Resolved the unavailable rule") { refreshAccessibility();Repository.config.value.apps.rules.isEmpty() && !device.hasObject(review) }
+                println("Android direct installed picker, batch edits and missing rule review passed")
             }
         } finally { Repository.save(original) }
     }
@@ -997,7 +1011,8 @@ class TunnelInstrumentedTest {
             assertEquals(R.drawable.ic_notification,Surfaces.notification(context).smallIcon.resId)
             val millis=By.text(java.util.regex.Pattern.compile("[0-9]+ ms"))
             fun latencyVisible(): Boolean { refreshAccessibility(); return device.hasObject(millis) }
-            assertFalse("Disconnected must mute latency",latencyVisible())
+            waitFor("Numeric TCP latency before connecting",15) { latencyVisible() }
+            assertFalse("Idle speed must remain muted",device.hasObject(By.text(java.util.regex.Pattern.compile("↑ [0-9].*/s"))))
             assertEquals("Latency UI created a VPN interface",captureBefore,captureName())
             assertFalse("Latency UI started a tunnel",Repository.state.value.active)
             try {
@@ -1007,14 +1022,23 @@ class TunnelInstrumentedTest {
                 waitFor("Foreground TCP latency",15) { latencyVisible() }
                 assertEquals("Connected",Repository.state.value.status)
                 assertEquals("Latency must not change capture",linked,captureName())
+                val beforeEdit=Repository.config.value
+                Repository.save(beforeEdit.copy(apps=Policy(Action.Tunnel,listOf(Rule("dev.personalvpn.probe",Action.Bypass,"App")))))
+                waitFor("Pending rules keep the applied server latency",15) {
+                    refreshAccessibility()
+                    device.hasObject(By.text("Apply & reconnect")) && latencyVisible()
+                }
+                assertEquals("Rule edits must not replace capture",linked,captureName())
+                Repository.save(beforeEdit)
             } finally {
                 TunnelService.command(context,TunnelService.DISCONNECT)
                 waitFor("Latency session teardown",20) { stoppedCompletely() }
             }
             val base = measure("Connect", 1f)
-            assertFalse("Stale latency after disconnect",latencyVisible())
+            waitFor("Current server latency after disconnect",15) { latencyVisible() }
+            assertFalse("Latency must not restart the VPN",Repository.state.value.active)
             assertEquals(captureBefore,captureName())
-            println("P3-11 REALITY latency visible only while connected, capture unchanged")
+            println("P3-11 numeric latency visible before connect, live, pending and after disconnect, capture unchanged")
             assertTrue(device.takeScreenshot(java.io.File(context.filesDir,"home-ui.png")))
             val cases = listOf(
                 "Cancel" to TunnelState(status="Verifying", active=true, busy=true, appliedConfig=applied),

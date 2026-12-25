@@ -174,7 +174,7 @@ class TunnelService : VpnService() {
         if (desired && worker?.isActive == true && intent?.action != RECONNECT && Repository.state.value.status != "Error") return START_STICKY
         if (!desired && tun == null) {
             baseUp = 0; baseDown = 0; trafficEpoch++
-            mutateState { it.copy(exitIp = "—", appliedConfig = "", uploadRate = 0, downloadRate = 0, uploaded = 0, downloaded = 0, history = emptyList()) }
+            mutateState { it.copy(exitIp = "—", appliedConfig = "", appliedEndpoint = null, uploadRate = 0, downloadRate = 0, uploaded = 0, downloaded = 0, history = emptyList()) }
         }
         return connect(Repository.config.value)
     }
@@ -207,7 +207,7 @@ class TunnelService : VpnService() {
                 if (core != null) {
                     if (core?.setPaused(false) != true) closeCore()
                     else {
-                        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount()) }
+                        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount(), appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
                         Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
                     }
                 }
@@ -255,7 +255,7 @@ class TunnelService : VpnService() {
                     core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
                     corePath = link?.choice?.path
                     corePlan = planDigest(content)
-                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount()) }
+                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount(), appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
                 }
                 check(tun != null && core?.setPaused(true)==true)
                 currentCoroutineContext().ensureActive()
@@ -406,7 +406,7 @@ class TunnelService : VpnService() {
                                 }
                                 currentCoroutineContext().ensureActive(); checkEpoch(epoch)
                                 appliedPath = physical.choice.path
-                                mutateState { it.copy(appliedConfig = config.fingerprint(), profileName = config.selectedProfile().name, protocol = config.protocol, locks=config.lockCount()) }
+                                mutateState { it.copy(appliedConfig = config.fingerprint(), profileName = config.selectedProfile().name, protocol = config.protocol, locks=config.lockCount(), appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
                                 Repository.log("INFO", "core.started", "${config.protocol}; generation=${epoch.generation}; client=${BuildConfig.VERSION_NAME}")
                             }
                             phase = "health"
@@ -711,7 +711,6 @@ class TunnelService : VpnService() {
         }
     }
     @Synchronized private fun closeCapture() {
-        RecentTunnelApps.clear()
         val previous = tun; tun = null; previouslyExcluded = emptyMap(); bypassHistory = emptyMap()
         val started = SystemClock.elapsedRealtime()
         val released = runCatching { previous?.close() }.onFailure { Repository.log("WARN", "capture.close_failed", it.javaClass.simpleName) }
@@ -740,7 +739,7 @@ class TunnelService : VpnService() {
             val up = baseUp + (current?.upload() ?: 0); val down = baseDown + (current?.download() ?: 0)
             val now = SystemClock.elapsedRealtime(); val elapsed = maxOf(1, now - lastTime)
             val upRate = maxOf(0, up - lastUp) * 1000 / elapsed; val downRate = maxOf(0, down - lastDown) * 1000 / elapsed
-            mutateState { old -> old.copy(uploadRate = if (old.active) upRate else 0, downloadRate = if (old.active) downRate else 0, uploaded = maxOf(old.uploaded, up), downloaded = maxOf(old.downloaded, down), history = (old.history + (upRate to downRate)).takeLast(60)) }
+            mutateState { old -> old.copy(uploadRate = if (old.active) upRate else 0, downloadRate = if (old.active) downRate else 0, uploaded = maxOf(old.uploaded, up), downloaded = maxOf(old.downloaded, down), history = if (old.active) old.history.appendReading(TrafficReading(now, upRate, downRate)) else old.history) }
             if (desired) Surfaces.rate(this)
             lastUp = maxOf(lastUp, up); lastDown = maxOf(lastDown, down); lastTime = now
         }
@@ -833,7 +832,6 @@ class TunnelService : VpnService() {
             AppOwnership.resolve(uid, if (uid >= 0) packageManager.getPackagesForUid(uid)?.toList().orEmpty() else emptyList())
         } catch (error: Exception) { AppOwnership.resolve(-1, emptyList(), error.javaClass.simpleName) }
         if (appRulesEnabled) ownerNotices.next(owner, SystemClock.elapsedRealtime())?.let { (code, detail) -> Repository.log(if (owner.unresolved) "WARN" else "INFO", code, detail) }
-        RecentTunnelApps.observe(owner.packages.toList())
         return JSONObject().put("uid", owner.uid).put("packages", JSONArray(owner.packages)).toString()
     }
     private fun defaultInterface(): String {

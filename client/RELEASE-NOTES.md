@@ -1,3 +1,11 @@
+## Client 1.0.3 · Peregrine
+
+- Android Home shows server latency before you connect and while settings are pending. Tap a saved profile's latency to check that server.
+- App Tunnel on Android opens directly to installed apps. Search, filter and edit multiple apps in one place. The app no longer collects recent app names for this screen.
+- Tap **Review** to find missing or disabled packages and conflicting rules. You can repair an exception without changing unrelated rules.
+- The Android traffic graph now uses elapsed time so readings from before a long sleep drop out of the last minute.
+- Windows keeps the same features as 1.0.2 under the shared client version.
+
 ## Client 1.0.2 · Peregrine
 
 - The Windows traffic graph keeps a full minute of readings, including when you return to Home.
