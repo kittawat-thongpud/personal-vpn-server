@@ -233,6 +233,7 @@ def wan_sample(proxy, tcp, group):
 def wan_summary(doc):
     lines = ['# Simulated transport, Peregrine', '',
              '50 ms one way, loss per direction. Four fresh process pairs per condition.',
+             'Clients start under netem immediately before their own echo probes.',
              'Each client downloads 6 × 4 MiB. First download is after echo probes, not cold start.',
              'Loaded RTT on a separate established echo stream includes samples at transfer boundaries.',
              '', '| Loss | Protocol | Idle median ms | Loaded median/p95 ms | Loaded n | First Mbps | Later Mbps | All Mbps median [p10, p90] | CPU % |',
@@ -297,18 +298,26 @@ def trial(work, legacy, tools, cpu, tls, tcp, udp, reverse, loss=0):
         for server in servers:
             check(server.poll() is None and os.sched_getaffinity(server.pid) == {cpu}, 'server CPU')
             check(str(server.pid) in (group/'cgroup.procs').read_text().split(), 'server memory group')
-        ready(procs.start('xc', [tools[0], 'run', '-config', work/'xc.json']), ports[0])
-        ready(procs.start('hc', [tools[1], 'client', '-c', work/'hc.json']), ports[1])
+        def launch_client(i):
+            if i == 0:
+                ready(procs.start('xc', [tools[0], 'run', '-config', work/'xc.json']), ports[0])
+            else:
+                ready(procs.start('hc', [tools[1], 'client', '-c', work/'hc.json']), ports[1])
         data['idle_mib'] = round(int((group/'memory.current').read_text())/2**20, 2)
         if WAN:
             data['loss'] = loss
             with traffic_control(json_read(xdir/'xray.json'), hy, loss):
                 for i in ([1, 0] if reverse else [0, 1]):
                     print('WAN loss', loss, NAMES[i], flush=True)
+                    # Shape all transport traffic from first launch and give both protocols
+                    # the same pre-download activity regardless of measurement order.
+                    launch_client(i)
                     data[NAMES[i]] = wan_sample(ports[i], tcp, group)
                 data['qdisc'] = run('tc', '-s', 'qdisc', 'show', 'dev', 'lo')
                 data['peak_mib'] = round(int((group/'memory.peak').read_text())/2**20, 2)
             return data
+        launch_client(0)
+        launch_client(1)
         for i in ([1, 0] if reverse else [0, 1]):
             print(data['version'], NAMES[i], flush=True)
             data[NAMES[i]] = {**latency(ports[i], tcp, udp), **bulk([ports[i]], tcp, group)}
