@@ -99,6 +99,22 @@ def interactive(sock, start, end):
 # host. A delayed datagram for an old client can arrive at a reused port.
 # Assign a unique UDP probe port per trial outside that allocator instead.
 probe_ports = itertools.count(12000)
+windows = itertools.count()
+
+
+def allocate_window():
+    # In the isolated Actions network namespace, separate the whole ephemeral
+    # pool per window, including the server UDP egress and client QUIC ports.
+    check(os.environ.get('GITHUB_ACTIONS')=='true' and
+          os.stat('/proc/self/ns/net').st_ino!=os.stat('/proc/1/ns/net').st_ino and
+          socket.if_nameindex()==[(1,'lo')], 'requires isolated CI network')
+    low=15000+next(windows)*800
+    high=low+799
+    check(high<=65535,'too many windows in a single namespace')
+    path=Path('/proc/sys/net/ipv4/ip_local_port_range')
+    path.write_text(f'{low} {high}\n')
+    check(list(map(int,path.read_text().split()))==[low,high],'ephemeral isolation')
+    return [low,high]
 
 
 def bind_probe(d):
@@ -161,6 +177,7 @@ def video(proxy, target, start, end):
 
 
 def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000, shaper=shape):
+    ports=allocate_window()
     with shaper(b,rtt,jitter,loss,rate,queue_limit), contextlib.closing(Processes(b.work)) as clients:
         cfgs = [b.config(proto,j) for j,proto in enumerate(participants)]
         # Do not let failures disappear from the per-user throughput vector.
@@ -227,7 +244,8 @@ def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000,
         check(len(queues)==expected_queues, 'missing netem counters')
         if shaper is not shape:
             check(all(int(sent)>0 for _,sent,_ in queues),'inactive account link')
-        return dict(idle_ms=idle,queues=queues,n=len(auth), rtt=rtt,jitter=jitter,loss=loss,rate=rate,seconds=duration,
+        return dict(port_range=ports,idle_ms=idle,queues=queues,n=len(auth),
+                    rtt=rtt,jitter=jitter,loss=loss,rate=rate,seconds=duration,
                     protocols=participants,auth_ms=[a[1] for a in auth], auth_status=[a[2] for a in auth],
                     downloads=received, goodput_mbps=round(8*sum(sizes)/1e6/duration,4),
                     jain=round(sum(sizes)**2/denom,5) if denom else None,
