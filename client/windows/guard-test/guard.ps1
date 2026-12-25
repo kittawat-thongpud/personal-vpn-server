@@ -39,10 +39,26 @@ try {
     if ($resolver.State -ne 'Running' -or !$resolver.ProcessId) { throw 'DNS client service required' }
     Write-Host "Dnscache PID=$($resolver.ProcessId)"
     $registry = Get-Content "$PSScriptRoot/../../../spec/runtime_registry.json" -Raw | ConvertFrom-Json
-    python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms $registry.cancel_limit_ms
-    if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
+    $nic = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
+    $env:PVN_NIC_INDEX = $nic.InterfaceIndex
+    $env:PVN_OLD_FORWARD = [int](Get-NetIPInterface -InterfaceIndex $nic.InterfaceIndex -AddressFamily IPv4).Forwarding
+    try {
+        python -u "$PSScriptRoot/guard.py" $zone $out $resolver.ProcessId $runtime.ProcessId $registry.policy_direct_recovery_ms $registry.cancel_limit_ms
+        if ($LASTEXITCODE) { throw 'Hosted DNS / WFP preflight failed' }
+    } finally {
+        & "$out/guard-test.exe" lease $env:PVN_OLD_FORWARD $env:PVN_NIC_INDEX
+        if ($LASTEXITCODE) { throw 'Failed to restore runner NIC' }
+    }
     & "$out/guard-test.exe" recovery-live
     if ($LASTEXITCODE) { throw 'P3 live recovery and NLM-to-WPF failed' }
+    if ($env:PVN_TEST_UPLINK -eq 'true') {
+        $env:PERSONAL_XRAY = Join-Path $env:RUNNER_TEMP 'uplink-xray.exe'
+        $env:PVN_GUARD = Join-Path $out 'guard-test.exe'
+        $env:PVN_UPLINK = (Get-NetIPAddress -InterfaceIndex $nic.InterfaceIndex -AddressFamily IPv4 -AddressState Preferred | Where-Object { -not $_.SkipAsSource } | Select-Object -First 1).IPAddress
+        if (-not $env:PVN_UPLINK) { throw 'Missing physical IPv4 fixture' }
+        & "$env:RUNNER_TEMP/uplink.test.exe" -test.v -test.run '^TestServiceUplink$' -test.timeout 4m
+        if ($LASTEXITCODE) { throw 'REALITY / Hysteria 2 Wintun underlay regression' }
+    }
     $complete = $true
 } finally {
     try {

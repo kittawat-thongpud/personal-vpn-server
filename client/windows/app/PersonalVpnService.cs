@@ -18,6 +18,59 @@ internal sealed class PersonalVpnService
 {
     internal const string Key = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters";
     private readonly object gate = new();
+    // Never hold the pipe lock across an ICS query. Disconnect waits for the
+    // last writer; late notifications must recheck the session token inside.
+    private readonly object links = new();
+    private int leasedRows;
+    private bool leaseFault;
+    private bool PrepareLinks(CancellationToken stop)
+    {
+        try
+        {
+            lock (links)
+            {
+                stop.ThrowIfCancellationRequested();
+                var lease = PhysicalNetworkLease.ForService();
+                lease.Prepare(stop);
+                Volatile.Write(ref leasedRows,lease.Count);
+            }
+            return true;
+        }
+        catch (Exception error)
+        {
+            lock (gate)
+            {
+                if (stop.IsCancellationRequested || state=="Disconnecting") return false;
+                Unschedule();
+                pendingProbe=false; paused=true; leaseFault=true; exit="";
+                state="ActionRequired";
+                reason=error is SharingConflictException ? "SharingActive" : "UnderlayBinding";
+                AdapterService.Trace("physical lease failed: "+error.GetType().Name+" "+error.HResult);
+                if (ready) Send("cancel");
+            }
+            return false;
+        }
+    }
+
+    private void RestoreLinks()
+    {
+        lock (links)
+        {
+            PhysicalNetworkLease.ForService().Restore();
+            Volatile.Write(ref leasedRows,0);
+        }
+    }
+
+    private void RestoreReturnedLink(object? sender,EventArgs args)
+    {
+        // A USB adapter may have been absent when the user disconnected.
+        lock (gate)
+        {
+            if (settings?.CaptureMode=="TUN" || shuttingDown || state=="Disconnecting") return;
+            try { RestoreLinks(); }
+            catch (Exception e) { AdapterService.Trace("pending restoration "+e.GetType().Name); }
+        }
+    }
     private RecoveryDecision recovery=new(()=>Environment.TickCount64,()=>Random.Shared.Next(-PeregrineSpec.JITTER_PERCENT,PeregrineSpec.JITTER_PERCENT+1));
     private PhysicalObservation uplink=new("",Underlay.Unknown,0);
     private string? trace;
@@ -92,9 +145,11 @@ internal sealed class PersonalVpnService
             throw new InvalidOperationException("Missing session owner"));
         try
         {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += RestoreReturnedLink;
             var previous = RuntimeSession.Read(owner);
             if (previous == null)
             {
+                RestoreLinks();
                 PhysicalGuard.Clear();
                 return;
             }
@@ -124,7 +179,7 @@ internal sealed class PersonalVpnService
         if (settings is { CaptureMode:"TUN" } current)
             new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified,diagnosis);
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified,diagnosis,Volatile.Read(ref leasedRows));
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -193,7 +248,7 @@ internal sealed class PersonalVpnService
                 settings = next;
                 session = request.Session;
                 teardown = null;
-                attempts = 0; paused = ready = false;
+                attempts = 0; paused = ready = leaseFault = false;
                 reason="";
                 StopDiagnosis(); diagnosis=null; trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
                 recovery.Start(++decisionEpoch,Underlay.Unknown,true);
@@ -435,7 +490,7 @@ internal sealed class PersonalVpnService
     {
         lock(gate)
         {
-            if(stop.IsCancellationRequested || next.Notified<uplink.Notified || state=="Disconnecting") return;
+            if(leaseFault || stop.IsCancellationRequested || next.Notified<uplink.Notified || state=="Disconnecting") return;
             bool changed=next.Identity!=uplink.Identity;
             if(!changed && next.Link==uplink.Link) return;
             // Missing interface metadata alone must not invalidate an active session.
@@ -489,9 +544,6 @@ internal sealed class PersonalVpnService
             failRelease=config.Selected.Name=="Hold-cleanup";
             if (config.Selected.Name=="Hold-Preparing") await HoldForCancellation(config,"Preparing",stop);
 #endif
-            var local=LocalPaths.Read(config.AllowIpv6Dns);
-            var json=PeregrinePlan.Build(config,local,out var selected,out var policyDirect).ToJsonString();
-            if (Encoding.UTF8.GetByteCount(json) >= PeregrineSpec.CORE_MAX_COMMAND_BYTES) throw new InvalidDataException();
             if (config.CaptureMode == "TUN")
             {
                 var paths = config.Apps.Entries.Where(e => e.Action == "TunnelOnly").Select(e => e.Value).ToArray();
@@ -499,13 +551,19 @@ internal sealed class PersonalVpnService
                 var guard = new PhysicalGuard(paths,luid,session,stop,config.Apps);
                 lock (gate) { protection = guard; locked = paths.Length; }
                 PhysicalGuard.FlushDns();
+                if (!PrepareLinks(stop)) return;
                 AdapterService.Trace($"guard installed count={guard.Count} generation={generation} luid={luid}");
 #if PEREGRINE_LAB
                 if (config.Selected.Name=="Click-Preparing") await HoldForCancellation(config,"Preparing",stop);
 #endif
             }
+            var local=LocalPaths.Read(config.AllowIpv6Dns);
+            var json=PeregrinePlan.Build(config,local,out var selected,out var policyDirect).ToJsonString();
+            if (Encoding.UTF8.GetByteCount(json) >= PeregrineSpec.CORE_MAX_COMMAND_BYTES) throw new InvalidDataException();
 #if !PEREGRINE_LAB
-            using var monitor=new PhysicalEvents(System.Net.IPAddress.Parse(LatencyTarget.From(config.Selected,config.Protocol)!.Host),eventData=>ObservePath(eventData,stop));
+            using var monitor=new PhysicalEvents(System.Net.IPAddress.Parse(LatencyTarget.From(config.Selected,config.Protocol)!.Host),eventData=>{
+                if (config.CaptureMode!="TUN" || PrepareLinks(stop)) ObservePath(eventData,stop);
+            });
             ObservePath(monitor.Read(Environment.TickCount64),stop);
 #endif
             using var observer=ObserveFamilies(config,stop);
@@ -515,6 +573,7 @@ internal sealed class PersonalVpnService
                 lock (gate)
                 {
                     stop.ThrowIfCancellationRequested();
+                    if (leaseFault) return;
                     generation++; ticket=0; ready = false; bypass = null;
                     Checkpoint();
                     state = paused ? "Preparing" : attempts == 0 ? "Connecting" : "Reconnecting";
@@ -683,6 +742,7 @@ internal sealed class PersonalVpnService
     {
         Task? pending;
         lock (gate) { shuttingDown=true; pending=teardown; }
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= RestoreReturnedLink;
         if (pending!=null) await pending;
         lifetime?.Cancel();
         if (worker!=null) await worker;
@@ -702,6 +762,9 @@ internal sealed class PersonalVpnService
 #if PEREGRINE_LAB
                     if (failRelease) { failRelease=false; throw new IOException("Injected teardown failure"); }
 #endif
+                    // After the child exits, restore only owned flags while
+                    // WFP is still armed. A failed rollback stays retryable.
+                    RestoreLinks();
                     // A crash after Forget finishes the authorized release at startup.
                     RuntimeSession.Forget();
                     PhysicalGuard.Clear();

@@ -90,6 +90,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Native wrapper qualification failed ($Architecture)" }
     go test -mod=vendor -tags $tags ./vendor/github.com/sagernet/sing-tun -run TestPersonalVPN -count=1 -v
     if ($LASTEXITCODE -ne 0) { throw 'Windows native egress regression tests failed' }
+    if ($Architecture -eq 'x64' -and $env:PVN_TEST_UPLINK -eq 'true') {
+        Copy-Item "$patchRoot/../guard-test/uplink_windows_test.go" experimental/libbox/
+        go test -c -mod=vendor -tags $tags -ldflags '-checklinkname=0' -o "$env:RUNNER_TEMP/uplink.test.exe" ./experimental/libbox
+        if ($LASTEXITCODE) { throw 'Failed to build isolated underlay tests' }
+        Copy-Item -LiteralPath $server -Destination "$env:RUNNER_TEMP/uplink-xray.exe"
+    }
     go build -mod=vendor -trimpath -tags $tags -ldflags '-checklinkname=0 -s -w -X github.com/sagernet/sing-box/constant.Version=1.14.4-peregrine' -o $Destination ./cmd/peregrine
     if ($LASTEXITCODE -ne 0) { throw 'TUN core build failed' }
 } finally {

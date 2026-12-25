@@ -64,7 +64,7 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
 case "${CLIENT_VERSION:-}" in
-  1.0.0|1.0.0-dev.*)
+  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*)
     baseline_version=0.9.8
     baseline_sha256=3b14c0859ea637ad681ae83b57749d91c51f1abee23325cc4d9725b4b3c63bb4
     target_version_code=$(PYTHONPATH="$project/../release" python3 -c 'import publish,sys;print(publish.version_code(sys.argv[1]))' "$CLIENT_VERSION")
@@ -97,6 +97,17 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
       exit 1
     fi
     grep -F INSTALL_FAILED_UPDATE_INCOMPATIBLE "$RUNNER_TEMP/denied"
+  fi
+  if [[ $CLIENT_VERSION == 1.0.1* ]]; then
+    previous=PersonalVPN-Android-1.0.0.apk
+    gh release download client-v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
+    printf '%s  %s\n' fc63b9bb0f92da20bce5849df9fd99f82492f4acb783cad2a5bbbd498ecc220b "$RUNNER_TEMP/$previous" | sha256sum -c -
+    adb install -r "$RUNNER_TEMP/$previous"
+    adb shell dumpsys package "$package" | grep -F 'versionCode=1000000 '
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    python3 "$project/../../scripts/ci/android-upgrade.py" verify
+    adb shell am force-stop "$package"
+    echo "Verified signed intermediate version 1.0.0"
   fi
   adb install -r "$project/app/build/outputs/apk/release/app-release.apk"
   package_after="$(adb shell dumpsys package "$package")"

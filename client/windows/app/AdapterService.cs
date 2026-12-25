@@ -348,6 +348,7 @@ public static class AdapterService
                 }
                 Thread.Sleep(100);
             }
+            PhysicalNetworkLease.ForService().Restore();
             RuntimeSession.Forget();
             PhysicalGuard.Clear();
         }

@@ -212,6 +212,7 @@ public sealed class Backend : IAsyncDisposable
         if(status is >= 300 and <= 599) return scope+" · HTTP "+status;
         return null;
     }
+    private int previousLeasedRows;
     private long previousSignal;
     private int lastPrefixes;
     private Settings? active;
@@ -273,6 +274,11 @@ public sealed class Backend : IAsyncDisposable
             Traffic.BeginCore();
         }
         corePid=reply.CorePid;
+        if (reply.LeasedRows!=previousLeasedRows)
+        {
+            previousLeasedRows=reply.LeasedRows;
+            Log.Add("INFO","backend.underlay",$"generation={reply.Generation} leased_rows={reply.LeasedRows}");
+        }
         if(reply.NetworkEventMs>0 && previousSignal!=reply.NetworkEventMs)
         {
             previousSignal=reply.NetworkEventMs;
@@ -316,6 +322,8 @@ public sealed class Backend : IAsyncDisposable
             "WaitingForNetwork"=>"No physical network available",
             "WaitingForInternet"=>"Network connected, waiting for Internet",
             "Paused" when reply.Reason=="UserCancelled"=>"Cancelled · protection retained",
+            "ActionRequired" when reply.Reason=="SharingActive"=>"Internet sharing is active. Disconnect and stop sharing before using TUN.",
+            "ActionRequired" when reply.Reason=="UnderlayBinding"=>"Cannot prepare the network adapter. Disconnect and check sharing settings.",
             "Paused" when reply.Reason=="RetryExhausted"=>"Retry limit reached · protection retained",
             "Degraded" or "Reconnecting" when reply.Reason=="CaptureMismatch"=>"Capture and VPN exit addresses differ",
             "Degraded" or "Reconnecting" when lastPhase!=null=>"Last check failed · "+lastPhase,

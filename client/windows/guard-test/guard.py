@@ -404,10 +404,14 @@ try:
     subprocess.run([tighten,"sink"],check=True,timeout=6)
     sink.check(True)
     guard_offset = len(observed)
+    def lease(mode):
+        subprocess.run([exe, "lease", mode, os.environ["PVN_NIC_INDEX"]], timeout=10, check=True)
+    lease("1")
     print("starting guarded TUN",flush=True)
     connected = True
     print(command("connect"),flush=True)
     initial = wait_state(["Verifying"])
+    lease("acquired")
     if initial["Locks"] != 1 or initial["Bypass"] != "policy_direct":
         raise RuntimeError("Missing effective guard or bypass")
     held_flows.send(2)
@@ -450,6 +454,7 @@ try:
     direct("restart")
     denied()
     restart=hard_kill(restart)
+    lease("acquired")
     direct("recovered")
     positive("servicecontrol.via")
     with PlannedFlow() as flow:
@@ -492,6 +497,7 @@ try:
         inventory(28)
         flow.require_progress("downgrade-refused")
     hard_kill(strengthened,"Paused")
+    lease("acquired")
     subprocess.run([tighten,"sink"],check=True,timeout=6)
     sink.check(False)
     denied()
@@ -502,6 +508,8 @@ try:
     command("disconnect")
     wait_state(["Disconnected"])
     require_idle()
+    lease("restored")
+    lease(os.environ["PVN_OLD_FORWARD"])
     session = str(uuid.uuid4())
     family_port=echo.getsockname()[1]
     secondary_echo=socket.create_server(("127.0.0.2", family_port))

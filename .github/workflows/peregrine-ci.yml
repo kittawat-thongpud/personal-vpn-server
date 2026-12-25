@@ -2,6 +2,7 @@ name: Peregrine phase checks
 on:
   push:
     branches: [reforge/v1-peregrine]
+    paths-ignore: [.github/peregrine-handoff.json]
   pull_request:
     branches: [reforge/v1-peregrine]
   workflow_dispatch:
@@ -249,6 +250,8 @@ jobs:
 
   p2-platform-unit:
     needs: p1-baseline
+    env:
+      PVN_TEST_UPLINK: ${{ contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-stage') }}
     if: contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p2-platform-unit')
     runs-on: windows-2025
     steps:

@@ -11,7 +11,7 @@ namespace PersonalVpn;
 // Volatile is essential: no policy from an earlier boot may arm the network.
 internal sealed record RuntimeSession(string Owner, Guid Id, Settings Configuration, long Generation, bool Paused)
 {
-    private const string Path = @"SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters\PeregrineRuntime";
+    internal const string Path = @"SYSTEM\CurrentControlSet\Services\PersonalVpnService\Parameters\PeregrineRuntime";
     private const string Value = "Active";
     internal static bool Present
     {

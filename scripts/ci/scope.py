@@ -37,7 +37,7 @@ ROLES = {
 def select(event, branch, version, subject, paths):
     if branch != BRANCH or event not in ("push","pull_request","workflow_dispatch"):
         raise ValueError("Unexpected event or target ref")
-    if (event == "workflow_dispatch" or version == "1.0.0" or
+    if (event == "workflow_dispatch" or re.fullmatch(r"1\.\d+\.\d+",version) or
             re.match(r"^reforge\(p[1-4]\): gate\b", subject, re.I)):
         return ROLES.copy()
     selected = {"p1-baseline"}

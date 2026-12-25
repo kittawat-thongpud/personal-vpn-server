@@ -1,4 +1,4 @@
-# Connection recovery · Peregrine 1.0.0
+# Connection recovery · Peregrine 1.0.1
 
 | Observation | Next step |
 | --- | --- |

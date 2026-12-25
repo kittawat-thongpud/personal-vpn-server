@@ -10,6 +10,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text;
 using System.Threading.Tasks;
+using System.Threading;
+using Microsoft.Win32;
 
 namespace PersonalVpn;
 
@@ -80,7 +82,13 @@ internal static class PhysicalNetwork
     [DllImport("iphlpapi.dll")] private static extern uint SetIpInterfaceEntry(ref Row row);
 }
 
-// The independent TUN guard owns this journal, including hot-plugged links.
+internal sealed class SharingConflictException : InvalidOperationException
+{
+    internal SharingConflictException() : base("Internet sharing or routing is active. Stop sharing before TUN.") { }
+}
+
+// The privileged service never reads a journal from user-writable storage.
+// The older isolated guard still uses its own private file for recovery.
 // Save + Flush(true) happens BEFORE mutation. Restore is GUID/family/field scoped
 // and read-modify-write, preserving DHCP, DNS, MTU, metrics and outside changes.
 internal sealed class PhysicalNetworkLease
@@ -93,24 +101,51 @@ internal sealed class PhysicalNetworkLease
         public bool Forwarding { get; set; }
         public bool WeakHostSend { get; set; }
     }
-    private readonly string path;
+    private readonly string? path;
+    private const string ServiceJournal = "PhysicalLease";
     private readonly List<Entry> entries;
-    internal PhysicalNetworkLease(string folder)
+    internal PhysicalNetworkLease(string folder) : this(Path.Combine(folder, "physical-network.json"), false) { }
+    internal static PhysicalNetworkLease ForService() => new(null, true);
+    internal int Count => entries.Count;
+    private PhysicalNetworkLease(string? file, bool service)
     {
-        path = Path.Combine(folder, "physical-network.json");
-        entries = File.Exists(path) ? JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path))! : new();
-        if (entries.Count > 256 || entries.Any(x => x.Id == Guid.Empty || x.Family is not (2 or 23))) throw new InvalidDataException("Invalid physical interface recovery record.");
+        path = file;
+        byte[]? bytes;
+        if (service)
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(RuntimeSession.Path);
+            var value = key?.GetValue(ServiceJournal);
+            if (value != null && value is not byte[]) throw new InvalidDataException("Invalid service lease");
+            bytes = value as byte[];
+        }
+        else bytes = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        entries = bytes == null ? new() : JsonSerializer.Deserialize<List<Entry>>(bytes)
+            ?? throw new InvalidDataException("Missing physical interface recovery record.");
+        if (entries.Count > 256 || entries.Any(x => x == null || x.Id == Guid.Empty || x.Family is not (2 or 23)) ||
+            entries.DistinctBy(x => (x.Id,x.Family)).Count()!=entries.Count)
+            throw new InvalidDataException("Invalid physical interface recovery record.");
     }
     private void Save()
     {
+        if (path == null)
+        {
+            // The same boot-scoped HKLM key as the session. Commit the original
+            // flags before writing the active IP row, including on hot-plug.
+            using var key = Registry.LocalMachine.CreateSubKey(RuntimeSession.Path, true, RegistryOptions.Volatile);
+            if (entries.Count == 0) key.DeleteValue(ServiceJournal, false);
+            else key.SetValue(ServiceJournal, JsonSerializer.SerializeToUtf8Bytes(entries), RegistryValueKind.Binary);
+            return;
+        }
         using (var file = new FileStream(path + ".new", FileMode.Create, FileAccess.Write, FileShare.None))
         { JsonSerializer.Serialize(file, entries); file.Flush(true); }
         File.Move(path + ".new", path, true);
     }
-    internal void Prepare()
+    internal void Prepare(CancellationToken stop = default)
     {
         foreach (var (nic, original) in PhysicalNetwork.Rows())
         {
+            stop.ThrowIfCancellationRequested();
+            if (original.Connected == 0) continue;
             Guid id = Guid.Parse(nic.Id);
             var previous = entries.SingleOrDefault(x => x.Id == id && x.Family == original.Family);
             if (previous != null)
@@ -120,12 +155,15 @@ internal sealed class PhysicalNetworkLease
                 continue;
             }
             if (original.Forwarding == 0 && original.WeakHostSend == 0) continue;
-            if (original.Forwarding != 0 && SharingActive(id)) throw new InvalidOperationException("Internet sharing / routing is active on a physical interface. Stop sharing before TUN; Personal VPN did not change it.");
+            if ((original.Forwarding != 0 || original.WeakHostSend != 0) && SharingActive(id, stop)) throw new SharingConflictException();
+            stop.ThrowIfCancellationRequested();
+            if (entries.Count >= 256) throw new InvalidOperationException("Too many physical adapters.");
             var entry = new Entry { Id = id, Family = original.Family, Forwarding = original.Forwarding != 0, WeakHostSend = original.WeakHostSend != 0 };
-            entries.Add(entry); Save();
             var current = PhysicalNetwork.Read(id, original.Family) ?? throw new InvalidOperationException("Physical interface disappeared during preparation.");
             // Optimistic check avoids overwriting a concurrent manager change.
             if (current.Forwarding != original.Forwarding || current.WeakHostSend != original.WeakHostSend) throw new InvalidOperationException("Physical interface changed during preparation; reconnect after the network settles.");
+            entries.Add(entry);
+            Save();
             current.Forwarding = 0; current.WeakHostSend = 0; PhysicalNetwork.Write(ref current);
             var applied = PhysicalNetwork.Read(id, original.Family);
             if (applied == null || applied.Value.Forwarding != 0 || applied.Value.WeakHostSend != 0) throw new InvalidOperationException("Windows did not retain safe interface binding flags.");
@@ -161,7 +199,7 @@ internal sealed class PhysicalNetworkLease
         if (entry.WeakHostSend && row.WeakHostSend == 0) { row.WeakHostSend = 1; changed = true; }
         return changed;
     }
-    private static bool SharingActive(Guid id)
+    private static bool SharingActive(Guid id, CancellationToken stop)
     {
         IntPtr manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) throw new Win32Exception();
@@ -200,7 +238,12 @@ internal sealed class PhysicalNetworkLease
         foreach(var value in new[] { "-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(value);
         using var process=Process.Start(start) ?? throw new InvalidOperationException("Internet sharing inspection did not start; physical flags were not changed.");
         var output=process.StandardOutput.ReadToEndAsync(); var error=process.StandardError.ReadToEndAsync();
+        using var registration = stop.Register(() => {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (Exception e) when (e is InvalidOperationException or Win32Exception) { }
+        });
         if(!process.WaitForExit(20000)) { process.Kill(true); throw new InvalidOperationException("Internet sharing inspection timed out; physical flags were not changed."); }
+        stop.ThrowIfCancellationRequested();
         Task.WaitAll(new Task[] {output,error},2000);
         string result=output.GetAwaiter().GetResult().Trim();
         if(process.ExitCode != 0 || result is not ("shared" or "not-shared")) throw new InvalidOperationException("Cannot verify sharing on the physical interface; no binding flags were changed.");

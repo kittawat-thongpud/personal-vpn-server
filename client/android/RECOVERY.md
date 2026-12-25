@@ -1,4 +1,4 @@
-# Android recovery · Peregrine 1.0.0
+# Android recovery · Peregrine 1.0.1
 
 1. For a stalled connection tap **Cancel** during Preparing, Connecting, Verifying or Reconnecting. Check for Paused with protection retained. **Retry** starts another attempt. **Disconnect** ends the VPN session.
 2. After a Wi-Fi or mobile-data change, inspect the new network generation and latest health result. Old-generation results cannot confirm a new path. With no usable network, waiting can be expected. A verified VPN can stay Connected when Android's validation service is unreachable.

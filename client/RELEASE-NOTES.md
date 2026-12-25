@@ -1,3 +1,9 @@
+## Client 1.0.1 · Peregrine
+
+- Windows TUN prepares Ethernet and Wi-Fi before REALITY or Hysteria 2 opens a connection. This addresses immediate outbound dial failures on adapters with IP forwarding or weak-host sending enabled.
+- The Windows service records the changed fields, keeps them while paused or restarting the VPN core, and restores them on disconnect. Inspector identifies adapter preparation failures.
+- Android keeps the existing VPN behavior and signing identity. This release shares the Windows version number.
+
 ## Client 0.9.8
 
 - Windows rechecks the current VPN path when the physical network changes.

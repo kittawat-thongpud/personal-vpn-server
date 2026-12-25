@@ -21,6 +21,29 @@ if (args is ["standard-owner"] or ["foreign-owner"])
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
     return;
 }
+if (args is ["lease", var operation, var index])
+{
+    var item=PhysicalNetwork.Rows().Single(x=>x.Value.Family==2 && x.Value.Index==uint.Parse(index));
+    var row=item.Value;
+    if(operation is "acquired" or "restored")
+    {
+        bool acquired=operation=="acquired";
+        if(row.Forwarding!=(acquired?0:1) || acquired!=(PhysicalNetworkLease.ForService().Count>0))
+            throw new IOException("Unexpected service lease after "+operation);
+        Console.WriteLine("Service physical lease "+operation);
+    }
+    else
+    {
+        row.Forwarding=byte.Parse(operation);
+        PhysicalNetwork.Write(ref row);
+    }
+    return;
+}
+if (args is ["uplink"])
+{
+    await UplinkChecks.Run();
+    return;
+}
 if (args is ["recovery-live"])
 {
     RecoveryLive.Run();

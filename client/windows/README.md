@@ -1,4 +1,4 @@
-# Personal VPN for Windows · Peregrine 1.0.0
+# Personal VPN for Windows · Peregrine 1.0.1
 
 ## Install and import
 
@@ -14,6 +14,10 @@ Proxy uses the current user's WinINet settings. The default loopback ports are H
 TUN uses Wintun with MTU 1400. A LocalSystem service controls the adapter, sing-box and WFP. A restricted named pipe connects the desktop to the service. The service does not impersonate the user to edit the proxy. Per-app Bypass uses `policy_direct`. Only eligible network prefixes use `os_excluded`. See [Routing](../../ROUTING.md) in the matching source tree.
 
 **Cancel** stops the pending attempt and retains protection in Paused. **Disconnect** releases the session. Closing the window hides it in the tray. Left-click to reopen. Right-click once to open the menu, move away without closing it, then choose one command or dismiss with Escape or an outside click. **Disconnect & exit** closes the desktop and releases the session. An idle installed service is expected.
+
+## Network adapter preparation
+
+For TUN, the service checks active Ethernet and Wi-Fi interfaces before launching the core. If needed it temporarily disables IP forwarding and weak-host sending. It records the original fields in the protected service registry, keeps them through Pause and recovery, and restores them on Disconnect. If sharing is active or cannot be checked, inspect the warning and disconnect. Do not disable other VPN adapters to work around the warning. Proxy does not acquire this lease.
 
 ## Recovery
 

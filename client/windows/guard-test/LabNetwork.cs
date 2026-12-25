@@ -26,7 +26,7 @@ internal static class LabNetwork
         }
         catch(Exception) { return ReasonCode.ProbeUnavailable; }
     }
-    internal static void LimitToTestNetwork(JsonObject config,bool recovery)
+    internal static void LimitToTestNetwork(JsonObject config,bool recovery,bool uplink)
     {
         config["log"]!["level"]="info";
         var tun = config["inbounds"]![0]!;
@@ -34,6 +34,17 @@ internal static class LabNetwork
         tun.AsObject().Remove("route_exclude_address");
         tun["route_address"] = new JsonArray("198.18.0.0/24");
         var route = config["route"]!;
+        if (uplink)
+        {
+            // Keep the real transport and native NIC selection. Redirect only
+            // the synthetic HTTPS destination at the far side of the tunnel.
+            if ((bool?)route["auto_detect_interface"]!=true) throw new InvalidOperationException("Production auto-detection required");
+            route["rules"]!.AsArray().Insert(0,new JsonObject{
+                ["ip_cidr"]=new JsonArray("198.18.0.14/32"),["action"]="route",
+                ["outbound"]="tunnel",["override_address"]="127.0.0.1"
+            });
+            return;
+        }
         route["auto_detect_interface"] = false;
         var direct = route["rules"]!.AsArray().Where(x => (string?)x?["outbound"]=="direct").ToArray();
         if(direct.Length==0) throw new InvalidOperationException("Missing Bypass test route");

@@ -1,4 +1,4 @@
-# Android routing · Peregrine 1.0.0
+# Android routing · Peregrine 1.0.1
 
 Read the [shared routing order](../../ROUTING.md). Android VpnService owns the VPN interface. Configure apps by installed package rather than executable path. Android routes by UID. For a shared UID the strictest action wins across the group in order Block, TunnelOnly, Tunnel, Bypass. Review the entire group before bulk changes.
 
