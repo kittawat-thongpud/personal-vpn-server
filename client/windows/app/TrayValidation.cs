@@ -27,11 +27,14 @@ public static class TrayValidation
         using var tray = new TrayHost(() => state, command => {
             commands.Add(command);
             sent.Add(new { at=DateTime.UtcNow, command, id=selection?.Selection ?? 0 });
-            Report("dispatched",new {command});
+            if(current!="model") Report("dispatched",new {command});
             return Task.CompletedTask;
         }, exception => throw exception, visible: false);
         selection=tray.PopupForTest;
         selection.Trace=Report;
+        var longTip=TrayHost.Tooltip(state with { Cause=new string('x',150) });
+        Assert(longTip.Length<=63 && longTip.EndsWith("…"),"Tooltip did not safely truncate");
+        Assert(Enum.GetNames<VpnState>().Select(TrayHost.Signal).Distinct().Count()==5,"Missing semantic tray signal");
         var popup = tray.MenuForTest;
         Assert(popup.Items.Count == 0, "The first popup fixture was prepopulated.");
         tray.Rebuild(); selection.ValidateDefinition(popup.Items);
@@ -64,6 +67,7 @@ public static class TrayValidation
             }
         }
         Assert(commands.SequenceEqual(new[] { "open" }), "Native selection dispatched twice or dismissal triggered an action.");
+        current="model";
         selection.Trace=null;
         sent.Clear();
         commands.Clear();

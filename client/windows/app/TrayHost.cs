@@ -11,7 +11,7 @@ namespace PersonalVpn;
 public sealed record TrayProfile(string Id, string Name, bool Selected);
 public sealed record TrayState(string Status, string Protocol, string CaptureMode, bool Running,
     bool Busy, bool Dirty, bool WindowVisible, string ExitIp, bool HasReality, bool HasHysteria,
-    IReadOnlyList<TrayProfile> Profiles, bool Stopping = false, string Cause = "");
+    IReadOnlyList<TrayProfile> Profiles, bool Stopping = false, string Cause = "", bool CanRetry = false, bool Locked = false);
 
 // WinForms provides the native shell notification icon. WPF owns connection state
 // and all actions run on its UI thread; this class never changes network settings.
@@ -27,6 +27,22 @@ public sealed class TrayHost : IDisposable
     private bool disposed;
     private Forms.MouseButtons armed;
     private string lastStatus = "";
+    private string lastNoticeAction = "open";
+    internal static string Signal(string state) => state switch
+    {
+        "Connected"=>PeregrineSpec.UI_NIGHT_PLUMAGE_PROTECTED,
+        "Connecting" or "Verifying" or "Reconnecting" or "Disconnecting" or "Preparing"=>PeregrineSpec.UI_NIGHT_PLUMAGE_ACTIVE,
+        "Paused" or "Disconnected"=>PeregrineSpec.UI_NIGHT_PLUMAGE_IDLE,
+        "ActionRequired" or "Error"=>PeregrineSpec.UI_NIGHT_PLUMAGE_DANGER,
+        _=>PeregrineSpec.UI_NIGHT_PLUMAGE_ATTENTION
+    };
+    internal static string Tooltip(TrayState s)
+    {
+        string text=($"Personal VPN · {s.Status} · {s.Protocol} · {s.Cause}").Replace('\n',' ').Replace('\r',' ');
+        if(text.Length<=63) return text;
+        int boundary=System.Globalization.StringInfo.ParseCombiningCharacters(text).Last(n=>n<=62);
+        return text[..boundary]+"…";
+    }
     private DateTime lastNotice = DateTime.MinValue;
     public TrayHost(Func<TrayState> state, Func<string, Task> action, Action<Exception> error, bool visible = true)
     {
@@ -34,20 +50,21 @@ public sealed class TrayHost : IDisposable
         using var stream = typeof(TrayHost).Assembly.GetManifestResourceStream("PersonalVpn.TrayIcon.ico")
             ?? throw new InvalidOperationException("Application tray icon is missing.");
         using var source = new Icon(stream, new Size(32, 32));
-        foreach (string color in new[] { "#8395B2", "#16C8A0", "#F1C77A" }) icons[color] = Badge(source, ColorTranslator.FromHtml(color));
+        foreach (string color in Enum.GetNames<VpnState>().Select(Signal).Distinct())
+            icons[color] = Badge(source, ColorTranslator.FromHtml(color));
         // Keep ToolStrip items only as the action model. Never show its custom
         // popup over Explorer's notification overflow panel.
-        icon = new Forms.NotifyIcon { Icon = icons["#8395B2"], Text = "Personal VPN" };
+        icon = new Forms.NotifyIcon { Icon = icons[Signal("Disconnected")], Text = "Personal VPN" };
         icon.MouseDown += (_, e) => Arm(e.Button);
         icon.MouseUp += async (_, e) => await Release(e.Button);
-        icon.BalloonTipClicked += async (_, _) => await Dispatch("open");
+        icon.BalloonTipClicked += async (_, _) => await Dispatch(lastNoticeAction);
         Update(); icon.Visible = visible;
     }
     private static Icon Badge(Icon source, Color color)
     {
         using var bitmap = source.ToBitmap(); using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var outline = new SolidBrush(ColorTranslator.FromHtml("#0D1627")); using var fill = new SolidBrush(color);
+        using var outline = new SolidBrush(ColorTranslator.FromHtml(PeregrineSpec.UI_NIGHT_PLUMAGE_CANVAS)); using var fill = new SolidBrush(color);
         graphics.FillEllipse(outline, 19, 19, 13, 13); graphics.FillEllipse(fill, 21, 21, 9, 9);
         IntPtr handle = bitmap.GetHicon();
         try { using var temporary = Icon.FromHandle(handle); return (Icon)temporary.Clone(); }
@@ -61,7 +78,7 @@ public sealed class TrayHost : IDisposable
     }
     private Forms.ToolStripMenuItem Item(string name, string text, bool enabled = true, bool selected = false)
     {
-        var item = new Forms.ToolStripMenuItem(text) { Name = name, Enabled = enabled, Checked = selected, ForeColor = ColorTranslator.FromHtml("#ECF2FF") };
+        var item = new Forms.ToolStripMenuItem(text) { Name = name, Enabled = enabled, Checked = selected, ForeColor = ColorTranslator.FromHtml(PeregrineSpec.UI_NIGHT_PLUMAGE_PRIMARY) };
         item.Click += async (_, _) => await Dispatch(name); return item;
     }
     internal void Rebuild()
@@ -78,6 +95,7 @@ public sealed class TrayHost : IDisposable
         if (s.Status=="Paused" && s.Running)
             menu.Items.Add(Item("release","Disconnect",!pending));
         else menu.Items.Add(Item("reconnect", "Reconnect", s.Running && !pending));
+        if (s.CanRetry && s.Status=="Reconnecting" && !s.Stopping) menu.Items.Add(Item("retry-now","Retry now"));
         var servers = new Forms.ToolStripMenuItem("Server profiles") { Enabled = !pending };
         foreach (var profile in s.Profiles) servers.DropDownItems.Add(Item("profile:" + profile.Id, profile.Name.Replace("&", "&&"), !pending, profile.Selected));
         servers.DropDownItems.Add(new Forms.ToolStripSeparator()); servers.DropDownItems.Add(Item("profiles", "Manage / import profiles…")); menu.Items.Add(servers);
@@ -85,10 +103,10 @@ public sealed class TrayHost : IDisposable
         protocols.DropDownItems.Add(Item("protocol:REALITY", "REALITY", s.HasReality && !pending, s.Protocol == "REALITY"));
         protocols.DropDownItems.Add(Item("protocol:Hysteria 2", "Hysteria 2", s.HasHysteria && !pending, s.Protocol == "Hysteria 2")); menu.Items.Add(protocols);
         var capture = new Forms.ToolStripMenuItem("Capture mode");
-        capture.DropDownItems.Add(Item("mode:Proxy", "Proxy", !pending, s.CaptureMode == "Proxy"));
+        capture.DropDownItems.Add(Item("mode:Proxy", s.Locked ? "Proxy (TunnelOnly requires TUN)" : "Proxy", !pending && !s.Locked, s.CaptureMode == "Proxy"));
         capture.DropDownItems.Add(Item("mode:TUN", CaptureCapabilities.TunAvailable ? "TUN" : "TUN · in development", !pending, s.CaptureMode == "TUN")); menu.Items.Add(capture);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(Item("settings", "Settings")); menu.Items.Add(Item("logs", "Backend logs"));
+        menu.Items.Add(Item("settings", "Settings")); menu.Items.Add(Item("logs", "Open Inspector"));
         menu.Items.Add(Item("clear-logs", "Clear session logs")); menu.Items.Add(Item("export-logs", "Export session logs…"));
         menu.Items.Add(Item("copy-exit", "Copy exit IP", s.ExitIp != "—" && !string.IsNullOrWhiteSpace(s.ExitIp)));
         menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add(Item("exit", "Disconnect & exit"));
@@ -123,13 +141,19 @@ public sealed class TrayHost : IDisposable
     public void Update()
     {
         if (disposed) return; var s = state();
-        string text = "Personal VPN · " + s.Status + " · " + s.Protocol + " · " + s.Cause; icon.Text = text.Length > 63 ? text[..63] : text;
-        icon.Icon = icons[s.Status == "Connected" ? "#16C8A0" : s.Running ? "#F1C77A" : "#8395B2"];
-        if (s.Status != lastStatus && (s.Status is "Reconnecting" or "Proxy conflict") && DateTime.UtcNow - lastNotice > TimeSpan.FromSeconds(30))
-        { lastNotice = DateTime.UtcNow; icon.ShowBalloonTip(4000, "Personal VPN · " + s.Status, "Open Backend logs for the connection result. No automatic Direct fallback.", Forms.ToolTipIcon.Warning); }
+        string text=Tooltip(s);
+        if (icon.Text!=text) icon.Text=text;
+        var next=icons[Signal(s.Status)];
+        if (!ReferenceEquals(icon.Icon,next)) icon.Icon=next;
+        if (s.Status != lastStatus && (s.Status is "Reconnecting" or "Proxy conflict" or "ActionRequired" or "WaitingForInternet" or "CaptivePortal") && DateTime.UtcNow - lastNotice > TimeSpan.FromSeconds(30))
+        {
+            lastNotice=DateTime.UtcNow;
+            lastNoticeAction="logs";
+            icon.ShowBalloonTip(4000,"Personal VPN · "+s.Status,s.Cause+" · Open Inspector",Forms.ToolTipIcon.Warning);
+        }
         lastStatus = s.Status;
     }
-    public void ExplainHidden() => icon.ShowBalloonTip(3500, "Personal VPN is in the tray", "The VPN keeps running. Use Disconnect & exit from this menu to quit.", Forms.ToolTipIcon.Info);
+    public void ExplainHidden() { lastNoticeAction="open"; icon.ShowBalloonTip(3500, "Personal VPN is in the tray", "The VPN keeps running. Use Disconnect & exit from this menu to quit.", Forms.ToolTipIcon.Info); }
     public void Dispose()
     {
         if (disposed) return; disposed = true; popup.Dispose(); icon.Visible = false; icon.Dispose(); menu.Dispose(); foreach (var image in icons.Values) image.Dispose();

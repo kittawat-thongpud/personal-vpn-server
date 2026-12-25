@@ -165,11 +165,11 @@ public sealed class TrafficChart : FrameworkElement
     {
         base.OnRender(drawing);
         double left = 56, top = 7, right = Math.Max(left + 1, ActualWidth - 4), bottom = Math.Max(top + 1, ActualHeight - 17), width = right - left, height = bottom - top;
-        var grid = new Pen(new SolidColorBrush(Color.FromRgb(43, 61, 85)), .6);
+        var grid = new Pen((Brush)FindResource("Edge"), .6);
         void Label(string value, double x, double y, int align = 0)
         {
             var text = new FormattedText(value, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 9,
-                new SolidColorBrush(Color.FromRgb(142, 160, 185)), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                (Brush)FindResource("Secondary"), VisualTreeHelper.GetDpi(this).PixelsPerDip);
             drawing.DrawText(text, new Point(x - (align == 1 ? text.Width / 2 : align == 2 ? text.Width : 0), y));
         }
         for (int i = 0; i <= 2; i++)
@@ -194,7 +194,7 @@ public sealed class TrafficChart : FrameworkElement
             }
             using (var shape = line.Open()) { shape.BeginFigure(points[0], false, false); Curve(shape); }
             using (var shape = area.Open()) { shape.BeginFigure(points[0], true, true); Curve(shape); shape.LineTo(new Point(points[^1].X, bottom), false, false); shape.LineTo(new Point(points[0].X, bottom), false, false); }
-            var color = upload ? Color.FromRgb(42, 197, 166) : Color.FromRgb(110, 159, 228);
+            var color = ((SolidColorBrush)FindResource(upload?"Safe":"Link")).Color;
             drawing.DrawGeometry(new LinearGradientBrush(Color.FromArgb(38, color.R, color.G, color.B), Color.FromArgb(3, color.R, color.G, color.B), 90), null, area);
             drawing.DrawGeometry(null, new Pen(new SolidColorBrush(color), 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, line);
         }

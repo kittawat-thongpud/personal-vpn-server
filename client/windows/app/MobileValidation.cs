@@ -169,13 +169,17 @@ public static class MobileValidation
                             var button = elements.OfType<Button>().Single(x=>x.Name=="ConnectButton");
                             var label = elements.OfType<TextBlock>().Single(x=>x.Name=="PowerLabel");
                             var cause = elements.OfType<TextBlock>().Single(x=>x.Name=="CauseText");
-                            foreach(var control in new FrameworkElement[]{button,label,cause})
+                            var graph=elements.Single(x=>x.Name=="TrafficCard");
+                            var top=graph.TransformToAncestor(window).TransformBounds(new Rect(graph.RenderSize)).Top;
+                            var dependent=elements.Where(x=>x.IsVisible && x.Name is "ReleaseProtection" or "DiagnoseAction" or "PortalAction" or "ExitCaption" or "DirtyBanner");
+                            foreach(var control in new FrameworkElement[]{button,label,cause}.Concat(dependent))
                             {
                                 var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
                                 Assert(control.IsVisible && bounds.Left>=-1 && bounds.Top>=-1 && bounds.Height>0 &&
-                                    bounds.Bottom<=window.ActualHeight+1 && bounds.Right<=window.ActualWidth+1,
+                                    bounds.Bottom<=window.ActualHeight+1 && bounds.Bottom<=top+1 && bounds.Right<=window.ActualWidth+1,
                                     $"Clipping {control.Name} {state} {pct}% {bounds}");
                             }
+                            Assert(button.TransformToAncestor(root).TransformBounds(new Rect(button.RenderSize)).Height>=96,"Compact power target is too small");
                             Assert(!string.IsNullOrWhiteSpace(cause.Text) && label.Text==ConnectionActions.Label(action), "Cause/action missing");
                             Assert(cause.ActualHeight+1>=cause.DesiredSize.Height-cause.Margin.Top-cause.Margin.Bottom, "Cause cut short");
                             var ratio = Math.Min(Contrast(button.Foreground,button.Background), Contrast(cause.Foreground,window.Background));

@@ -42,9 +42,10 @@ public sealed partial class MainWindow
         card.Children.Add(flag);
         var labels = Stack(); var name = Text(profile?.Name ?? "Add your server", 14); name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; labels.Children.Add(name);
         var endpointLabel = Text(profile == null ? "Import a device profile" : backend.Running ? $"Applied · {displayed.Protocol} · {backend.CaptureStatus}" : DisplayEndpoint(profile), 11, "Secondary"); endpointLabel.TextWrapping = TextWrapping.NoWrap; endpointLabel.TextTrimming = TextTrimming.CharacterEllipsis; endpointLabel.ToolTip = endpointLabel.Text; labels.Children.Add(endpointLabel); Grid.SetColumn(labels, 1); card.Children.Add(labels);
+        activeHeader=name; activeInfo=endpointLabel;
         if (profile != null) { var measured = LatencyLabel(profile); Grid.SetColumn(measured,2); card.Children.Add(measured); }
         var arrow = Text("›", 24, "Link"); arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);
-        var server = Action("", () => Navigate("Profiles")); server.Content = card; server.HorizontalContentAlignment = HorizontalAlignment.Stretch; server.Name = "ServerCard"; server.Height = compact ? 60 : 75; if (compact) server.Padding = new Thickness(12,6,12,6); server.Margin = new Thickness(0, 0, 0, 8); Put(body, server, 0);
+        var server = Action("", () => Navigate("Profiles")); server.Content = card; server.HorizontalContentAlignment = HorizontalAlignment.Stretch; server.Name = "ServerCard"; server.Height = compact ? 54 : 75; if (compact) server.Padding = new Thickness(12,6,12,6); server.Margin = new Thickness(0, 0, 0, compact ? 4 : 8); Put(body, server, 0);
         var capture = Stack(); capture.Children.Add(CaptureSelector());
         var protocols = new[] { "REALITY", "Hysteria 2" }.Where(name => name == settings.Protocol ||
             (name == "REALITY" ? profile?.Xray != null : profile?.Hysteria != null));
@@ -64,6 +65,11 @@ public sealed partial class MainWindow
         connect = new Button { Name = "ConnectButton", Style = (Style)FindResource("PowerButton") };
         connect.Click += async (_, _) => { try { await ToggleConnection(); } catch (Exception error) { ShowError(error); } };
         connect.Width = connect.Height = enlarged ? Math.Min(268, 134 * homeTextScale) : 172;
+        if (compact && !enlarged)
+        {
+            connect.Width=connect.Height=132;
+            connect.FontSize=15;
+        }
         if (enlarged)
         {
             connect.FontSize *= homeTextScale;
@@ -78,7 +84,7 @@ public sealed partial class MainWindow
                 MaxHeight = compact ? 140 : 184, Margin = compact ? new Thickness(0,2,0,3) : new Thickness(0,4,0,5) }, 1);
         }
         detail = Text(backend.Detail, 11 * homeTextScale, "Secondary"); detail.Name = "CauseText"; detail.TextAlignment = TextAlignment.Center; Put(center, detail, 2);
-        exit = Text("Exit IP: —", 13, "Safe"); if (compact) exit.Margin = new Thickness(0,2,0,2); exit.TextAlignment = TextAlignment.Center; Put(center, exit, 3);
+        exit = Text("Exit IP: —", 13, "Safe"); exit.Name="ExitCaption"; if (compact) exit.Margin = new Thickness(0,2,0,2); exit.TextAlignment = TextAlignment.Center; Put(center, exit, 3);
         releaseProtection=AsyncAction("Disconnect",ReleaseProtection);
         releaseProtection.Name="ReleaseProtection";
         releaseProtection.ToolTip="Disconnect and remove the retained network protection.";
@@ -86,15 +92,25 @@ public sealed partial class MainWindow
         releaseProtection.HorizontalAlignment=HorizontalAlignment.Center;
         Put(center,releaseProtection,3);
         diagnose=AsyncAction("Diagnose",ConfirmDiagnosis);
-        diagnose.Visibility=Visibility.Collapsed;
+        diagnose.Name="DiagnoseAction"; diagnose.Visibility=Visibility.Collapsed;
         diagnose.HorizontalAlignment=HorizontalAlignment.Center;
         signIn=Action("Sign in to Wi-Fi",()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:network-wifi") { UseShellExecute=true }));
-        signIn.Visibility=Visibility.Collapsed;
+        signIn.Name="PortalAction"; signIn.Visibility=Visibility.Collapsed;
+        if(compact)
+            foreach(var button in new[]{signIn,diagnose,releaseProtection})
+            {
+                button.Padding=new Thickness(12,2,12,2);
+                button.FontSize=12;
+                button.Margin=new Thickness(2,0,2,0);
+                button.MinHeight=28;
+            }
         var checks=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center };
         checks.Children.Add(signIn);
         checks.Children.Add(diagnose);
         Put(center,checks,3);
         draftNotice = Text("", 11 * homeTextScale, "Caution"); if (compact) draftNotice.Margin = new Thickness(0);
+        draftNotice.Name="DirtyBanner";
+        if(compact) detail.Margin=new Thickness(0,0,0,2);
         draftNotice.TextAlignment = TextAlignment.Center; Put(center, draftNotice, 4); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);
         return enlarged ? WidgetScroll(body) : body;
@@ -119,7 +135,7 @@ public sealed partial class MainWindow
         var appTunnel = SettingsRow("App Tunnel", settings.CaptureMode == "Proxy" ? "Unavailable in Proxy · requires TUN mode" : "Executable exceptions · App rules win", "AppTunnel");
         appTunnel.Name = "AppTunnelSettings"; appTunnel.IsEnabled = settings.CaptureMode == "TUN" && CaptureCapabilities.TunAvailable; rows.Children.Add(appTunnel);
         rows.Children.Add(SettingsRow("Site Tunnel", "Domain / IP exceptions · " + ModeName(settings.Sites!.Mode), "SiteTunnel"));
-        rows.Children.Add(SettingsRow("Backend logs", "Connection events", "Diagnostics"));
+        rows.Children.Add(SettingsRow("Inspector", "Health checks and connection events", "Diagnostics"));
         rows.Children.Add(Action("Routing presets",RoutingPresets));
         Put(body,WidgetScroll(rows),1);
         Put(body, Text("PERSONAL VPN  " + ClientVersion.Current + "\nProxy / TUN · Windows service", 11, "Secondary"), 2); return body;
@@ -133,8 +149,12 @@ public sealed partial class MainWindow
                 save(!value); Changed(); CloseSheet(); RoutingPresets();
             });
             button.IsEnabled=enabled;
-            items.Children.Add(button);
-            items.Children.Add(Text(hint,12,"Secondary"));
+            var group=Stack();
+            button.Background=Color(value?"Selected":"Canvas");
+            button.Foreground=Color(value?"Link":"Body");
+            group.Children.Add(button);
+            group.Children.Add(Text(hint,12,"Secondary"));
+            items.Children.Add(Card(group));
         }
         bool tun=settings.CaptureMode=="TUN";
         Option("LAN Direct","Allow verified on-link private subnets in TUN.",settings.LanDirect,x=>settings.LanDirect=x,tun);
@@ -223,6 +243,7 @@ public sealed partial class MainWindow
             await ApplyPolicy();
         }), 2); return body;
     }
+    private string appFilter="All", siteFilter="All";
     private UIElement TunnelEditor(bool apps)
     {
         var policy = apps ? settings.Apps : settings.Sites!; string target = apps ? "AppTunnel" : "SiteTunnel";
@@ -243,7 +264,26 @@ public sealed partial class MainWindow
             header.Children.Add(transfer);
         }
         Put(body, header, 0);
-        FrameworkElement list = policy.Entries.Count == 0 ? Text("No exceptions yet. Add a target and choose Tunnel, Bypass or Block.", 12, "Secondary") : ExceptionList(policy, apps);
+        var filter=apps?appFilter:siteFilter;
+        var pills=new System.Windows.Controls.Primitives.UniformGrid { Rows=1,Margin=new Thickness(0,4,0,6) };
+        foreach(var choice in new[]{"All","TunnelOnly","Tunnel","Bypass","Block"})
+        {
+            if (!apps && choice=="TunnelOnly") continue;
+            var chip=Action(choice=="TunnelOnly"?"Tunnel Only":choice,()=>{
+                if(apps) appFilter=choice; else siteFilter=choice;
+                Navigate(target);
+            });
+            chip.FontSize=11;
+            chip.Padding=new Thickness(0);
+            chip.Margin=new Thickness(1);
+            chip.Height=32;
+            chip.Background=Color(filter==choice?"Selected":"Card");
+            chip.Foreground=Color(filter==choice?"Link":"Secondary");
+            pills.Children.Add(chip);
+        }
+        header.Children.Add(pills);
+        bool none=!policy.Entries.Any(e=>filter=="All" || filter==e.Action);
+        FrameworkElement list = none ? Text(filter=="All"?"No exceptions yet. Choose an app or site.":"No matching rules",12,"Secondary") : ExceptionList(policy, apps,filter);
         if (policy.Mode == "Disabled") { list.Opacity = .5; list.ToolTip = "Saved exceptions are ignored while rules are off."; }
         Put(body, Card(list), 1); var footer = Stack(); footer.Children.Add(Text(policy.Entries.Count + (apps ? " app exceptions · not applied to Proxy" : " site groups · explicit Block exceptions first"), 10, "Secondary"));
         footer.Children.Add(apps && settings.CaptureMode != "TUN" ? Action("Save draft", () => { Policy.ValidateTunnel(policy, true); Changed(false); Navigate("Settings"); }) : AsyncAction("Save & apply", ApplyPolicy)); Put(body, footer, 2); return body;

@@ -94,7 +94,7 @@ public sealed partial class MainWindow
     private static UIElement EditDeleteIcon(bool edit)=>new System.Windows.Shapes.Path
     {
         Data=Geometry.Parse(edit?"M3,16 L3,21 L8,21 L21,8 L16,3 Z M13,6 L18,11":"M5,6 L19,6 L18,22 L6,22 Z M3,6 L21,6 M9,3 L15,3 M10,10 L10,18 M14,10 L14,18"),
-        Stroke=Color("#B5C9E3"),StrokeThickness=1.6,Width=15,Height=17,Stretch=Stretch.Uniform
+        Stroke=Color("Secondary"),StrokeThickness=1.6,Width=15,Height=17,Stretch=Stretch.Uniform
     };
     private UIElement ExceptionRow(TunnelPolicy policy,bool apps,TunnelException entry)
     {
@@ -102,16 +102,16 @@ public sealed partial class MainWindow
         foreach(var width in new[]{new GridLength(40),new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(32),new GridLength(32)})row.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
         var icon=apps?ExecutableIcon(entry.Value):TargetIcon(entry.Kind);Grid.SetColumn(icon,0);row.Children.Add(icon);
         var label=Text(apps?Path.GetFileName(entry.Value):entry.DisplayName,13);label.Name="RuleSummary";label.Margin=new Thickness(0,0,6,0);label.VerticalAlignment=VerticalAlignment.Center;label.TextWrapping=TextWrapping.NoWrap;label.TextTrimming=TextTrimming.CharacterEllipsis;label.ToolTip=entry.Value;Grid.SetColumn(label,1);row.Children.Add(label);
-        var mode=Text(entry.Action,11,entry.Action=="Block"?"#F29C9F":entry.Action=="Bypass"?"#8DB8F2":"#58DCB5");mode.Margin=new Thickness(7,4,7,4);
-        var badge=new Border{Child=mode,Background=Color("#263B52"),CornerRadius=new CornerRadius(7),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(badge,2);row.Children.Add(badge);
+        var mode=Text(entry.Action,11,entry.Action=="Block"?"Bad":entry.Action=="Bypass"?"Link":"Safe");mode.Margin=new Thickness(7,4,7,4);
+        var badge=new Border{Child=mode,Background=Color("Edge"),CornerRadius=new CornerRadius(7),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(badge,2);row.Children.Add(badge);
         var edit=Action("",()=>EditException(policy,apps,entry));edit.Content=EditDeleteIcon(true);edit.ToolTip="Edit exception";edit.Padding=new Thickness(5);edit.Margin=new Thickness(1);edit.Height=32;Grid.SetColumn(edit,3);row.Children.Add(edit);
         var remove=Action("",()=>{policy.Entries.Remove(entry);Changed(!apps||settings.CaptureMode=="TUN");Navigate(apps?"AppTunnel":"SiteTunnel");});remove.Content=EditDeleteIcon(false);remove.ToolTip="Delete exception";remove.Padding=new Thickness(5);remove.Margin=new Thickness(1);remove.Height=32;Grid.SetColumn(remove,4);row.Children.Add(remove);
         System.Windows.Automation.AutomationProperties.SetName(edit,"Edit "+label.Text);System.Windows.Automation.AutomationProperties.SetName(remove,"Delete "+label.Text);
         var card=Card(row);card.Padding=new Thickness(8,6,8,6);card.Margin=new Thickness(0,0,0,7);return card;
     }
-    private ListBox ExceptionList(TunnelPolicy policy,bool apps)
+    private ListBox ExceptionList(TunnelPolicy policy,bool apps,string filter)
     {
-        var list=new ListBox { ItemsSource=policy.Entries.ToArray(),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch };
+        var list=new ListBox { ItemsSource=policy.Entries.Where(e=>filter=="All" || filter==e.Action).ToArray(),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch };
         // Keep the dark viewport when Proxy disables App Tunnel; the stock
         // ListBox template otherwise substitutes the Windows system gray brush.
         list.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" TargetType=\"ListBox\"><Border Background=\"{TemplateBinding Background}\"><ScrollViewer CanContentScroll=\"True\" HorizontalScrollBarVisibility=\"Disabled\" VerticalScrollBarVisibility=\"Auto\" Focusable=\"False\"><ItemsPresenter/></ScrollViewer></Border></ControlTemplate>");

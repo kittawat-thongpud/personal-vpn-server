@@ -255,6 +255,8 @@ public sealed class Backend : IAsyncDisposable
     public string Detail { get; private set; } = "Ready";
     public string ExitIp { get; private set; } = "—";
     public Settings? Active => active?.Snapshot();
+    internal ServerProfile? AppliedProfile => active?.Profiles.FirstOrDefault(x=>x.Id==active.SelectedId);
+    internal string? AppliedProtocol => active?.Protocol;
     public bool Running => session != Guid.Empty;
     public string NativeTunDiagnostic => Detail;
     public string CaptureStatus { get; private set; } = "Not captured";
@@ -457,7 +459,7 @@ public sealed class Backend : IAsyncDisposable
         await lifecycle.WaitAsync();
         try
         {
-            if (!Running || State!="Paused") return;
+            if (!Running || (State!="Paused" && !(State=="Reconnecting" && RetryDue.HasValue))) return;
             var reply=await SessionChannel.Call(new("retry",session),CancellationToken.None);
             if (reply.Session!=session || reply.Reason=="Request rejected")
                 throw new InvalidOperationException("The protected session could not resume.");

@@ -41,7 +41,8 @@ public sealed partial class MainWindow
         var applied = backend.Active ?? settings;
         return new(backend.State, applied.Protocol, applied.CaptureMode, backend.Running, connectBusy,
             dirty, IsVisible, backend.ExitIp, profile?.Xray != null, profile?.Hysteria != null,
-            settings.Profiles.Select(x => new TrayProfile(x.Id, x.Name, x.Id == settings.SelectedId)).ToArray(), stopBusy || quitInProgress, backend.Caption);
+            settings.Profiles.Select(x => new TrayProfile(x.Id, x.Name, x.Id == settings.SelectedId)).ToArray(), stopBusy || quitInProgress, backend.Caption,
+            backend.State=="Reconnecting" && backend.RetryDue.HasValue, settings.Apps.Mode!="Disabled" && settings.Apps.Entries.Any(e=>e.Action=="TunnelOnly"));
     }
     private void RestoreFromTray()
     {
@@ -111,6 +112,12 @@ public sealed partial class MainWindow
         if (command == "clear-logs") { ClearSessionLogs(); return; }
         if (command == "copy-exit") { if (backend.ExitIp != "—") Clipboard.SetText(backend.ExitIp); return; }
         if (command=="release" && backend.State=="Paused") { await ReleaseProtection(); return; }
+        if (command == "retry-now" && backend.State=="Reconnecting" && backend.RetryDue.HasValue)
+        {
+            await backend.RetryAsync();
+            Refresh();
+            return;
+        }
         if (command == "connect") { await ToggleConnection(); return; }
         if (command == "reconnect")
         {
