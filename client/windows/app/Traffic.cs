@@ -17,6 +17,21 @@ using System.Windows.Media;
 namespace PersonalVpn;
 
 public sealed record TrafficSample(DateTime Time, long Upload, long Download, double UploadRate, double DownloadRate, bool Available, long Session = 0);
+// A service reply is a sample, not a second. Use the same elapsed-time
+// window for both the meter replayed on navigation and the live chart.
+internal static class TrafficWindow
+{
+    internal const int Seconds = 60;
+    // Allow two replies per poll during startup and reconfiguration, plus both endpoints.
+    internal const int Capacity = 2 * ((Seconds * 1000 + PeregrineSpec.SERVICE_POLL_MS - 1) / PeregrineSpec.SERVICE_POLL_MS) + 1;
+    internal static void Append(Queue<TrafficSample> samples, TrafficSample sample)
+    {
+        samples.Enqueue(sample);
+        while (samples.Count > Capacity || sample.Time - samples.Peek().Time > TimeSpan.FromSeconds(Seconds))
+            samples.Dequeue();
+    }
+}
+
 public sealed class TrafficMeter
 {
     private readonly object gate = new();
@@ -37,8 +52,10 @@ public sealed class TrafficMeter
             long tx = up >= rawUp ? up - rawUp : up, rx = down >= rawDown ? down - rawDown : down;
             upload = upload > long.MaxValue - tx ? long.MaxValue : upload + tx;
             download = download > long.MaxValue - rx ? long.MaxValue : download + rx;
-            current = new(DateTime.UtcNow, upload, download, tx / seconds, rx / seconds, true, session);
-            history.Enqueue(current); while (history.Count > 60) history.Dequeue();
+            var time = DateTime.UtcNow;
+            if (time < current.Time) history.Clear();
+            current = new(time, upload, download, tx / seconds, rx / seconds, true, session);
+            TrafficWindow.Append(history, current);
             rawUp = up; rawDown = down; stamp = now;
         }
     }
@@ -152,13 +169,14 @@ public sealed class TrafficChart : FrameworkElement
     private DateTime last = DateTime.MinValue;
     private long session = -1;
     internal int SampleCount => samples.Count;
+    internal double VisibleSeconds => samples.Count == 0 ? 0 : (last - samples.Peek().Time).TotalSeconds;
     public void Sample(TrafficSample sample)
     {
         if (sample.Session != session) { session = sample.Session; samples.Clear(); scale.Reset(); last = DateTime.MinValue; InvalidateVisual(); }
         if (!sample.Available || sample.Time == last) return;
         if (sample.Time < last) { samples.Clear(); scale.Reset(); }
-        last = sample.Time; samples.Enqueue(sample);
-        while (samples.Count > 60 || (samples.Count > 0 && last - samples.Peek().Time > TimeSpan.FromSeconds(60))) samples.Dequeue();
+        last = sample.Time;
+        TrafficWindow.Append(samples, sample);
         scale.Update(samples.Max(x => Math.Max(x.UploadRate, x.DownloadRate))); InvalidateVisual();
     }
     protected override void OnRender(DrawingContext drawing)
@@ -180,12 +198,12 @@ public sealed class TrafficChart : FrameworkElement
         for (int i = 0; i <= 4; i++)
         {
             double x = left + width * i / 4; drawing.DrawLine(grid, new Point(x, top), new Point(x, bottom));
-            Label(i == 4 ? "now" : "−" + (60 - 15 * i) + "s", x, bottom + 3, i == 0 ? 0 : i == 4 ? 2 : 1);
+            Label(i == 4 ? "now" : "−" + (TrafficWindow.Seconds * (4 - i) / 4) + "s", x, bottom + 3, i == 0 ? 0 : i == 4 ? 2 : 1);
         }
         if (samples.Count < 2) return;
         foreach (bool upload in new[] { true, false })
         {
-            var points = samples.Select(x => new Point(right - width * Math.Clamp((last - x.Time).TotalSeconds / 60, 0, 1), bottom - height * Math.Clamp((upload ? x.UploadRate : x.DownloadRate) / scale.Ceiling, 0, 1))).ToArray();
+            var points = samples.Select(x => new Point(right - width * Math.Clamp((last - x.Time).TotalSeconds / TrafficWindow.Seconds, 0, 1), bottom - height * Math.Clamp((upload ? x.UploadRate : x.DownloadRate) / scale.Ceiling, 0, 1))).ToArray();
             var line = new StreamGeometry(); var area = new StreamGeometry();
             void Curve(StreamGeometryContext shape)
             {

@@ -1,5 +1,6 @@
 ## Client 1.0.2 · Peregrine
 
+- The Windows traffic graph keeps a full minute of readings, including when you return to Home.
 - Scroll anywhere in the Windows Open apps list, including over app names and action buttons.
 - App Tunnel marks missing files and conflicting helper rules in red. Open the affected rule to see a fix or select the installed executable.
 - Windows keeps server latency visible before connecting and while changes are pending. Apply asks before disconnecting when a rule change requires it.

@@ -515,7 +515,7 @@ public sealed partial class MainWindow : Window
             uploadRate.Text = state == "Connected" && sample.Available ? "↑ " + TrafficMeter.Format(sample.UploadRate) + "/s" : "↑ —";
             downloadRate!.Text = state == "Connected" && sample.Available ? "↓ " + TrafficMeter.Format(sample.DownloadRate) + "/s" : "↓ —";
             uploadTotal!.Text = TrafficMeter.Format(sample.Upload) + " sent"; downloadTotal!.Text = TrafficMeter.Format(sample.Download) + " received";
-            trafficStatus!.Text = state == "Connected" && sample.Available ? "Live · 1s · this connection" : backend.Running ? "Counters unavailable" : "Session totals · connect to see traffic";
+            trafficStatus!.Text = state == "Connected" && sample.Available ? "Live · last 60s · this connection" : backend.Running ? "Counters unavailable" : "Session totals · connect to see traffic";
             if (trafficChart != null)
             {
                 trafficChart.Opacity = state == "Connected" ? 1 : .4;

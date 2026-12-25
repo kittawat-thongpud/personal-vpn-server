@@ -157,8 +157,8 @@ internal static partial class Tests
             var meter = new TrafficMeter(); meter.Reset(); meter.Update(100, 200); meter.Update(150, 260);
             meter.BeginCore(); meter.Update(10, 20);
             Assert(meter.Snapshot.Upload == 160 && meter.Snapshot.Download == 280 && meter.Snapshot.UploadRate >= 0, "Traffic counter reconnect accumulation failed.");
-            for (int i = 10; i < 110; i++) meter.Update(i, i * 2);
-            Assert(meter.History.Length == 60, "Traffic history is not bounded."); meter.Unavailable();
+            for (int i = 10; i < 10 + TrafficWindow.Capacity * 2; i++) meter.Update(i, i * 2);
+            Assert(meter.History.Length == TrafficWindow.Capacity, "Traffic history is not bounded."); meter.Unavailable();
             Assert(!meter.Snapshot.Available && meter.Snapshot.UploadRate == 0 && meter.Snapshot.Upload > 0, "Unavailable traffic must not show a fake live rate.");
             bool malformedRejected = false; try { _ = CoreTraffic.Decode(new byte[] { 10, 100, 1 }); } catch (InvalidDataException) { malformedRejected = true; }
             Assert(malformedRejected, "Malformed traffic frame accepted."); passed.Add("traffic totals survive core restart; bounded history; unavailable state; malformed frame rejection");
