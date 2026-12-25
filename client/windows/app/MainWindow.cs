@@ -411,12 +411,8 @@ public sealed partial class MainWindow : Window
         }
         if (status != null)
         {
-            status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state switch
-            {
-                "WaitingForNetwork" => "Waiting for network", "WaitingForInternet" => "Waiting for internet",
-                "CaptivePortal" => "Sign-in required", "ProxyConflict" => "Proxy conflict",
-                "ActionRequired" => "Action required", _ => state
-            };
+            // Live OS-event validation observes this exact headline. Keep human explanations in CauseText.
+            status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state;
             status.Foreground = Color(state switch
             {
                 "Connected" => "Safe",

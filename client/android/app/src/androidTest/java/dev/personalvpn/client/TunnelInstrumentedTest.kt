@@ -946,10 +946,23 @@ class TunnelInstrumentedTest {
             val cause=device.findObject(By.desc("Connection cause")) ?: error("Missing cause for $label")
             val area=cause.visibleBounds
             assertTrue("Cause not visible for $label at $scale",area.height()>0 && area.top>=0 && area.bottom<=device.displayHeight)
-            val settingsTab=device.findObjects(By.text("Settings")).single()
-            val homeLabels=device.findObjects(By.text("Home"))
+            // Tablet mode exposes additional system windows, and a density change
+            // can temporarily leave both Activity trees visible. Require a single
+            // settled in-app navigation row before comparing actual label bounds.
+            fun labels(text:String)=device.findObjects(By.pkg(EngineConfig.APP).text(text))
+            try {
+                waitFor("Single Home and Settings row at $scale", 10) {
+                    refreshAccessibility()
+                    labels("Settings").size==1 && labels("Home").size==2
+                }
+            } catch(error: IllegalStateException) {
+                throw IllegalStateException("Unexpected tabs at $scale for $label · "+uiHierarchy(),error)
+            }
+            val settingsTab=labels("Settings").single().visibleBounds
+            val homeLabels=labels("Home").map { it.visibleBounds }
             assertTrue("Home heading and two text tabs required",homeLabels.size==2 &&
-                homeLabels.any { kotlin.math.abs(it.visibleBounds.centerY()-settingsTab.visibleBounds.centerY())<=2 })
+                homeLabels.count { kotlin.math.abs(it.centerY()-settingsTab.centerY())<=2 }==1 &&
+                homeLabels.all { it.height()>0 && it.width()>0 } && settingsTab.height()>0 && settingsTab.width()>0)
             assertFalse("Four-tab navigation still present",device.hasObject(By.text("Smart Tunnel")))
             if(label=="Connect" || label=="Disconnect") {
                 assertFalse("Unexpected diagnostic control",device.hasObject(By.text("Diagnose")))
@@ -1020,6 +1033,7 @@ class TunnelInstrumentedTest {
             device.executeShellCommand("wm size 1600x2560")
             device.executeShellCommand("wm density 320")
             waitFor("Tablet viewport") { device.displayWidth == 1600 && device.displayHeight == 2560 }
+            device.waitForIdle()
             measure("Connect", 1f)
             assertTrue(device.takeScreenshot(java.io.File(context.filesDir,"home-tablet.png")))
         } } finally {

@@ -107,7 +107,7 @@ internal val Action.uiLabel get()=if(this==Action.TunnelOnly) "Tunnel Only" else
     LazyRow(Modifier.fillMaxWidth().semantics { contentDescription="Filter exceptions by action" },
         horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         items(listOf(null,Action.TunnelOnly,Action.Tunnel,Action.Bypass,Action.Block)) { choice ->
-            FilterChip(current==choice,{select(choice)},label={Text(choice?.uiLabel ?: "All")})
+            FilterChip(current==choice,{select(choice)},label={Text(choice?.uiLabel ?: "All",fontSize=12.sp)})
         }
     }
 }

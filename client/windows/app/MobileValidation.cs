@@ -187,6 +187,8 @@ public static class MobileValidation
                             Assert(elements.OfType<TextBlock>().Single(x => x.Name == "PageTitle").Text == "Home", "Unexpected Home heading");
                             Assert(elements.OfType<ComboBox>().Single(x=>x.Name=="HomeProtocol").Items.Cast<string>().All(x=>x is "REALITY" or "Hysteria 2"),
                                 "Capture mode must stay outside the protocol selector");
+                            var headline = elements.OfType<TextBlock>().Single(x => x.Name=="StateHeadline");
+                            Assert(headline.Text == (state == "Disconnecting" ? "Stopping…" : state), $"Unexpected headline {headline.Text} for {state}");
                             var caption = elements.OfType<TextBlock>().Single(x => x.Name=="CaptureCaption");
                             var exit = elements.OfType<TextBlock>().Single(x => x.Name=="ExitCaption");
                             Rect Bounds(FrameworkElement x) => x.TransformToAncestor(surface).TransformBounds(new Rect(x.RenderSize));
@@ -204,7 +206,7 @@ public static class MobileValidation
                             var top=graph.TransformToAncestor(window).TransformBounds(new Rect(graph.RenderSize)).Top;
                             var pixelTop=graph.TransformToAncestor(surface).TransformBounds(new Rect(graph.RenderSize)).Top;
                             var dependent=elements.Where(x=>x.IsVisible && x.Name is "ReleaseProtection" or "DiagnoseAction" or "PortalAction" or "ExitCaption" or "CaptureCaption" or "RetryNow" or "DirtyBanner");
-                            foreach(var control in new FrameworkElement[]{button,label,cause}.Concat(dependent))
+                            foreach(var control in new FrameworkElement[]{button,label,cause,headline}.Concat(dependent))
                             {
                                 var pixels = control.TransformToAncestor(surface).TransformBounds(new Rect(control.RenderSize));
                                 Assert(pixels.Left>=-1 && pixels.Top>=-1 && pixels.Height>0 &&

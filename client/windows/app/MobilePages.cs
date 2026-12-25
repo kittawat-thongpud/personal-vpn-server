@@ -73,7 +73,7 @@ public sealed partial class MainWindow
         Put(body, capture, 1);
         var center = PageRows(Auto, Auto, enlarged ? Auto : Star, Auto, Auto, Auto, Auto);
         center.Margin = new Thickness(0, 3, 0, compact ? 7 : 8);
-        status = new TextBlock { Text = backend.State, Style = (Style)FindResource("ConnectionStatusText"),
+        status = new TextBlock { Name = "StateHeadline", Text = backend.State, Style = (Style)FindResource("ConnectionStatusText"),
             Margin = compact ? new Thickness(0) : new Thickness(0,3,0,5) };
         if (compact || enlarged) status.FontSize = (compact ? 20 : 22) * homeTextScale;
         Put(center, status, 0);
