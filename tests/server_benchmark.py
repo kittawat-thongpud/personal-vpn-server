@@ -23,7 +23,7 @@ LEGACY = 'f536226ed9264ec9c32eedd220a06a830ee56898'
 HOST = '192.31.196.33'
 BLOCK = os.urandom(65536)
 WAN = '--wan' in sys.argv
-BLOCKS = 64 if WAN else 256
+BLOCKS = 64 if WAN else 1024
 CLOCK = time.perf_counter
 SAMPLES = 40
 NAMES = ('REALITY', 'Hysteria2')
@@ -221,7 +221,7 @@ def wan_sample(proxy, tcp, group):
         check(statistics.median(quiet) >= 90, 'netem not on transport path')
         loaded, transfers = [], []
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            for _ in range(3):
+            for _ in range(6):
                 f = pool.submit(measure, [proxy], tcp, True, group)
                 while not f.done():
                     loaded.append(echo_ms())
@@ -232,18 +232,27 @@ def wan_sample(proxy, tcp, group):
 
 def wan_summary(doc):
     lines = ['# Simulated transport, Peregrine', '',
-             '50 ms one way on the VPN transport, loss per direction, 3 × 4 MiB downloads.',
-             'RTT on a separate persistent echo stream. Includes echoes overlapping transfer boundaries.',
-             '', '| Loss | Protocol | Idle median ms | Loaded median ms | Loaded p95 ms | Median Mbps | CPU % |',
-             '|---|---|---:|---:|---:|---:|---:|']
-    for run_data in doc['runs']:
+             '50 ms one way, loss per direction. Four fresh process pairs per condition.',
+             'Each client downloads 6 × 4 MiB. First download is after echo probes, not cold start.',
+             'Loaded RTT on a separate established echo stream includes samples at transfer boundaries.',
+             '', '| Loss | Protocol | Idle median ms | Loaded median/p95 ms | Loaded n | First Mbps | Later Mbps | All Mbps median [p10, p90] | CPU % |',
+             '|---|---|---:|---:|---:|---:|---:|---:|---:|']
+    for loss in (0, 0.3):
+        runs = [r for r in doc['runs'] if r['loss'] == loss]
+        check(len(runs)==4 and sum(r['first']==NAMES[0] for r in runs)==2, 'counterbalance')
         for proto in NAMES:
-            d = run_data[proto]
-            busy = sorted(d['loaded_ms'])
-            lines.append('| {:.1f}% | {} | {:.1f} | {:.1f} | {:.1f} | {:.2f} | {:.1f} |'.format(
-                run_data['loss'], proto, statistics.median(d['quiet_ms']), statistics.median(busy),
-                busy[math.ceil(.95*len(busy))-1], statistics.median(s['mbps'] for s in d['down']),
-                statistics.median(s['server_cpu_pct'] for s in d['down'])))
+            rows = [r[proto] for r in runs]
+            quiet = [v for row in rows for v in row['quiet_ms']]
+            busy = sorted(v for row in rows for v in row['loaded_ms'])
+            first = [row['down'][0]['mbps'] for row in rows]
+            later = [s['mbps'] for row in rows for s in row['down'][1:]]
+            rates = sorted(first+later)
+            check(len(rates)==24, 'missing transfer')
+            cpu = [s['server_cpu_pct'] for row in rows for s in row['down']]
+            lines.append('| {:.1f}% | {} | {:.1f} | {:.1f}/{:.1f} | {} | {:.2f} | {:.2f} | {:.2f} [{:.2f}, {:.2f}] | {:.1f} |'.format(
+                loss, proto, statistics.median(quiet), statistics.median(busy),
+                busy[math.ceil(.95*len(busy))-1], len(busy), statistics.median(first),
+                statistics.median(later), statistics.median(rates), rates[2], rates[-3], statistics.median(cpu)))
     return '\n'.join(lines)+'\n'
 
 
@@ -298,6 +307,7 @@ def trial(work, legacy, tools, cpu, tls, tcp, udp, reverse, loss=0):
                     print('WAN loss', loss, NAMES[i], flush=True)
                     data[NAMES[i]] = wan_sample(ports[i], tcp, group)
                 data['qdisc'] = run('tc', '-s', 'qdisc', 'show', 'dev', 'lo')
+                data['peak_mib'] = round(int((group/'memory.peak').read_text())/2**20, 2)
             return data
         for i in ([1, 0] if reverse else [0, 1]):
             print(data['version'], NAMES[i], flush=True)
@@ -312,7 +322,7 @@ def summary(doc):
     lines = ['# Personal VPN server benchmark', '',
              'Isolated loopback, shared one CPU and 1 GiB server cgroup. No live VPS traffic.',
              'New stream includes SOCKS and first echo on a running client. Mixed is aggregate.',
-             'Median throughput for verified 16 MiB streams. Latencies in ms, nearest-rank p95.',
+             'Median throughput for verified 64 MiB streams. Latencies in ms, nearest-rank p95.',
              '', '| Profile | Protocol | New p50/p95 | TCP p50/p95 | UDP p50/p95 | Down/up Mbps | CPU % down/up | CPU ms/MiB down/up |',
              '|---|---|---:|---:|---:|---:|---:|---:|']
     for name in ('Direct', '0.1.1', 'Peregrine'):
@@ -359,8 +369,11 @@ def main():
     with (tempfile.TemporaryDirectory() as temp, fixture(Path(temp), tls=True) as tls,
           listener(socketserver.ThreadingTCPServer, TCP) as tcp, listener(socketserver.UDPServer, UDP) as udp):
         if WAN:
-            for i, loss in enumerate([0, 0.3]):
-                report['runs'].append(trial(Path(temp)/str(i), False, tools, cpus[-1], tls, tcp, udp, i, loss))
+            # Each condition gets four new process pairs, twice leading with each protocol.
+            for i, loss in enumerate([0, 0.3, 0.3, 0, 0.3, 0, 0, 0.3]):
+                row = trial(Path(temp)/str(i), False, tools, cpus[-1], tls, tcp, udp, i%2, loss)
+                row['first'] = NAMES[i%2]
+                report['runs'].append(row)
         else:
             report['runs'].append({'version': 'Direct', 'raw': {**latency(None, tcp, udp), **bulk([None], tcp)}})
             # Counterbalance order and reinitialize all processes between measurements.
