@@ -82,7 +82,7 @@ public sealed partial class MainWindow
         }
         else foreach(double x in new[]{2d,14})foreach(double y in new[]{2d,14})paths.Children.Add(new RectangleGeometry(new Rect(x,y,7,7),1,1));
         paths.Freeze();
-        return new System.Windows.Shapes.Path { Data=paths,Stroke=Color("#91BEF4"),StrokeThickness=1.5,Width=24,Height=24,Stretch=Stretch.Uniform,VerticalAlignment=VerticalAlignment.Center,ToolTip=kind=="IP"?"IP / network group":kind=="Domain"?"Domain group":"App executable" };
+        return new System.Windows.Shapes.Path { Data=paths,Stroke=Color("Link"),StrokeThickness=1.5,Width=24,Height=24,Stretch=Stretch.Uniform,VerticalAlignment=VerticalAlignment.Center,ToolTip=kind=="IP"?"IP / network group":kind=="Domain"?"Domain group":"App executable" };
     }
     private static FrameworkElement ExecutableIcon(string path)
     {
@@ -102,8 +102,8 @@ public sealed partial class MainWindow
         foreach(var width in new[]{new GridLength(40),new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(32),new GridLength(32)})row.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
         var icon=apps?ExecutableIcon(entry.Value):TargetIcon(entry.Kind);Grid.SetColumn(icon,0);row.Children.Add(icon);
         var label=Text(apps?Path.GetFileName(entry.Value):entry.DisplayName,13);label.Name="RuleSummary";label.Margin=new Thickness(0,0,6,0);label.VerticalAlignment=VerticalAlignment.Center;label.TextWrapping=TextWrapping.NoWrap;label.TextTrimming=TextTrimming.CharacterEllipsis;label.ToolTip=entry.Value;Grid.SetColumn(label,1);row.Children.Add(label);
-        var mode=Text(entry.Action,11,entry.Action=="Block"?"Bad":entry.Action=="Bypass"?"Link":"Safe");mode.Margin=new Thickness(7,4,7,4);
-        var badge=new Border{Child=mode,Background=Color("Edge"),CornerRadius=new CornerRadius(7),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(badge,2);row.Children.Add(badge);
+        var mode=Text(entry.Action=="TunnelOnly"?"Tunnel Only":entry.Action,11,entry.Action=="Block"?"Bad":entry.Action=="Bypass"?"Link":"Safe");mode.Margin=new Thickness(7,4,7,4);
+        var badge=new Border{Child=mode,Background=Color("Canvas"),CornerRadius=new CornerRadius(7),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(badge,2);row.Children.Add(badge);
         var edit=Action("",()=>EditException(policy,apps,entry));edit.Content=EditDeleteIcon(true);edit.ToolTip="Edit exception";edit.Padding=new Thickness(5);edit.Margin=new Thickness(1);edit.Height=32;Grid.SetColumn(edit,3);row.Children.Add(edit);
         var remove=Action("",()=>{policy.Entries.Remove(entry);Changed(!apps||settings.CaptureMode=="TUN");Navigate(apps?"AppTunnel":"SiteTunnel");});remove.Content=EditDeleteIcon(false);remove.ToolTip="Delete exception";remove.Padding=new Thickness(5);remove.Margin=new Thickness(1);remove.Height=32;Grid.SetColumn(remove,4);row.Children.Add(remove);
         System.Windows.Automation.AutomationProperties.SetName(edit,"Edit "+label.Text);System.Windows.Automation.AutomationProperties.SetName(remove,"Delete "+label.Text);

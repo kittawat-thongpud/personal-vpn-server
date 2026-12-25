@@ -3,7 +3,8 @@ package dev.personalvpn.client
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -20,6 +22,9 @@ import androidx.compose.ui.unit.sp
 
 @Composable internal fun SiteTunnelPage(policy: Policy, onImport: () -> Unit, onExport: () -> Unit, changed: (Policy) -> Boolean) {
     var editing by remember { mutableStateOf<Int?>(null) }
+    var filter by rememberSaveable(policy.rules.isEmpty()) { mutableStateOf<Action?>(null) }
+    // Edits and deletes always address the underlying group, including when filtered.
+    val indices=policy.rules.indices.filter { filter==null || policy.rules[it].action==filter }
     var modeOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize(), verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -29,21 +34,24 @@ import androidx.compose.ui.unit.sp
             OutlinedButton(onClick=onImport, modifier=Modifier.weight(1f).heightIn(min=48.dp)) { Text("Import") }
             OutlinedButton(onClick=onExport, modifier=Modifier.weight(1f).heightIn(min=48.dp)) { Text("Export") }
         }
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(policy.rules) { index,rule ->
-                Card(onClick={editing=index;error=null},modifier=Modifier.fillMaxWidth()) {
+        if(policy.rules.isNotEmpty()) RuleFilters(filter) { filter=it }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            items(indices) { index ->
+                val rule=policy.rules[index]
+                Card(onClick={editing=index;error=null},modifier=Modifier.fillMaxWidth(),
+                    border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                     Row(Modifier.fillMaxWidth().padding(start=10.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically) {
                         SiteGlyph(rule.kind,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
                         Text(rule.displayName,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)
                         val color=when(rule.action) { Action.Block->MaterialTheme.colorScheme.error;Action.Bypass->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.primary }
-                        Surface(color=MaterialTheme.colorScheme.surfaceContainerHighest,shape=MaterialTheme.shapes.small,modifier=Modifier.padding(start=6.dp)) { Text(rule.action.name,Modifier.padding(horizontal=6.dp,vertical=4.dp),color=color,fontSize=11.sp,maxLines=1) }
+                        Surface(color=MaterialTheme.colorScheme.background,shape=MaterialTheme.shapes.small,modifier=Modifier.padding(start=6.dp)) { Text(rule.action.uiLabel,Modifier.padding(horizontal=6.dp,vertical=4.dp),color=color,fontSize=11.sp,maxLines=1) }
                         IconButton(onClick={editing=index;error=null},modifier=Modifier.size(48.dp)) { SiteGlyph("Edit",Modifier.size(18.dp),"Edit ${rule.displayName}") }
                         IconButton(onClick={changed(policy.copy(rules=policy.rules.filterIndexed { i,_->i!=index }))},modifier=Modifier.size(48.dp)) { SiteGlyph("Delete",Modifier.size(18.dp),"Delete ${rule.displayName}") }
                     }
                 }
             }
         }
-        if(policy.rules.isEmpty()) Text("No site groups yet.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(indices.isEmpty()) Text(if(policy.rules.isEmpty()) "No site groups yet." else "No matching groups",color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(policy.mode==Action.Disabled) Text("Rules off · saved exceptions are ignored.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if(modeOpen) VpnSheet("Default site action",{modeOpen=false}) { Action.entries.filterNot { it == Action.TunnelOnly }.forEach { mode -> TextButton(onClick={if(changed(policy.copy(mode=mode)))modeOpen=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(modeLabel(mode)) } } }
@@ -93,6 +101,17 @@ import androidx.compose.ui.unit.sp
 
 private fun Modifier.semanticsDescription(value: String)=this.then(Modifier.semantics { contentDescription=value })
 
+internal val Action.uiLabel get()=if(this==Action.TunnelOnly) "Tunnel Only" else name
+
+@Composable internal fun RuleFilters(current:Action?,select:(Action?)->Unit) {
+    LazyRow(Modifier.fillMaxWidth().semantics { contentDescription="Filter exceptions by action" },
+        horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+        items(listOf(null,Action.TunnelOnly,Action.Tunnel,Action.Bypass,Action.Block)) { choice ->
+            FilterChip(current==choice,{select(choice)},label={Text(choice?.uiLabel ?: "All")})
+        }
+    }
+}
+
 @Composable internal fun RuleActionPicker(action: Action, select: (Action)->Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns=if (maxWidth<310.dp || LocalDensity.current.fontScale>1.25f) 1 else 2
@@ -100,7 +119,7 @@ private fun Modifier.semanticsDescription(value: String)=this.then(Modifier.sema
             listOf(Action.Tunnel,Action.TunnelOnly,Action.Bypass,Action.Block).chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     row.forEach { mode ->
-                        FilterChip(action==mode,{select(mode)},label={Text(mode.name)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                        FilterChip(action==mode,{select(mode)},label={Text(mode.uiLabel)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
                     }
                 }
             }

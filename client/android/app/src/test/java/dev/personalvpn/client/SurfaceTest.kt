@@ -22,6 +22,16 @@ class SurfaceTest {
             }
         }
     }
+    @Test fun ruleAndCaptionContrast() {
+        for(theme in listOf(VpnScheme,DayScheme)) {
+            val inks=listOf(theme.onSurface,theme.onSurfaceVariant,theme.primary,theme.secondary,theme.error)
+            for(ink in inks) for(base in listOf(theme.surface,theme.background,theme.surfaceVariant)) {
+                val a=ink.luminance()+.05f
+                val b=base.luminance()+.05f
+                assertTrue("Insufficient contrast for $ink on $base",maxOf(a,b)/minOf(a,b)>=4.5f)
+            }
+        }
+    }
     @Test fun checkEveryState() {
         for(key in VpnState.values()) {
             val s=TunnelState(status=key.name,active=true,profileName="Applied",protocol="REALITY",uploadRate=111)

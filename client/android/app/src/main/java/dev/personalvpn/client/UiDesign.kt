@@ -44,13 +44,14 @@ internal fun scheme(light:Boolean):ColorScheme=with(PeregrineSpec) {
     val text=ink(if(light) UI_ALABASTER_BREAST_PRIMARY else UI_NIGHT_PLUMAGE_PRIMARY)
     val stroke=ink(if(light) UI_ALABASTER_BREAST_HAIRLINE else UI_NIGHT_PLUMAGE_HAIRLINE)
     val muted=ink(if(light) UI_ALABASTER_BREAST_SECONDARY else UI_NIGHT_PLUMAGE_SECONDARY)
-    fun accent(state:String)=lerp(ink(signalHex(state,light)),text,if(light) .48f else .24f)
+    val selected=ink(if(light) UI_ALABASTER_BREAST_SELECTED else UI_NIGHT_PLUMAGE_SELECTED)
+    fun accent(state:String)=if(light) lerp(ink(signalHex(state,true)),text,.48f) else ink(signalHex(state,false))
     (if(light) lightColorScheme() else darkColorScheme()).copy(
         background=canvas, onBackground=text, surface=card, onSurface=text, primary=accent("Connected"), onPrimary=canvas,
-        secondary=accent("Connecting"),onSecondary=canvas,error=accent("Error"),onError=canvas,
-        secondaryContainer=stroke,onSecondaryContainer=text,primaryContainer=stroke,onPrimaryContainer=text,
-        surfaceContainer=card,surfaceContainerHigh=card,surfaceContainerHighest=stroke,surfaceContainerLow=card,
-        surfaceContainerLowest=canvas,surfaceVariant=stroke,onSurfaceVariant=muted,outline=muted,outlineVariant=stroke)
+        secondary=if(light) accent("Connecting") else ink(UI_NIGHT_PLUMAGE_IDLE),onSecondary=canvas,error=accent("Error"),onError=canvas,
+        secondaryContainer=selected,onSecondaryContainer=text,primaryContainer=selected,onPrimaryContainer=text,
+        surfaceContainer=card,surfaceContainerHigh=card,surfaceContainerHighest=card,surfaceContainerLow=card,
+        surfaceContainerLowest=canvas,surfaceVariant=selected,onSurfaceVariant=muted,outline=muted,outlineVariant=stroke)
 }
 internal val VpnScheme=scheme(false)
 internal val DayScheme=scheme(true)
@@ -96,7 +97,7 @@ internal val VpnTypography = DefaultTypography.copy(
             when(kind) {
                 "App Tunnel" -> for(x in listOf(.12f,.60f)) for(y in listOf(.12f,.60f)) drawRoundRect(c,Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Size(size.width*.28f,size.height*.28f),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=Stroke(w))
                 "Site Tunnel" -> { drawCircle(c,size.minDimension*.42f,style=Stroke(w));line(.08f,.5f,.92f,.5f);drawOval(c,Offset(size.width*.32f,size.height*.08f),androidx.compose.ui.geometry.Size(size.width*.36f,size.height*.84f),style=Stroke(w)) }
-                "Backend logs" -> for(y in listOf(.2f,.5f,.8f)) { line(.08f,y,.12f,y);line(.3f,y,.92f,y) }
+                "Inspector" -> for(y in listOf(.2f,.5f,.8f)) { line(.08f,y,.12f,y);line(.3f,y,.92f,y) }
                 else -> { line(.1f,.25f,.9f,.25f);line(.1f,.75f,.9f,.75f);drawCircle(c,size.minDimension*.1f,Offset(size.width*.35f,size.height*.25f));drawCircle(c,size.minDimension*.1f,Offset(size.width*.7f,size.height*.75f)) }
             }
         }
@@ -104,11 +105,22 @@ internal val VpnTypography = DefaultTypography.copy(
 }
 
 internal data class PowerAppearance(val tint: Color,val content: Color)
-internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppearance {
-    val palette=if(light) DayScheme else VpnScheme
-    val color=ink(signalHex(state.key,light))
-    // Maintain label contrast through both gradient extremes.
-    return PowerAppearance(lerp(color,palette.onSurface,if(light) .56f else .43f),palette.background)
+internal val TunnelState.hasWarning get()=key in PeregrineSpec.UI_SIGNALS_ATTENTION.split(' ')
+internal val TunnelState.hasError get()=key in PeregrineSpec.UI_SIGNALS_DANGER.split(' ')
+
+internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppearance = with(PeregrineSpec) {
+    // Shared signal fills use a fixed foreground in either theme, including during Cancel.
+    val active=state.key in UI_SIGNALS_ACTIVE.split(' ') || state.key=="Preparing"
+    val fill=if(active) UI_NIGHT_PLUMAGE_ACTIVE else signalHex(state.key,false)
+    val darkInk=if(light) UI_ALABASTER_BREAST_PRIMARY else UI_NIGHT_PLUMAGE_CANVAS
+    PowerAppearance(ink(fill),ink(if(active) UI_NIGHT_PLUMAGE_PRIMARY else darkInk))
+}
+
+@Composable internal fun issueColor(state:TunnelState): Color = when {
+    state.hasError -> MaterialTheme.colorScheme.error
+    MaterialTheme.colorScheme.background == DayScheme.background ->
+        lerp(ink(PeregrineSpec.UI_ALABASTER_BREAST_ATTENTION), DayScheme.onSurface, .48f)
+    else -> ink(PeregrineSpec.UI_NIGHT_PLUMAGE_ATTENTION)
 }
 @Composable internal fun PowerButton(state: TunnelState,dirty: Boolean,click: () -> Unit) {
     val appearance=powerAppearance(state,MaterialTheme.colorScheme.background==DayScheme.background);val tint=appearance.tint

@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
             val state by Repository.state.collectAsStateWithLifecycle()
             val latencyResults by latency.results.collectAsStateWithLifecycle()
             val dirty = remember(config, state.active, state.appliedConfig) { state.active && config.fingerprint() != state.appliedConfig }
-            val measure = !dirty && state.status=="Connected"
+            val measure = !dirty && state.live
             LaunchedEffect(config.profiles,config.selected,config.protocol,measure) {
                 latency.profiles(listOfNotNull(config.profiles.firstOrNull { measure && it.id == config.selected }),config.protocol)
             }
@@ -211,19 +211,29 @@ class MainActivity : ComponentActivity() {
             var pasted by remember { mutableStateOf(false) }
             var editing by remember { mutableStateOf<Profile?>(null) }
             var confirmProtocol by remember { mutableStateOf<String?>(null) }
-            BackHandler(page != "Home") { page = if (page == "Profiles") "Home" else "Settings" }
+            var profileOrigin by remember { mutableStateOf("Home") }
+            val parent = when(page) { "Settings" -> "Home"; "Profiles" -> profileOrigin; else -> "Settings" }
+            BackHandler(page != "Home") { page = parent }
             Surface(Modifier.fillMaxSize(),color=Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface) {
-                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface,MaterialTheme.colorScheme.background))).systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background,androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surface, .36f)))).systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.fillMaxHeight().widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(70.dp)) { if (page !in listOf("Home", "Settings")) TextButton(onClick = { page = if (page == "Profiles") "Home" else "Settings" }) { Text("‹ Back") } }
-                            Text(when(page) { "Home"->"Peregrine 1.0"; "Backend logs"->"Inspector"; "Settings"->"Smart Tunnel"; else->page }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize=18.sp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            if(page=="Home") TextButton(onClick={page="Settings"},modifier=Modifier.heightIn(min=48.dp),contentPadding=PaddingValues(2.dp)) { Text("Settings",fontSize=12.sp) }
-                            else Spacer(Modifier.width(48.dp))
+                            val nested=page!="Home" && page!="Settings"
+                            if (nested) IconButton(onClick={page=parent},modifier=Modifier.size(48.dp).semantics { contentDescription="Back" }) {
+                                val color=MaterialTheme.colorScheme.secondary
+                                Canvas(Modifier.size(24.dp)) {
+                                    val mid=Offset(size.width*.35f,size.height*.5f)
+                                    for(y in listOf(.2f,.8f))
+                                        drawLine(color,mid,Offset(size.width*.65f,size.height*y),2.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
+                                }
+                            }
+                            Text(page, Modifier.weight(1f), style=MaterialTheme.typography.titleLarge.copy(fontSize=21.sp),
+                                textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                            if(nested) Spacer(Modifier.width(48.dp))
                         }
                         Box(Modifier.weight(1f)) {
                             when (page) {
-                                "Home" -> Home(config, state, dirty, latencyResults, { target -> latency.refresh(only=target) }, { page = "Profiles" }, { protocol -> if (state.active) confirmProtocol = protocol else save(config.copy(protocol = protocol)) }, {
+                                "Home" -> Home(config, state, dirty, latencyResults, { target -> latency.refresh(only=target) }, { profileOrigin="Home";page="Profiles" }, { protocol -> if (state.active) confirmProtocol = protocol else save(config.copy(protocol = protocol)) }, {
                                     when(connectionAction(state,dirty)) {
                                         ConnectionAction.Cancel -> TunnelService.command(this@MainActivity,TunnelService.CANCEL)
                                         ConnectionAction.Disconnect -> TunnelService.command(this@MainActivity,TunnelService.DISCONNECT)
@@ -233,10 +243,12 @@ class MainActivity : ComponentActivity() {
                                 },managedSettings={openBackgroundSetting(SettingsTarget.Vpn)})
                                 "Settings" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("CONNECTION & ROUTING",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    SettingsRow("VPN configure", "Server, credentials and protocol settings") { page = "Profiles" }
+                                    SettingsRow("VPN configure", "Server, credentials and protocol settings") { profileOrigin="Settings";page="Profiles" }
                                     SettingsRow("App Tunnel", "Installed app rules · App exceptions win") { page = "App Tunnel" }
                                     SettingsRow("Site Tunnel", "Domain, IP and CIDR rules") { page = "Site Tunnel" }
-                                    SettingsRow("Backend logs", "Connection and recovery events") { page = "Backend logs" }
+                                    SettingsRow("Routing presets", "LAN Direct, DNS Shield and IPv6 DNS") { page="Routing presets" }
+                                    SettingsRow("Inspector", "Health checks and connection events",
+                                        if(state.hasError || state.hasWarning) issueColor(state) else null) { page="Inspector" }
                                     SettingsRow("Background reliability", "Battery, background access and last process exit") { reviewBackground(show=true) }
                                     SettingsRow("Android VPN settings", "Always-on and block connections without VPN") { openBackgroundSetting(SettingsTarget.Vpn) }
                                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) SettingsRow("Enable notifications", "Required to see current speed in the notification drawer") { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
@@ -244,7 +256,10 @@ class MainActivity : ComponentActivity() {
                                         Text(if(light) "Alabaster Breast" else "Night Plumage",Modifier.weight(1f))
                                         Switch(light,{ light=it; display.edit().putBoolean("light",it).apply() })
                                     }
-                                    Text("ROUTING PRESETS",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Peregrine 1.0", Modifier.align(Alignment.CenterHorizontally),
+                                        fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                "Routing presets" -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                         Text("LAN Direct",Modifier.weight(1f))
                                         Switch(config.lanDirect,{ save(config.copy(lanDirect=it)) })
@@ -256,7 +271,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("Refuse DoubleClick, Google Syndication, Analytics and App Measurement in captured DNS. Bypass stays inside TUN.",fontSize=12.sp)
                                     Row(verticalAlignment = Alignment.CenterVertically) { Text("IPv6 DNS", Modifier.weight(1f)); Switch(config.ipv6Dns, { save(config.copy(ipv6Dns = it)) }) }
-                                    Text("Enable IPv6 DNS only with working VPS IPv6.\nAndroid allows one VPN per user/profile.\nPersonal VPN ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Enable IPv6 DNS only with working VPS IPv6.\nAndroid allows one VPN per user/profile.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 "Profiles" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,7 +287,7 @@ class MainActivity : ComponentActivity() {
                                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                                     Text("${flag(profile.country)}  ${profile.name}${if(profile.id==config.selected) "  ✓" else ""}",Modifier.weight(1f),fontWeight=FontWeight.Medium,maxLines=2)
                                                     val measured=if(measure) profile.latencyTarget(config.protocol)?.let { latencyResults[it.key] }?:LatencyResult() else LatencyResult()
-                                                    TextButton(onClick={latencyDetail=measured.detail},modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
+                                                    TextButton(onClick={latencyDetail=measured.detail},enabled=measure,modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
                                                 }
                                                 Row { TextButton(onClick = { editing = profile }) { Text("Configure") }; TextButton(onClick = { if (profile.id == config.selected && state.active) message = "Disconnect before deleting the active server." else save(config.copy(profiles = config.profiles.filterNot { it.id == profile.id }, selected = config.selected.takeUnless { it == profile.id })) }) { Text("Delete") } }
                                             }
@@ -284,24 +299,23 @@ class MainActivity : ComponentActivity() {
                                     onImport = { importSiteTunnel.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
                                     onExport = { exportSiteTunnel.launch(SiteTunnelProfile.FILE_NAME) }
                                 ) { save(Repository.config.value.copy(sites = it)) }
-                                "Backend logs" -> Logs {
+                                "Inspector" -> Logs {
                                     logExport.snapshot = Repository.logs.value.map { it.safe() }
                                     exportLogs.launch("personal-vpn-session.json")
                                 }
                             }
                         }
-                        if(page in listOf("Home","Settings","Profiles","Backend logs")) {
-                            Surface(shape=RoundedCornerShape(26.dp),tonalElevation=0.dp,color=MaterialTheme.colorScheme.surfaceContainer) {
-                                Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                                    for ((tab,title) in listOf("Home" to "Home","Settings" to "Smart Tunnel","Profiles" to "Profiles","Backend logs" to "Inspector")) {
-                                        val condensed=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.15f
-                                        TextButton(onClick={page=tab},modifier=Modifier.weight(1f).heightIn(min=48.dp),
-                                            contentPadding=PaddingValues(1.dp),
-                                            colors=ButtonDefaults.textButtonColors(containerColor=if(page==tab) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                                                contentColor=if(page==tab) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)) {
-                                            if(condensed) Text(when(tab) {"Home"->"⌂";"Settings"->"⇄";"Profiles"->"◎";else->"≡"},Modifier.semantics { contentDescription=title },fontSize=14.sp)
-                                            else Text(title,fontSize=11.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                                        }
+                        if (page in listOf("Home","Settings","Profiles","Inspector")) {
+                            val selected=when(page) { "Profiles" -> profileOrigin; "Inspector" -> "Settings"; else -> page }
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                for (tab in listOf("Home","Settings")) {
+                                    val current=selected==tab
+                                    TextButton(onClick={page=tab},modifier=Modifier.weight(1f).heightIn(min=48.dp),
+                                        shape=RoundedCornerShape(16.dp),contentPadding=PaddingValues(2.dp),
+                                        colors=ButtonDefaults.textButtonColors(
+                                            containerColor=if(current) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                            contentColor=if(current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                        Text(tab,fontSize=15.sp,fontWeight=if(current) FontWeight.SemiBold else FontWeight.Medium)
                                     }
                                 }
                             }
@@ -341,10 +355,10 @@ class MainActivity : ComponentActivity() {
     var expanded by remember { mutableStateOf(false) }
     var latencyInfo by remember { mutableStateOf(false) }
     val profile=config.profiles.find { it.id==config.selected }
-    val target=profile?.takeIf { !dirty && state.status=="Connected" }?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
+    val target=profile?.takeIf { !dirty && state.live }?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<555.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.15f
-        Column((if(compact)Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column((if(compact)Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Card(onClick=profiles,modifier=Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(profile?.let { flag(it.country) }?:"◎",fontSize=28.sp);Spacer(Modifier.width(12.dp))
@@ -352,19 +366,45 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick={latencyInfo=true},enabled=target!=null,modifier=Modifier.heightIn(min=48.dp)) { Text(measured.label,fontSize=12.sp) };Text("›",fontSize=24.sp)
                 }
             }
-            OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics { contentDescription="Choose VPN protocol" }) { Text(state.appliedProtocol(config),Modifier.weight(1f));Text(if(state.locks>0 && state.active) "TUN · "+state.locks+" locked" else "TUN · Fail-Closed",fontSize=11.sp); Text("  ⌄") }
-            Text(state.status,style=MaterialTheme.typography.headlineSmall,color=when { state.status=="Connected"->MaterialTheme.colorScheme.primary;state.active->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.onSurface })
-            Text(state.cause,Modifier.semantics { contentDescription="Connection cause" },style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Box(if(compact)Modifier.fillMaxWidth().height(enlargedPowerSpace())else Modifier.weight(1f).fillMaxWidth()) { PowerButton(state,dirty,connect) }
-            if (state.status=="Paused") {
-                val context = androidx.compose.ui.platform.LocalContext.current
-                TextButton(onClick={TunnelService.command(context,TunnelService.DISCONNECT)},modifier=Modifier.heightIn(min=48.dp)) { Text("Disconnect") }
-            } else if(state.live) Text("Exit IP: ${state.exitIp}",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
-            if(state.key=="CaptivePortal") {
-                val context=androidx.compose.ui.platform.LocalContext.current
-                TextButton(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Sign in to Wi-Fi") }
+            OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
+                .semantics { contentDescription="Choose VPN protocol" }) {
+                Text(state.appliedProtocol(config),Modifier.weight(1f))
+                Text("⌄")
             }
-            if(state.active && state.status in setOf("Degraded","WaitingForInternet","CaptivePortal","Reconnecting","Paused")) Diagnose()
+            Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                Text(state.status,style=MaterialTheme.typography.headlineSmall,color=when {
+                    state.hasError || state.hasWarning -> issueColor(state)
+                    state.live -> MaterialTheme.colorScheme.primary
+                    state.active -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.onSurface
+                })
+                Text(state.cause,Modifier.semantics { contentDescription="Connection cause" },
+                    style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp),
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box(if(compact)Modifier.fillMaxWidth().height(enlargedPowerSpace())else Modifier.weight(1f).fillMaxWidth()) { PowerButton(state,dirty,connect) }
+            Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                Text(if(state.live) "Exit IP: "+state.exitIp else "Exit IP: —",fontSize=13.sp,
+                    color=if(state.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when {
+                    !state.active -> "Android TUN"
+                    state.locks>0 -> "TUN · "+state.locks+" locked"
+                    else -> "TUN · Fail-Closed"
+                },fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if(state.active && (state.canRetry || state.hasWarning || state.hasError)) {
+                val context=androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if(state.key=="Paused") item {
+                        OutlinedButton(onClick={TunnelService.command(context,TunnelService.DISCONNECT)}) { Text("Disconnect") }
+                    } else if(state.key=="CaptivePortal") item {
+                        OutlinedButton(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Sign in to Wi-Fi") }
+                    } else if(state.canRetry) item {
+                        OutlinedButton(onClick={TunnelService.command(context,TunnelService.RECONNECT)}) { Text("Retry now") }
+                    }
+                    item { Diagnose() }
+                }
+            }
             if(state.detail.startsWith("Always-on"))OutlinedButton(onClick=managedSettings,modifier=Modifier.heightIn(min=48.dp)) { Text("Open Android VPN settings") }
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -378,10 +418,12 @@ class MainActivity : ComponentActivity() {
     if(expanded) VpnSheet("VPN protocol",{expanded=false}) { listOf("REALITY","Hysteria 2").forEach { name -> OutlinedButton(onClick={expanded=false;protocol(name)},enabled=if(name=="REALITY")profile?.reality!=null else profile?.hysteria!=null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start) { Text(name,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Start);Text(if(name=="REALITY") "TLS over TCP · streams reconnect on handover" else "QUIC over UDP · requires working UDP",Modifier.fillMaxWidth(),fontSize=11.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Start) } } } }
     if(latencyInfo) VpnSheet("Server latency",{latencyInfo=false}) { Text(measured.detail);Button(onClick={target?.let(refresh);latencyInfo=false},enabled=target!=null,modifier=Modifier.fillMaxWidth()) { Text("Refresh latency") } }
 }
-@Composable private fun SettingsRow(title: String,detail: String,click: ()->Unit) {
+@Composable private fun SettingsRow(title: String,detail: String,issue: Color?=null,click: ()->Unit) {
     Card(onClick=click,modifier=Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            MenuIcon(title);Column(Modifier.weight(1f)) { Text(title,fontSize=16.sp);if(detail.isNotEmpty())Text(detail,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) };Text("›",fontSize=24.sp)
+        Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            MenuIcon(title);Column(Modifier.weight(1f)) { Text(title,fontSize=16.sp);if(detail.isNotEmpty())Text(detail,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+            if(issue!=null) Box(Modifier.size(9.dp).background(issue,CircleShape).semantics { contentDescription="Connection issue" })
+            Text("›",fontSize=24.sp)
         }
     }
 }
@@ -389,7 +431,7 @@ class MainActivity : ComponentActivity() {
     var shown by remember { mutableStateOf(false) }
     val state by Repository.state.collectAsStateWithLifecycle()
     val result by Repository.diagnosis.collectAsStateWithLifecycle()
-    TextButton(onClick={shown=true},enabled=state.active,modifier=Modifier.heightIn(min=48.dp)) { Text("Diagnose") }
+    OutlinedButton(onClick={shown=true},enabled=state.active,modifier=Modifier.heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=12.dp)) { Text("Diagnose") }
     if(shown) VpnSheet("Check outside the VPN",{shown=false}) {
         Text("Cloudflare will see your real IP address. Send one HTTPS and one unencrypted HTTP request to 1.1.1.1 over this network. Your VPN rules stay in place.")
         Text("HTTP redirects can suggest a sign-in page. A timeout alone does not prove blocking.")

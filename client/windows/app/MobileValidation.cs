@@ -181,6 +181,19 @@ public static class MobileValidation
                             var button = elements.OfType<Button>().Single(x=>x.Name=="ConnectButton");
                             var label = elements.OfType<TextBlock>().Single(x=>x.Name=="PowerLabel");
                             var cause = elements.OfType<TextBlock>().Single(x=>x.Name=="CauseText");
+                            var tabs = elements.OfType<Grid>().Single(x => x.Name == "BottomTabs");
+                            Assert(tabs.Children.OfType<Button>().Select(x => x.Content as string).SequenceEqual(new[] { "Home", "Settings" }),
+                                "Expected two fully labelled Home / Settings tabs");
+                            Assert(elements.OfType<TextBlock>().Single(x => x.Name == "PageTitle").Text == "Home", "Unexpected Home heading");
+                            Assert(elements.OfType<ComboBox>().Single(x=>x.Name=="HomeProtocol").Items.Cast<string>().All(x=>x is "REALITY" or "Hysteria 2"),
+                                "Capture mode must stay outside the protocol selector");
+                            var caption = elements.OfType<TextBlock>().Single(x => x.Name=="CaptureCaption");
+                            var exit = elements.OfType<TextBlock>().Single(x => x.Name=="ExitCaption");
+                            Rect Bounds(FrameworkElement x) => x.TransformToAncestor(surface).TransformBounds(new Rect(x.RenderSize));
+                            Assert(caption.Text == "Proxy" && Bounds(cause).Bottom<=Bounds(button).Top+1 &&
+                                Bounds(exit).Bottom<=Bounds(caption).Top+1, "Home cause / capture hierarchy lost");
+                            if (state is "Disconnected" or "Connected" or "Connecting" or "Verifying")
+                                Assert(!elements.Any(x=>x.IsVisible && x.Name is "RetryNow" or "DiagnoseAction"),"Unwanted recovery action");
                             var serverCard=elements.OfType<Button>().Single(x=>x.Name=="ServerCard");
                             var endpoint=elements.OfType<TextBlock>().Single(x=>x.Name=="ProfileDetail");
                             var endpointRect=endpoint.TransformToAncestor(serverCard).TransformBounds(new Rect(endpoint.RenderSize));
@@ -190,7 +203,7 @@ public static class MobileValidation
                             var graph=elements.Single(x=>x.Name=="TrafficCard");
                             var top=graph.TransformToAncestor(window).TransformBounds(new Rect(graph.RenderSize)).Top;
                             var pixelTop=graph.TransformToAncestor(surface).TransformBounds(new Rect(graph.RenderSize)).Top;
-                            var dependent=elements.Where(x=>x.IsVisible && x.Name is "ReleaseProtection" or "DiagnoseAction" or "PortalAction" or "ExitCaption" or "DirtyBanner");
+                            var dependent=elements.Where(x=>x.IsVisible && x.Name is "ReleaseProtection" or "DiagnoseAction" or "PortalAction" or "ExitCaption" or "CaptureCaption" or "RetryNow" or "DirtyBanner");
                             foreach(var control in new FrameworkElement[]{button,label,cause}.Concat(dependent))
                             {
                                 var pixels = control.TransformToAncestor(surface).TransformBounds(new Rect(control.RenderSize));
@@ -208,7 +221,7 @@ public static class MobileValidation
                             var ratio = Math.Min(Contrast(button.Foreground,button.Background), Contrast(cause.Foreground,window.Background));
                             Assert(ratio >= 4.5,$"Insufficient contrast {ratio}");
                             Log($"P4-03 light={light} scale={pct} state={state} contrast={ratio:F3} cause={cause.Text}");
-                            if(state is "Verifying" or "Reconnecting" or "Paused" or "Connected")
+                            if(state is "Verifying" or "Reconnecting" or "Paused" or "Connected" or "Disconnected" or "Degraded" or "Error")
                                 SavePreview(surface, surface.RenderSize,Path.Combine(output,$"{light}-{pct}-{state}.png"));
                             root.LayoutTransform=Transform.Identity;
                         }
@@ -216,6 +229,13 @@ public static class MobileValidation
                     surface.Children.Remove(content);
                     window.Content = content;
                     window.UpdateLayout();
+                    var mobile = new Size(438,750);
+                    window.HomeForTest(mobile,1,ConnectionAction.Cancel,"Degraded");
+                    var warning = window.LayoutForTest("Settings",mobile);
+                    Assert(Elements(warning).Single(x=>x.Name=="InspectorIssue").IsVisible, "Inspector warning missing");
+                    SavePreview(warning,mobile,Path.Combine(output,$"{light}-SettingsWarning.png"));
+                    window.HomeForTest(mobile,1,ConnectionAction.Disconnect,"Connected");
+                    Assert(!Elements(window.LayoutForTest("Settings",mobile)).Single(x=>x.Name=="InspectorIssue").IsVisible, "Stale warning after recovery");
                     window.FillPreviewLogs();
                     var inspector = window.LayoutForTest("Diagnostics",new Size(438,750));
                     var log = Elements(inspector).OfType<TextBox>().Single(t=>t.IsReadOnly && t.AcceptsReturn);
@@ -223,8 +243,35 @@ public static class MobileValidation
                     log.ScrollToHome(); window.UpdateLayout();
                     window.UpdatePreviewLogs();
                     Assert(log.VerticalOffset<1,"Reading position moved after appending");
+                    SavePreview(inspector,mobile,Path.Combine(output,$"{light}-Inspector.png"));
+                    settings.CaptureMode="TUN";
                     foreach (string page in new[]{"Settings","Profiles","AppTunnel","SiteTunnel"})
-                        SavePreview(window.LayoutForTest(page,new Size(438,750)),new Size(438,750),Path.Combine(output,$"{light}-{page}.png"));
+                    {
+                        var view=window.LayoutForTest(page,mobile);
+                        SavePreview(view,mobile,Path.Combine(output,$"{light}-{page}.png"));
+                        if(page is not ("AppTunnel" or "SiteTunnel")) continue;
+                        Assert(!Elements(view).Any(x=>x.Name=="ActionFilters"), "Filters visible without rules");
+                        var back=Elements(view).OfType<Button>().Single(x=>x.Name=="BackButton");
+                        var icon=(FrameworkElement)back.Content;
+                        var box=icon.TransformToAncestor(back).TransformBounds(new Rect(icon.RenderSize));
+                        Assert(box.Left>=0 && box.Top>=0 && box.Right<=back.ActualWidth && box.Bottom<=back.ActualHeight && box.Height>0, "Back icon clipped");
+                        if (page=="AppTunnel")
+                        {
+                            var pair=Elements(view).Single(x=>x.Name=="AppPickers");
+                            var buttons=Elements(pair).OfType<Button>().ToArray();
+                            Assert(buttons.Length==2 && Math.Abs(buttons[0].ActualWidth-buttons[1].ActualWidth)<=1 &&
+                                buttons[0].TranslatePoint(new Point(),pair).Y==buttons[1].TranslatePoint(new Point(),pair).Y, "Pickers must split one row");
+                            settings.Apps.Entries.Add(new TunnelException { Value=@"C:\Apps\Browser.exe", Kind="App", Action="TunnelOnly" });
+                        }
+                        else settings.Sites!.Entries.Add(new TunnelException { Value="example.com", Kind="Domain", Action="Block" });
+                        view=window.LayoutForTest(page,mobile);
+                        var filters=Elements(view).Single(x=>x.Name=="ActionFilters");
+                        Assert(Elements(filters).OfType<Button>().Count()==5, "Missing action filters after adding a rule");
+                        SavePreview(view,mobile,Path.Combine(output,$"{light}-{page}Rules.png"));
+                    }
+                    foreach (string name in new[] { "Body","Secondary","Safe","Link","Bad","Caution" })
+                        foreach(string surfaceName in new[] { "Canvas","Card","Selected" })
+                            Assert(Contrast((Brush)window.FindResource(name),(Brush)window.FindResource(surfaceName))>=4.5, $"Low contrast {name}/{surfaceName}");
                 }
                 finally { window.StopPreview(); }
             }

@@ -35,10 +35,10 @@ import androidx.compose.ui.unit.sp
     var refresh by remember { mutableIntStateOf(0) }
     val catalog by produceState(InstalledApps.peek(), refresh) { value = InstalledApps.load(context, refresh > 0) }
     var search by rememberSaveable { mutableStateOf("") }
-    var actionFilter by rememberSaveable { mutableStateOf<Action?>(null) }
+    var actionFilter by rememberSaveable(policy.rules.isEmpty()) { mutableStateOf<Action?>(null) }
     var category by rememberSaveable { mutableStateOf("All apps") }
     val recent = remember(category,refresh,catalog) { RecentTunnelApps.snapshot() }
-    var exceptionsOnly by rememberSaveable { mutableStateOf(false) }
+    var exceptionsOnly by rememberSaveable(policy.rules.isEmpty()) { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var action by rememberSaveable { mutableStateOf(Action.Bypass) }
     var expanded by remember { mutableStateOf(false) }
@@ -87,21 +87,30 @@ import androidx.compose.ui.unit.sp
         }
         AnimatedVisibility(controlsVisible || searchFocused) {
             Column {
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    items(listOf<Action?>(null,Action.TunnelOnly,Action.Tunnel,Action.Bypass,Action.Block)) { filter ->
-                        FilterChip(actionFilter==filter,{ actionFilter=filter }, label={ Text(if(filter==Action.TunnelOnly) "Tunnel Only" else filter?.name ?: "All") })
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    for ((source,label) in listOf("Recent" to "Open apps", "All apps" to "+ Choose apps")) {
+                        val selectedSource=if(source=="Recent") category==source else category!="Recent"
+                        OutlinedButton(onClick={ category=source;exceptionsOnly=false;actionFilter=null;search="";refresh++ },
+                            modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=4.dp),
+                            colors=ButtonDefaults.outlinedButtonColors(
+                                containerColor=if(selectedSource) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                contentColor=MaterialTheme.colorScheme.onSurface)) { Text(label) }
                     }
                 }
-                OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search installed apps") }, modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused })
-                androidx.compose.foundation.lazy.LazyRow(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("All apps","Recent","User apps","System apps")) { option ->
-                        FilterChip(category==option, { category=option }, label={ Text(option) })
+                if(policy.rules.isNotEmpty()) RuleFilters(actionFilter) { actionFilter=it }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search installed apps") },
+                        modifier = Modifier.weight(1f).onFocusChanged { searchFocused = it.isFocused })
+                    IconButton(onClick={refresh++},modifier=Modifier.size(48.dp).semantics { contentDescription="Refresh installed apps" }) {
+                        Text("↻",fontSize=22.sp)
                     }
-                    item {
-                    FilterChip(exceptionsOnly, { exceptionsOnly = !exceptionsOnly }, label = { Text("Exceptions") })
+                }
+                if(category!="Recent") androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    items(listOf("User apps","System apps")) { option ->
+                        FilterChip(category==option, { category=if(category==option) "All apps" else option }, label={ Text(option) })
                     }
-                    item {
-                    TextButton(onClick = { refresh++ }, modifier = Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics { contentDescription = "Refresh installed apps" }) { Text("↻", fontSize = 22.sp) }
+                    if(policy.rules.isNotEmpty()) item {
+                        FilterChip(exceptionsOnly, { exceptionsOnly = !exceptionsOnly }, label = { Text("Exceptions") })
                     }
                 }
                 if(category=="Recent") Text("Apps seen in TUN in the last 15 minutes. Refresh to update.",fontSize=12.sp)
@@ -113,7 +122,8 @@ import androidx.compose.ui.unit.sp
             Text("Select shown · ${shown.size}", Modifier.weight(1f), fontSize = 12.sp)
             if (!controlsVisible && !searchFocused) TextButton(onClick={ controlsVisible=true }) { Text("Search") }
         }
-        Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+            border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
             when {
                 !catalog.loaded && !catalog.failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp)) }
                 catalog.failed && !catalog.loaded -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) { Text("Could not read installed apps. Tap ↻ to retry.") }
@@ -132,7 +142,7 @@ import androidx.compose.ui.unit.sp
                             }
                             app.effective(rules)?.let { rule ->
                                 val tint=if(policy.mode==Action.Disabled) MaterialTheme.colorScheme.onSurfaceVariant else when(rule.action) { Action.Block->MaterialTheme.colorScheme.error;Action.Bypass->MaterialTheme.colorScheme.secondary;else->MaterialTheme.colorScheme.primary }
-                                Surface(color=tint.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)) { Text(rule.action.name,Modifier.padding(6.dp),fontSize=11.sp,color=tint) }
+                                Surface(color=MaterialTheme.colorScheme.background,shape=RoundedCornerShape(7.dp)) { Text(rule.action.uiLabel,Modifier.padding(6.dp),fontSize=11.sp,color=tint) }
                             }
                             TextButton(onClick={ details=app },modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics { contentDescription="App details ${app.packageName}" },contentPadding=PaddingValues(0.dp)) { Text("ⓘ") }
                             Checkbox(app.packageName in chosen, null)

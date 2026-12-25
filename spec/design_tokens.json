@@ -1,15 +1,16 @@
 {
   "night_plumage": {
-    "canvas": "#0B1017",
-    "card": "#121923",
-    "hairline": "#1E293B",
-    "primary": "#F1F5F9",
-    "secondary": "#94A3B8",
-    "idle": "#64748B",
-    "protected": "#10B981",
-    "active": "#38BDF8",
+    "canvas": "#0C1526",
+    "card": "#19283F",
+    "hairline": "#3D5574",
+    "primary": "#F5F8FF",
+    "secondary": "#B1C8E6",
+    "idle": "#80B4FA",
+    "protected": "#32D4B2",
+    "active": "#235E8C",
     "attention": "#F59E0B",
-    "danger": "#F43F5E"
+    "danger": "#F38F98",
+    "selected": "#204260"
   },
   "alabaster_breast": {
     "canvas": "#F8FAFC",
@@ -21,7 +22,8 @@
     "protected": "#059669",
     "active": "#0284C7",
     "attention": "#D97706",
-    "danger": "#E11D48"
+    "danger": "#E11D48",
+    "selected": "#D8EAF7"
   },
   "signals": {
     "idle": "Disconnected Paused",

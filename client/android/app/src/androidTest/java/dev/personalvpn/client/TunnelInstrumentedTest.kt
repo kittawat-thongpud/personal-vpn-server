@@ -201,7 +201,7 @@ class TunnelInstrumentedTest {
                 clickFresh(By.text("Connect"))
                 waitFor("Diagnosis setup") { Repository.state.value.status=="Connected" }
                 assertEquals("0,0,0",diagnosisCount())
-                openSettingsDestination("Backend logs")
+                openSettingsDestination("Inspector")
                 clickFresh(By.text("Diagnose"))
                 waitFor("Warning before any request",10) { UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).hasObject(By.textContains("real IP")) }
                 assertEquals("0,0,0",diagnosisCount())
@@ -568,6 +568,12 @@ class TunnelInstrumentedTest {
             launchHome().use { activity ->
                 val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
                 openSettingsDestination("App Tunnel")
+                waitFor("App picker row") { device.hasObject(By.text("Open apps")) && device.hasObject(By.text("+ Choose apps")) }
+                val open=device.findObject(By.text("Open apps")).visibleBounds
+                val choose=device.findObject(By.text("+ Choose apps")).visibleBounds
+                assertTrue("App sources should share one row",open.right<=choose.left && open.centerY()==choose.centerY())
+                val filters=By.desc("Filter exceptions by action")
+                assertFalse("Filters before first exception",device.hasObject(filters))
                 fun filterApps(text: String) {
                     searchApps(text)
                     // ACTION_SET_TEXT can leave the IME covering the lazy app
@@ -599,6 +605,7 @@ class TunnelInstrumentedTest {
                 clickFresh(By.text("Block"))
                 clickFresh(By.text("Apply to 2 apps"))
                 waitFor("Bulk App Block saved", 10) { savedAll(Action.Block) }
+                waitFor("Show filters after adding exceptions") { refreshAccessibility(); device.hasObject(filters) }
                 device.takeScreenshot(java.io.File(context.filesDir, "app-tunnel.png"))
                 selectBoth()
                 clickFresh(By.text("Choose action"))
@@ -609,6 +616,7 @@ class TunnelInstrumentedTest {
                 clickFresh(By.text("Choose action"))
                 clickFresh(By.text("Use default"))
                 waitFor("Bulk exceptions removed", 10) { Repository.config.value.apps.rules.isEmpty() }
+                waitFor("Hide filters after last removal") { refreshAccessibility(); !device.hasObject(filters) }
                 assertEquals(Action.Tunnel, Repository.config.value.apps.mode)
             }
         } finally { Repository.save(original) }
@@ -845,7 +853,9 @@ class TunnelInstrumentedTest {
         Repository.save(original.copy(sites=Policy(Action.Tunnel)))
         try { launchHome().use { activity ->
             val device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            openSettingsDestination("Site Tunnel");clickFresh(By.text("Add site group"))
+            openSettingsDestination("Site Tunnel")
+            assertFalse("Site filters before first group",device.hasObject(By.desc("Filter exceptions by action")))
+            clickFresh(By.text("Add site group"))
             fun hideKeyboard() { activity.onActivity { it.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) };device.waitForIdle() }
             fun field(index: Int,value: String) {
                 waitFor("Edit site field",20) { try { device.findObjects(By.clazz("android.widget.EditText")).getOrNull(index)?.let { node->node.text=value;true }?:false } catch(_:androidx.test.uiautomator.StaleObjectException) { false } }
@@ -860,6 +870,7 @@ class TunnelInstrumentedTest {
             clickFresh(By.text("Add site group"));field(1,"www.google.com,www.youtube.com");hideKeyboard();clickFresh(By.text("Save group"))
             waitFor("Save multiple domains") { Repository.config.value.sites.rules.size==2 }
             assertEquals(2,SiteTargets.parse("Domain",Repository.config.value.sites.rules.last().target).size)
+            waitFor("Site filters after save") { refreshAccessibility();device.hasObject(By.desc("Filter exceptions by action")) }
             device.takeScreenshot(java.io.File(context.filesDir,"site-tunnel.png"))
             clickFresh(By.desc("Delete Local machines"))
             waitFor("Delete only selected group") { Repository.config.value.sites.rules.size==1 }
@@ -872,7 +883,7 @@ class TunnelInstrumentedTest {
         repeat(100) { Repository.log("INFO", "backend.retry", "Fixture retry ${it + 1}") }
         try {
             launchHome().use {
-                openSettingsDestination("Backend logs")
+                openSettingsDestination("Inspector")
                 waitFor("Newest logs on page entry", 15) {
                     refreshAccessibility()
                     device.hasObject(By.text("Fixture retry 100"))
@@ -892,8 +903,8 @@ class TunnelInstrumentedTest {
                     refreshAccessibility()
                     !device.hasObject(By.text("Fixture retry 100"))
                 }
-                clickFresh(By.text("‹ Back"))
-                openSettingsDestination("Backend logs")
+                clickFresh(By.desc("Back"))
+                openSettingsDestination("Inspector")
                 waitFor("Newest logs on reopening", 15) {
                     refreshAccessibility()
                     device.hasObject(By.text("Fixture retry 125"))
@@ -935,6 +946,15 @@ class TunnelInstrumentedTest {
             val cause=device.findObject(By.desc("Connection cause")) ?: error("Missing cause for $label")
             val area=cause.visibleBounds
             assertTrue("Cause not visible for $label at $scale",area.height()>0 && area.top>=0 && area.bottom<=device.displayHeight)
+            val settingsTab=device.findObjects(By.text("Settings")).single()
+            val homeLabels=device.findObjects(By.text("Home"))
+            assertTrue("Home heading and two text tabs required",homeLabels.size==2 &&
+                homeLabels.any { kotlin.math.abs(it.visibleBounds.centerY()-settingsTab.visibleBounds.centerY())<=2 })
+            assertFalse("Four-tab navigation still present",device.hasObject(By.text("Smart Tunnel")))
+            if(label=="Connect" || label=="Disconnect") {
+                assertFalse("Unexpected diagnostic control",device.hasObject(By.text("Diagnose")))
+                assertFalse("Unexpected retry control",device.hasObject(By.text("Retry now")))
+            }
             return result
         }
         try { launchHome().use {

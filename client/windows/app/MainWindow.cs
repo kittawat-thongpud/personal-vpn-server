@@ -51,7 +51,10 @@ public sealed partial class MainWindow : Window
     private readonly bool previewOnly;
     private (ConnectionAction Action, string State)? previewConnection;
     private TextBlock? status, detail, exit, captureDetail;
-    private Button? releaseProtection, diagnose, signIn;
+    private Button? releaseProtection, diagnose, signIn, retryNow;
+    private TextBlock? inspectorBadge;
+    // The window height includes the title bar. The arranged root is in client DIPs even at high DPI.
+    private bool CompactHome => (layoutRoot.ActualHeight > 0 ? layoutRoot.ActualHeight : Height) < 745;
     private Button? connect;
     private TextBox? logText;
     private string lastLogText = "";
@@ -70,13 +73,6 @@ public sealed partial class MainWindow : Window
         Width = Math.Min(438, SystemParameters.WorkArea.Width - 24); Height = Math.Min(800, SystemParameters.WorkArea.Height - 24);
         MinWidth = Math.Min(380, Width); MinHeight = Math.Min(640, Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        themeButton = Action("", () =>
-        {
-            settings.LightTheme = !settings.LightTheme;
-            ApplyPalette();
-            if (!previewOnly) Store.Save(settings);
-            Navigate(page);
-        });
         ApplyPalette();
         FontSize = 14;
         UseLayoutRounding = true; SnapsToDevicePixels = true;
@@ -93,25 +89,30 @@ public sealed partial class MainWindow : Window
         shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new Grid { Height = 36, Margin = new Thickness(0, 0, 0, 4) };
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) }); heading.ColumnDefinitions.Add(new ColumnDefinition()); heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-        backButton = Action("‹", () => Navigate(page == "Profiles" ? "Home" : "Settings")); backButton.FontSize = 28; backButton.Padding = new Thickness(0); backButton.Background = Brushes.Transparent; heading.Children.Add(backButton);
-        themeButton.Padding = new Thickness(0);
-        themeButton.Margin = new Thickness(0);
-        themeButton.FontSize = 18;
-        Grid.SetColumn(themeButton, 2);
-        heading.Children.Add(themeButton);
-        subtitle = Text("Home", 21); subtitle.FontWeight = FontWeights.SemiBold; subtitle.VerticalAlignment = VerticalAlignment.Center; subtitle.HorizontalAlignment = HorizontalAlignment.Center;
+        backButton = Action("", () => Navigate(page == "Profiles" ? "Home" : "Settings"));
+        backButton.Name = "BackButton";
+        AutomationProperties.SetName(backButton, "Back");
+        backButton.Content = new System.Windows.Shapes.Path {
+            Data = Geometry.Parse("M 11 2 L 4 9 L 11 16"), Width = 12, Height = 18, Stretch = Stretch.Uniform, StrokeThickness = 2,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+        };
+        ((System.Windows.Shapes.Path)backButton.Content).SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Link");
+        backButton.Padding = backButton.Margin = new Thickness(0);
+        backButton.Background = backButton.BorderBrush = Brushes.Transparent;
+        heading.Children.Add(backButton);
+        subtitle = Text("Home", 21); subtitle.Name = "PageTitle"; subtitle.Margin = new Thickness(0); subtitle.FontWeight = FontWeights.SemiBold; subtitle.VerticalAlignment = VerticalAlignment.Center; subtitle.HorizontalAlignment = HorizontalAlignment.Center;
         Grid.SetColumn(subtitle, 1); heading.Children.Add(subtitle); shell.Children.Add(heading);
         content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         Grid.SetRow(content, 1); shell.Children.Add(content);
         var navigation = new Grid { Margin = new Thickness(0, 4, 0, 0) };
-        foreach (string name in new[] { "Home", "Settings", "Profiles", "Diagnostics" })
+        navigation.Name = "BottomTabs";
+        foreach (string name in new[] { "Home", "Settings" })
         {
             int column = navigation.ColumnDefinitions.Count; navigation.ColumnDefinitions.Add(new ColumnDefinition());
-            var title = name switch { "Diagnostics" => "Inspector", "Settings" => "Smart Tunnel", _ => name };
-            var button = Action(title, () => Navigate(name)); button.Tag = name;
+            var button = Action(name, () => Navigate(name)); button.Tag = name;
             button.Padding = new Thickness(0);
-            button.Margin = new Thickness(1);
-            button.FontSize = 11;
+            button.Margin = new Thickness(3,1,3,1);
+            button.FontSize = 14;
             button.Height = 40;
             navigationButtons.Add(name, button);
             Grid.SetColumn(button, column); navigation.Children.Add(button);
@@ -125,9 +126,9 @@ public sealed partial class MainWindow : Window
             args.Cancel = true; HideToTray();
         };
         InitializeTray();
-        SizeChanged += (_, _) =>
+        layoutRoot.SizeChanged += (_, _) =>
         {
-            if (page != "Home" || lastCompactHome == (Height / layoutRoot.LayoutTransform.Value.M22 < 680)) return;
+            if (page != "Home" || lastCompactHome == CompactHome) return;
             bool restorePowerFocus = connect?.IsKeyboardFocusWithin == true;
             Navigate("Home");
             if (restorePowerFocus && connect is { } button)
@@ -226,14 +227,14 @@ public sealed partial class MainWindow : Window
         CloseSheet(); latencyLabels.Clear(); if (!previewOnly) latency.Profiles(settings.Profiles.Where(p=>p.Id==settings.SelectedId).Take(1),settings.Protocol);
         proxyChoice = tunChoice = null;
         activeHeader=activeInfo=null;
-        page = target; subtitle.Text = target switch { "Home"=>"Peregrine 1.0", "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Inspector", "Settings" => "Smart Tunnel", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = null; logText = null; lastLogText = "";
+        page = target; subtitle.Text = target switch { "Profiles" => "Server profiles", "VpnConfig" => "VPN configure", "AppTunnel" => "App Tunnel", "SiteTunnel" => "Site Tunnel", "Diagnostics" => "Inspector", _ => target }; status = detail = exit = draftNotice = captureDetail = null; connect = null; releaseProtection = diagnose = signIn = retryNow = null; inspectorBadge = null; logText = null; lastLogText = "";
         backButton.Visibility = target is "Home" or "Settings" ? Visibility.Hidden : Visibility.Visible;
-        string selectedPage = navigationButtons.ContainsKey(target) ? target : "Settings";
+        string selectedPage = target is "Home" or "Profiles" ? "Home" : "Settings";
         foreach (var entry in navigationButtons)
         {
             var selected = entry.Key == selectedPage;
             entry.Value.Background = Color(selected ? "Selected" : "Card");
-            entry.Value.Foreground = Color(selected ? "Link" : "Secondary");
+            entry.Value.Foreground = Color(selected ? "Body" : "Secondary");
             entry.Value.FontWeight = selected ? FontWeights.Bold : FontWeights.Normal;
         }
         subtitle.Foreground = Color("Body");
@@ -311,7 +312,7 @@ public sealed partial class MainWindow : Window
     private async Task ConfirmDiagnosis()
     {
         if(!backend.Running || previewOnly) return;
-        if(MessageBox.Show(this,"Cloudflare will see your real IP address. Send one HTTPS and one unencrypted HTTP request to 1.1.1.1 outside the VPN? Your VPN rules stay in place. Check the results in Backend logs.",
+        if(MessageBox.Show(this,"Cloudflare will see your real IP address. Send one HTTPS and one unencrypted HTTP request to 1.1.1.1 outside the VPN? Your VPN rules stay in place. Check the results in Inspector.",
             "Check physical network once",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         await backend.DiagnoseOnce();
     }
@@ -399,30 +400,51 @@ public sealed partial class MainWindow : Window
         if ((!IsVisible || WindowState == WindowState.Minimized) && !previewOnly) return;
         var action = previewConnection?.Action ?? PrimaryConnectionAction();
         string state = previewConnection?.State ?? backend.State;
+        bool danger = state is "Error" or "ActionRequired" or "Failed";
+        bool attention = state is "Degraded" or "WaitingForNetwork" or "Waiting for network" or "WaitingForInternet"
+            or "CaptivePortal" or "ProxyConflict" or "Proxy conflict";
+        if (inspectorBadge != null)
+        {
+            inspectorBadge.Visibility = danger || attention ? Visibility.Visible : Visibility.Collapsed;
+            inspectorBadge.Foreground = Color(danger ? "Bad" : "Caution");
+            AutomationProperties.SetName(inspectorBadge, danger ? "Error" : "Warning");
+        }
         if (status != null)
         {
-            status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state;
+            status.Text = action == ConnectionAction.Stopping ? "Stopping…" : connectBusy && state == "Disconnected" ? "Connecting" : state switch
+            {
+                "WaitingForNetwork" => "Waiting for network", "WaitingForInternet" => "Waiting for internet",
+                "CaptivePortal" => "Sign-in required", "ProxyConflict" => "Proxy conflict",
+                "ActionRequired" => "Action required", _ => state
+            };
             status.Foreground = Color(state switch
             {
                 "Connected" => "Safe",
                 "Error" or "ActionRequired" => "Bad",
-                "WaitingForNetwork" or "WaitingForInternet" or "CaptivePortal" or "Degraded" or "Proxy conflict" => "Caution",
+                _ when attention => "Caution",
                 "Paused" or "Disconnected" => "Secondary",
                 _ => "Link"
             });
         }
         if (detail != null)
         {
-            detail.Text = previewConnection == null ? backend.Caption : PreviewCause(state);
+            detail.Text = (previewConnection == null ? backend.Caption : PreviewCause(state)) switch
+            {
+                "Confirming the VPN exit" => "Checking the VPN exit",
+                "Ready to connect" when connectBusy => "Opening the tunnel",
+                var caption => caption
+            };
             detail.Visibility = Visibility.Visible;
         }
         if(signIn!=null) signIn.Visibility=state=="CaptivePortal" ? Visibility.Visible : Visibility.Collapsed;
         if (status != null) status.ToolTip = backend.Detail;
-        bool checkPath=state is "Degraded" or "WaitingForInternet" or "CaptivePortal" or "Reconnecting";
+        bool checkPath = attention || danger || state is "Paused" or "Reconnecting";
+        if (retryNow != null)
+            retryNow.Visibility = state == "Reconnecting" && backend.RetryDue.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if(diagnose!=null)
         {
             diagnose.IsEnabled=backend.Running && !previewOnly;
-            diagnose.Visibility=page=="Diagnostics" || checkPath ? Visibility.Visible : Visibility.Collapsed;
+            diagnose.Visibility=page=="Diagnostics" || (checkPath && (backend.Running || previewOnly)) ? Visibility.Visible : Visibility.Collapsed;
         }
         if(activeHeader!=null && activeInfo!=null)
         {
@@ -430,22 +452,27 @@ public sealed partial class MainWindow : Window
             var selected=current??settings.Profiles.FirstOrDefault(p=>p.Id==settings.SelectedId);
             activeHeader.Text=selected?.Name??"Add your server";
             activeHeader.ToolTip=activeHeader.Text;
-            activeInfo.Text=current==null ? selected==null ? "Import a device profile" : DisplayEndpoint(selected) :
-                $"{backend.AppliedProtocol} · {backend.CaptureStatus}";
+            activeInfo.Text = selected == null ? "Import a device profile" : "Server profiles";
             activeInfo.ToolTip=state=="Connected" ? activeInfo.Text+" · Exit IP "+backend.ExitIp : activeInfo.Text;
         }
         bool paused=state=="Paused";
         if (exit != null)
         {
-            exit.Text = state == "Connected" ? "Exit IP: " + backend.ExitIp : backend.CaptureStatus;
-            exit.Visibility=state=="Connected" && !lastCompactHome ? Visibility.Visible : Visibility.Collapsed;
+            exit.Text = state == "Connected" ? "Exit IP: " + backend.ExitIp : "Exit IP: —";
+            exit.Foreground = Color(state == "Connected" ? "Safe" : "Secondary");
         }
         if (releaseProtection != null)
         {
             releaseProtection.Visibility=paused ? Visibility.Visible : Visibility.Collapsed;
             releaseProtection.IsEnabled=!stopBusy && !connectBusy;
         }
-        if (captureDetail != null) captureDetail.Text = backend.CaptureStatus;
+        if (captureDetail != null)
+            captureDetail.Text = !backend.Running ? settings.CaptureMode : backend.CaptureStatus switch
+            {
+                "System proxy" => "Proxy",
+                "TUN · 0 locked apps" => "TUN · Fail-Closed",
+                var caption => caption.Replace(" locked apps", " locked")
+            };
         if (uploadRate != null)
         {
             var sample = backend.Traffic.Snapshot;
@@ -453,17 +480,27 @@ public sealed partial class MainWindow : Window
             downloadRate!.Text = state == "Connected" && sample.Available ? "↓ " + TrafficMeter.Format(sample.DownloadRate) + "/s" : "↓ —";
             uploadTotal!.Text = TrafficMeter.Format(sample.Upload) + " sent"; downloadTotal!.Text = TrafficMeter.Format(sample.Download) + " received";
             trafficStatus!.Text = state == "Connected" && sample.Available ? "Live · 1s · this connection" : backend.Running ? "Counters unavailable" : "Session totals · connect to see traffic";
-            trafficChart?.Sample(sample);
+            if (trafficChart != null)
+            {
+                trafficChart.Opacity = state == "Connected" ? 1 : .4;
+                trafficChart.Sample(sample);
+            }
         }
         if (connect != null)
         {
-            bool pending = action is ConnectionAction.Cancel or ConnectionAction.Stopping;
-            string tint = pending ? "PowerPending" : state == "Connected" ? "PowerConnected" : state is "Error" or "Failed" or "ActionRequired" ? "PowerError" : "PowerReady";
+            // Cancel remains the primary action on some warning states. Colour the state, not its action.
+            string tint = danger ? "PowerError" : attention ? "PowerAttention" : state switch
+            {
+                "Connected" => "PowerConnected",
+                "Connecting" or "Preparing" or "Verifying" or "Reconnecting" or "Disconnecting" => "PowerPending",
+                _ when connectBusy || action == ConnectionAction.Stopping => "PowerPending",
+                _ => "PowerReady"
+            };
             if (connect.Tag as string != tint)
             {
                 connect.SetResourceReference(BackgroundProperty, tint);
                 connect.SetResourceReference(BorderBrushProperty, tint);
-                connect.SetResourceReference(ForegroundProperty, pending ? "PowerPendingInk" : "PowerInk");
+                connect.SetResourceReference(ForegroundProperty, tint == "PowerPending" ? "PowerPendingInk" : "PowerInk");
                 connect.Tag = tint;
             }
             var label = ConnectionActions.Label(action);
@@ -476,10 +513,9 @@ public sealed partial class MainWindow : Window
         }
         if (draftNotice != null)
         {
-            bool applying = action == ConnectionAction.Apply;
+            bool applying = action == ConnectionAction.Apply || (dirty && backend.Running);
             draftNotice.Text = "Settings changed · reconnect to apply";
             draftNotice.Visibility = applying ? Visibility.Visible : Visibility.Collapsed;
-            if (lastCompactHome && exit != null) exit.Margin = applying ? new Thickness(0) : new Thickness(0,2,0,2);
         }
         if (page == "Diagnostics" && logText != null)
         {

@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         var panel = new StackPanel { Margin = new Thickness(20, 14, 20, 18) };
         var heading = new DockPanel(); var close = Action("×", CloseSheet); close.MinWidth = 38; close.ToolTip = "Close"; DockPanel.SetDock(close,Dock.Right); heading.Children.Add(close);
         heading.Children.Add(Text(title, 21)); panel.Children.Add(heading); panel.Children.Add(body);
-        var surface = new Border { Background = Color("#192A40"), BorderBrush = Color("#405670"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22,22,0,0), MaxHeight = Math.Max(200,ActualHeight - 90), VerticalAlignment=VerticalAlignment.Bottom, Child=WidgetScroll(panel) };
+        var surface = new Border { Background = Color("Card"), BorderBrush = Color("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22,22,0,0), MaxHeight = Math.Max(200,ActualHeight - 90), VerticalAlignment=VerticalAlignment.Bottom, Child=WidgetScroll(panel) };
         overlay.Children.Add(surface);
         overlay.MouseDown += (_, e) => { if (ReferenceEquals(e.OriginalSource, overlay)) { e.Handled=true; CloseSheet(); } };
         overlay.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled=true; CloseSheet(); } };
@@ -36,14 +36,14 @@ public sealed partial class MainWindow
     private FrameworkElement LatencyLabel(ServerProfile profile)
     {
         var target=LatencyTarget.From(profile,settings.Protocol); var measured=CanMeasureLatency ? latency.Get(target) : new LatencyResult();
-        var text=Text(measured.Label,11,"#91BEF4"); text.VerticalAlignment=VerticalAlignment.Center; text.ToolTip=measured.Detail;
+        var text=Text(measured.Label,11,"Link"); text.VerticalAlignment=VerticalAlignment.Center; text.ToolTip=measured.Detail;
         latencyLabels.Add((text,target));
         var frame=new Border { Child=text, MinWidth=55, MinHeight=38, Padding=new Thickness(5,0,5,0), Background=Brushes.Transparent, Focusable=true, Cursor=Cursors.Hand };
         AutomationProperties.SetName(frame,"Server latency for " + profile.Name);
         void Open()
         {
             var panel=Stack(); if(!CanMeasureLatency || target==null) { panel.Children.Add(Text("TCP latency is available on the connected profile.",12)); ShowSheet("Server latency",panel); return; }
-            panel.Children.Add(Text(latency.Get(target).Detail,12,"#A3B4CD"));
+            panel.Children.Add(Text(latency.Get(target).Detail,12,"Secondary"));
             panel.Children.Add(Action("Refresh latency",()=> { if(CanMeasureLatency)latency.Refresh(only:target);CloseSheet(); })); ShowSheet("Server latency",panel);
         }
         frame.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;Open();};

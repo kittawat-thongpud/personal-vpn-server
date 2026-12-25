@@ -10,7 +10,6 @@ namespace PersonalVpn;
 public sealed partial class MainWindow
 {
     private readonly Dictionary<string, Button> navigationButtons = new();
-    private Button themeButton = null!;
     private static Brush Color(string name) => Application.Current.TryFindResource(name) as Brush
         ?? new SolidColorBrush((System.Windows.Media.Color)ColorConverter.ConvertFromString(name));
 
@@ -29,16 +28,17 @@ public sealed partial class MainWindow
         Set("Edge", UI_NIGHT_PLUMAGE_HAIRLINE, UI_ALABASTER_BREAST_HAIRLINE);
         Set("Body", UI_NIGHT_PLUMAGE_PRIMARY, UI_ALABASTER_BREAST_PRIMARY);
         Set("Secondary", UI_NIGHT_PLUMAGE_SECONDARY, UI_ALABASTER_BREAST_SECONDARY);
-        Set("Selected", UI_NIGHT_PLUMAGE_HAIRLINE, UI_ALABASTER_BREAST_HAIRLINE);
+        Set("Selected", UI_NIGHT_PLUMAGE_SELECTED, UI_ALABASTER_BREAST_SELECTED);
         // Use dark ink for small labels on pale surfaces. The brighter signals fill the orb.
-        Set("Link", UI_NIGHT_PLUMAGE_ACTIVE, "#075985");
+        Set("Link", UI_NIGHT_PLUMAGE_IDLE, "#075985");
         Set("Safe", UI_NIGHT_PLUMAGE_PROTECTED, "#065F46");
-        Set("Bad", "#FDA4AF", "#9F1239");
+        Set("Bad", UI_NIGHT_PLUMAGE_DANGER, "#9F1239");
         Set("Caution", UI_NIGHT_PLUMAGE_ATTENTION, "#854D0E");
-        Set("PowerReady", UI_NIGHT_PLUMAGE_ACTIVE, UI_NIGHT_PLUMAGE_ACTIVE);
-        Set("PowerPending", "#164E63", "#164E63");
+        Set("PowerReady", UI_NIGHT_PLUMAGE_IDLE, UI_NIGHT_PLUMAGE_IDLE);
+        Set("PowerPending", UI_NIGHT_PLUMAGE_ACTIVE, UI_NIGHT_PLUMAGE_ACTIVE);
         Set("PowerConnected", UI_NIGHT_PLUMAGE_PROTECTED, UI_NIGHT_PLUMAGE_PROTECTED);
-        Set("PowerError", "#FDA4AF", "#FDA4AF");
+        Set("PowerAttention", UI_NIGHT_PLUMAGE_ATTENTION, UI_NIGHT_PLUMAGE_ATTENTION);
+        Set("PowerError", UI_NIGHT_PLUMAGE_DANGER, UI_NIGHT_PLUMAGE_DANGER);
         Set("PowerInk", UI_NIGHT_PLUMAGE_CANVAS, UI_NIGHT_PLUMAGE_CANVAS);
         Set("PowerPendingInk", UI_NIGHT_PLUMAGE_PRIMARY, UI_NIGHT_PLUMAGE_PRIMARY);
         resources["Surface"] = resources["Card"];
@@ -50,8 +50,5 @@ public sealed partial class MainWindow
         resources["BodyInk"] = resources["Body"];
         Background = Color("Canvas");
         SetResourceReference(BackgroundProperty, "Canvas");
-        themeButton.Content = light ? "☾" : "☀";
-        themeButton.ToolTip = light ? "Night Plumage" : "Alabaster Breast";
-        System.Windows.Automation.AutomationProperties.SetName(themeButton, (string)themeButton.ToolTip);
     }
 }
