@@ -371,11 +371,15 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
         // can elide, but it cannot take space from the flag or latency column.
         val titleSize = with(density) { minOf(16.sp.toDp(), maxWidth / 8f, 21.dp) }
         val captionSize = with(density) { minOf(11.sp.toDp(), titleSize * (11f / 16f)) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(singleLineName(name), fontSize = with(density) { titleSize.toSp() }, lineHeight = 1.3.em,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        // Fallback fonts (e.g. Japanese) have different ascent/descent. Split
+        // the parent's fixed content height so font metrics cannot move other rows.
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Box(Modifier.fillMaxWidth().weight(.59f), contentAlignment = Alignment.BottomStart) {
+                Text(singleLineName(name), fontSize = with(density) { titleSize.toSp() }, lineHeight = 1.3.em,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
             HomeLine(if (dirty) "Applied · changes pending" else "Server profiles",
-                shorter = if (dirty) "Changes pending" else null, align = TextAlign.Start,
+                modifier = Modifier.weight(.41f), shorter = if (dirty) "Changes pending" else null, align = TextAlign.Start,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = with(density) { captionSize.toSp() }),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, onLayout = {
                     if (Repository.instrumentedDiagnostics) {
@@ -411,11 +415,11 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)) {
                     val latencyWidth = (maxWidth * .22f).coerceIn(56.dp, 84.dp)
                     val density = LocalDensity.current
-                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment=Alignment.CenterVertically) {
                         Text(profile?.let { flag(it.country) } ?: "◎", fontSize=with(density) { 28.dp.toSp() },
                             lineHeight=1.2.em, maxLines=1, softWrap=false)
                         Spacer(Modifier.width(10.dp))
-                        ProfileSummary(state.profile(config), dirty, Modifier.weight(1f))
+                        ProfileSummary(state.profile(config), dirty, Modifier.weight(1f).fillMaxHeight())
                         TextButton(onClick={latencyInfo=true}, enabled=target!=null,
                             modifier=Modifier.width(latencyWidth).heightIn(min=48.dp), contentPadding=PaddingValues(2.dp)) {
                             HomeLine(measured.label, style=LocalTextStyle.current.copy(fontSize=12.sp))
