@@ -1,0 +1,40 @@
+name: Phase 1 multi-user jitter matrix
+on:
+  push:
+    branches: [bench/phase1-103]
+    paths: ['.github/workflows/phase1-grid.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        case: ["focus-mix-0","focus-mix-1","focus-mix-2","focus-mix-3","focus-0-0","focus-0-1","focus-0-2","focus-0-3","focus-1-0","focus-1-1","focus-1-2","focus-1-3","grid-0-0-0","grid-0-0-1","grid-0-0-2","grid-0-0-3","grid-0-0-4","grid-0-1-0","grid-0-1-1","grid-0-1-2","grid-0-1-3","grid-0-1-4","grid-0-2-0","grid-0-2-1","grid-0-2-2","grid-0-2-3","grid-0-2-4","grid-0-3-0","grid-0-3-1","grid-0-3-2","grid-0-3-3","grid-0-3-4","grid-1-0-0","grid-1-0-1","grid-1-0-2","grid-1-0-3","grid-1-0-4","grid-1-1-0","grid-1-1-1","grid-1-1-2","grid-1-1-3","grid-1-1-4","grid-1-2-0","grid-1-2-1","grid-1-2-2","grid-1-2-3","grid-1-2-4","grid-1-3-0","grid-1-3-1","grid-1-3-2","grid-1-3-3","grid-1-3-4"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare digest-pinned cores outside the lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)'
+
+          if ! command -v ethtool >/dev/null || ! sudo modprobe sch_netem; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool "linux-modules-extra-$(uname -r)"
+          fi
+      - name: Run isolated scenario
+        run: sudo GITHUB_ACTIONS=true unshare -n "$RUNNER_TEMP/bench/bin/python" -u tests/phase1_mixed.py ${{ matrix.case }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.case }}
+          path: measurements/*.json
+          retention-days: 30
+          if-no-files-found: error

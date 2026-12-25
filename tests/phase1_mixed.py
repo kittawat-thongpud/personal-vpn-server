@@ -3,6 +3,7 @@ import contextlib
 import itertools
 import os
 import random
+import re
 import select
 import socket
 import struct
@@ -166,11 +167,16 @@ def trial(b, participants, rtt, jitter, loss, rate, duration):
         sockets = parallel(auth,get_stream)
         port = next((a[0] for a in auth if a[0]),None)
         echo = None
+        idle = []
         if port:
             try:
                 echo = connect(port,b.tcp)
                 echo.settimeout(4)
                 request(echo, True)
+                for _ in range(4):
+                    mark = TICK()
+                    request(echo,False)
+                    idle.append(millis(mark))
             except OSError:
                 if echo:
                     echo.close()
@@ -193,7 +199,9 @@ def trial(b, participants, rtt, jitter, loss, rate, duration):
         b.verify()
         sizes = [x[0] for x in received]
         denom = len(auth)*sum(v*v for v in sizes)
-        return dict(n=len(auth), rtt=rtt,jitter=jitter,loss=loss,rate=rate,seconds=duration,
+        queues = re.findall(r'netem (\d+):.*?Sent \d+ bytes (\d+) pkt \(dropped (\d+)',run('tc','-s','qdisc','show','dev','lo'),re.S)
+        check(len(queues)==2, 'missing netem counters')
+        return dict(idle_ms=idle,queues=queues,n=len(auth), rtt=rtt,jitter=jitter,loss=loss,rate=rate,seconds=duration,
                     protocols=participants,auth_ms=[a[1] for a in auth], auth_status=[a[2] for a in auth],
                     downloads=received, goodput_mbps=round(8*sum(sizes)/1e6/duration,4),
                     jain=round(sum(sizes)**2/denom,5) if denom else None,
