@@ -103,7 +103,9 @@ jobs:
           "$signer" verify --print-certs "bundle/PersonalVPN-Android-$VERSION.apk" | tee cert.txt
           expected=$(awk '/^SHA-256:/ {print tolower($2)}' source/client/android/SIGNING-CERTIFICATE.txt)
           [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
-          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" cert.txt
+          # SDK releases label the signer differently. Require exactly one distinct signing identity.
+          actual=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' cert.txt | sort -u)
+          [[ "$actual" == "$expected" ]]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: clients-${{ steps.gate.outputs.sha }}
