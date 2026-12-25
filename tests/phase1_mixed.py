@@ -119,8 +119,13 @@ def video(proxy, target, start, end):
                     next_at = start+len(sent)*.04
                 timeout = max(0,min(next_at if next_at<end else end+1, end+1)-TICK())
                 if select.select([d],[],[],timeout)[0]:
-                    pkt = d.recv(2048)
-                    check(len(pkt)==1010 and pkt[:10]==header and pkt[14:]==data, 'UDP content')
+                    pkt, sender = d.recvfrom(2048)
+                    if not (len(pkt)==1010 and pkt[:10]==header and pkt[14:]==data):
+                        # Never include payloads, addresses or credentials in an error.
+                        raise RuntimeError('UDP content mismatch '+str(dict(
+                            size=len(pkt),from_relay=sender==relay,from_target_port=sender[1]==target,
+                            prefix_ok=pkt[:4]==header[:4],header_ok=pkt[:10]==header,
+                            body_ok=pkt[14:]==data,sent=len(sent),received=len(samples))))
                     seq = struct.unpack('!I',pkt[10:14])[0]
                     check(seq in sent, 'unexpected frame')
                     if seq not in samples:

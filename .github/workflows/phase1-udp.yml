@@ -1,0 +1,40 @@
+name: Phase 1 UDP integrity repetitions
+on:
+  push:
+    branches: [bench/phase1-103]
+    paths: ['.github/workflows/phase1-udp.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        case: ["udp-0","udp-1","udp-2","udp-3"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare digest-pinned cores outside the lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)'
+
+          if ! command -v ethtool >/dev/null || ! sudo modprobe sch_netem; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool "linux-modules-extra-$(uname -r)"
+          fi
+      - name: Run isolated scenario
+        run: sudo GITHUB_ACTIONS=true unshare -n "$RUNNER_TEMP/bench/bin/python" -u tests/phase1_udp.py ${{ matrix.case }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.case }}
+          path: measurements/*.json
+          retention-days: 30
+          if-no-files-found: error
