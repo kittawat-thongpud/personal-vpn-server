@@ -46,7 +46,19 @@ public sealed partial class MainWindow
         if (profile != null) { var measured = LatencyLabel(profile); Grid.SetColumn(measured,2); card.Children.Add(measured); }
         var arrow = Text("›", 24, "Link"); arrow.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(arrow, 3); card.Children.Add(arrow);
         var server = Action("", () => Navigate("Profiles")); server.Content = card; server.HorizontalContentAlignment = HorizontalAlignment.Stretch; server.Name = "ServerCard"; server.Height = compact ? 54 : 75; if (compact) server.Padding = new Thickness(12,6,12,6); server.Margin = new Thickness(0, 0, 0, compact ? 4 : 8); Put(body, server, 0);
-        var capture = Stack(); capture.Children.Add(CaptureSelector());
+        // Keep room for the cause, recovery controls and graph in a short viewport.
+        var capture = new Grid();
+        if (compact)
+        {
+            capture.ColumnDefinitions.Add(new ColumnDefinition());
+            capture.ColumnDefinitions.Add(new ColumnDefinition());
+        }
+        else
+        {
+            capture.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            capture.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        capture.Children.Add(CaptureSelector());
         var protocols = new[] { "REALITY", "Hysteria 2" }.Where(name => name == settings.Protocol ||
             (name == "REALITY" ? profile?.Xray != null : profile?.Hysteria != null));
         var protocol = Combo(protocols, settings.Protocol, async value =>
@@ -55,7 +67,12 @@ public sealed partial class MainWindow
             catch (Exception error) { ShowError(error); }
             finally { if (page == "Home") Navigate("Home"); }
         });
-        protocol.Name = "HomeProtocol"; protocol.Margin = compact ? new Thickness(0) : new Thickness(0, 1, 0, 3); capture.Children.Add(protocol); Put(body, capture, 1);
+        protocol.Name = "HomeProtocol";
+        if (compact) Grid.SetColumn(protocol, 1);
+        else Grid.SetRow(protocol, 1);
+        protocol.Margin = compact ? new Thickness(6, 2, 0, 2) : new Thickness(0, 1, 0, 3);
+        capture.Children.Add(protocol);
+        Put(body, capture, 1);
         var center = PageRows(Auto, enlarged ? Auto : Star, Auto, Auto, Auto);
         center.Margin = new Thickness(0, 3, 0, compact ? 7 : 8);
         status = new TextBlock { Text = backend.State, Style = (Style)FindResource("ConnectionStatusText"),

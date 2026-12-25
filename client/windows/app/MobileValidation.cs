@@ -177,7 +177,7 @@ public static class MobileValidation
                                 var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
                                 Assert(control.IsVisible && bounds.Left>=-1 && bounds.Top>=-1 && bounds.Height>0 &&
                                     bounds.Bottom<=window.ActualHeight+1 && bounds.Bottom<=top+1 && bounds.Right<=window.ActualWidth+1,
-                                    $"Clipping {control.Name} {state} {pct}% {bounds}");
+                                    $"Clipping {control.Name} {state} {pct}% {bounds} graphTop={top} window={window.RenderSize}");
                             }
                             Assert(button.TransformToAncestor(root).TransformBounds(new Rect(button.RenderSize)).Height>=96,"Compact power target is too small");
                             Assert(!string.IsNullOrWhiteSpace(cause.Text) && label.Text==ConnectionActions.Label(action), "Cause/action missing");

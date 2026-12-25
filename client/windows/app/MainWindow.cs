@@ -251,7 +251,7 @@ public sealed partial class MainWindow : Window
         foreach(var number in new[]{ uploadRate,downloadRate,uploadTotal,downloadTotal })
             System.Windows.Documents.Typography.SetNumeralAlignment(number,FontNumeralAlignment.Tabular);
         if (compact) { uploadRate.FontSize = downloadRate.FontSize = 17; uploadTotal.Margin = downloadTotal.Margin = new Thickness(0, 0, 0, 3); }
-        trafficChart = new TrafficChart { Height = compact ? 54 : 82, HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Last 60 seconds · shared upload/download scale · tunnel payload, including health checks" };
+        trafficChart = new TrafficChart { Height = compact ? 62 : 82, HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Last 60 seconds · shared upload/download scale · tunnel payload, including health checks" };
         foreach (var sample in backend.Traffic.History) trafficChart.Sample(sample);
         panel.Children.Add(trafficChart); trafficStatus = Text("Session totals", 10, "Secondary"); trafficStatus.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; panel.Children.Add(trafficStatus); var card = Card(panel); card.Margin = new Thickness(0); card.Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(14, 9, 14, 9); return card;
     }
