@@ -24,17 +24,16 @@ public sealed partial class MainWindow
     private static readonly string[] ModeValues = { "Tunnel", "Bypass", "Block", "Disabled" };
     private static string ModeName(string mode) => ModeLabels[Math.Max(0, Array.IndexOf(ModeValues, mode))];
     // Each slot may shrink its own text, never the surrounding page or hit target.
-    private static Viewbox HomeLine(TextBlock label)
+    private static Viewbox HomeLine(TextBlock label, double maxHeight = double.PositiveInfinity)
     {
         label.TextWrapping = TextWrapping.NoWrap;
-        return new Viewbox { Child = label, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+        return new Viewbox { Child = label, MaxHeight = maxHeight, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
     }
 
     private UIElement MobileHome()
     {
         bool compact = lastCompactHome = CompactHome;
-        bool enlarged = homeTextScale > 1;
-        var body = PageRows(Auto, Auto, enlarged ? Auto : Star, Auto);
+        var body = PageRows(Auto, Auto, Star, Auto);
         var displayed = backend.Active ?? settings;
         var profile = displayed.Profiles.FirstOrDefault(x => x.Id == displayed.SelectedId);
         var card = new Grid(); card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) }); card.ColumnDefinitions.Add(new ColumnDefinition()); card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -78,38 +77,26 @@ public sealed partial class MainWindow
         protocol.Margin = compact ? new Thickness(6, 2, 0, 2) : new Thickness(0, 1, 0, 3);
         capture.Children.Add(protocol);
         Put(body, capture, 1);
-        var center = PageRows(Auto, Auto, enlarged ? Auto : Star, Auto, Auto, Auto, Auto);
+        var center = PageRows(Auto, Auto, Star, Auto, Auto, Auto, Auto);
         center.Margin = new Thickness(0, 3, 0, compact ? 7 : 8);
         status = new TextBlock { Name = "StateHeadline", Text = backend.State, Style = (Style)FindResource("ConnectionStatusText"),
             Margin = compact ? new Thickness(0) : new Thickness(0,3,0,5) };
-        if (compact || enlarged) status.FontSize = (compact ? 20 : 22) * homeTextScale;
-        Put(center, HomeLine(status), 0);
+        status.FontSize = (compact ? 20 : 22) * homeTextScale;
+        Put(center, HomeLine(status, compact ? 32 : 44), 0);
         connect = new Button { Name = "ConnectButton", Style = (Style)FindResource("PowerButton") };
         connect.Click += async (_, _) => { try { await ToggleConnection(); } catch (Exception error) { ShowError(error); } };
-        connect.Width = connect.Height = enlarged ? Math.Min(268, 134 * homeTextScale) : 172;
-        if (compact && !enlarged)
-        {
-            connect.Width=connect.Height=146;
-            connect.FontSize=18;
-        }
-        if (enlarged)
-        {
-            connect.FontSize *= homeTextScale;
-            connect.HorizontalAlignment = HorizontalAlignment.Center;
-            connect.Margin = new Thickness(0,4,0,5);
-            Put(center, connect, 2);
-        }
-        else
-        {
-            center.RowDefinitions[2].MinHeight = compact ? 101 : 105;
-            Put(center, new Viewbox { Child = connect, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                MaxHeight = compact ? 152 : 184, Margin = compact ? new Thickness(0,2,0,3) : new Thickness(0,4,0,5) }, 2);
-        }
+        // The graph and header own their rows. Only the space between them
+        // can size the orb, even at 200% OS text scale.
+        connect.Width = connect.Height = compact ? 146 : 172;
+        connect.FontSize = 18 * homeTextScale;
+        center.RowDefinitions[2].MinHeight = compact ? 101 : 105;
+        Put(center, new Viewbox { Child = connect, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            MaxHeight = compact ? 152 : 184, Margin = compact ? new Thickness(0,2,0,3) : new Thickness(0,4,0,5) }, 2);
         detail = Text(backend.Caption, 12 * homeTextScale, "Secondary");
         detail.Name = "CauseText";
         detail.TextAlignment = TextAlignment.Center;
         detail.Margin = new Thickness(0,0,0,2);
-        Put(center, HomeLine(detail), 1);
+        Put(center, HomeLine(detail, compact ? 22 : 29), 1);
         exit = Text("Exit IP: —", 13, "Safe");
         exit.Name = "ExitCaption";
         exit.Margin = new Thickness(0);
@@ -148,9 +135,9 @@ public sealed partial class MainWindow
         Put(center,checks,6);
         draftNotice = Text("", 11 * homeTextScale, "Caution"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.Name="DirtyBanner";
-        draftNotice.TextAlignment = TextAlignment.Center; Put(center, HomeLine(draftNotice), 5); Put(body, center, 2);
+        draftNotice.TextAlignment = TextAlignment.Center; Put(center, HomeLine(draftNotice, compact ? 19 : 29), 5); Put(body, center, 2);
         var traffic = (FrameworkElement)TrafficPanel(compact); traffic.Name = "TrafficCard"; Put(body, traffic, 3);
-        return enlarged ? WidgetScroll(body) : body;
+        return body;
     }
     private async Task SelectProtocol(string selected)
     {

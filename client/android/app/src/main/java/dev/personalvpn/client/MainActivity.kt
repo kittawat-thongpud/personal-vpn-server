@@ -369,7 +369,7 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
     BoxWithConstraints(modifier) {
         // Name and caption share one local type scale. A long user-supplied name
         // can elide, but it cannot take space from the flag or latency column.
-        val titleSize = with(density) { minOf(16.sp.toDp(), maxWidth / 8f) }
+        val titleSize = with(density) { minOf(16.sp.toDp(), maxWidth / 8f, 21.dp) }
         val captionSize = with(density) { minOf(11.sp.toDp(), titleSize * (11f / 16f)) }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(singleLineName(name), fontSize = with(density) { titleSize.toSp() }, lineHeight = 1.3.em,
@@ -389,9 +389,9 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
 
 @Composable private fun RowScope.TrafficValue(rate: String, total: String, tint: Color) {
     Column(Modifier.weight(1f)) {
-        HomeLine(rate, align=TextAlign.Start, color=tint,
+        HomeLine(rate, Modifier.heightIn(max=32.dp), align=TextAlign.Start, color=tint,
             style=MaterialTheme.typography.bodyLarge.copy(fontSize=18.sp,fontFeatureSettings="tnum"))
-        HomeLine(total, align=TextAlign.Start, style=MaterialTheme.typography.labelMedium.copy(fontSize=10.sp))
+        HomeLine(total, Modifier.heightIn(max=19.dp), align=TextAlign.Start, style=MaterialTheme.typography.labelMedium.copy(fontSize=10.sp))
     }
 }
 
@@ -401,7 +401,11 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
     val profile=config.profiles.find { it.id==config.selected }
     val target=profile?.takeIf { !dirty && state.live }?.latencyTarget(config.protocol);val measured=target?.let { latencies[it.key] }?:LatencyResult()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact=maxHeight<555.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.15f
+        // Reserve space for the card, controls and chart. Only short parents
+        // need a scroll fallback, independent of the user's font setting.
+        val recovery = state.active && (state.canRetry || state.hasWarning || state.hasError)
+        val minHeight = 590.dp + (if (recovery) 64.dp else 0.dp)
+        val compact = maxHeight < minHeight || state.detail.startsWith("Always-on")
         Column((if(compact)Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Card(onClick=profiles,modifier=Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)) {
@@ -422,30 +426,32 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
             }
             OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
                 .semantics { contentDescription="Choose VPN protocol" }) {
-                HomeLine(state.appliedProtocol(config), Modifier.weight(1f), align=TextAlign.Start)
-                Text("⌄")
+                HomeLine(state.appliedProtocol(config), Modifier.weight(1f).heightIn(max=30.dp), align=TextAlign.Start)
+                Text("⌄",fontSize=with(LocalDensity.current) { 16.dp.toSp() },lineHeight=1.2.em)
             }
             Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                HomeLine(state.status,style=MaterialTheme.typography.headlineSmall,color=when {
+                HomeLine(state.status,Modifier.heightIn(max=40.dp),style=MaterialTheme.typography.headlineSmall,color=when {
                     state.hasError || state.hasWarning -> issueColor(state)
                     state.live -> MaterialTheme.colorScheme.primary
                     state.active -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.onSurface
                 })
-                HomeLine(state.cause, Modifier.semantics { contentDescription="Connection cause" },
+                HomeLine(state.cause, Modifier.heightIn(max=24.dp).semantics { contentDescription="Connection cause" },
                     style=MaterialTheme.typography.labelMedium.copy(fontSize=12.sp), color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Box(if(compact)Modifier.fillMaxWidth().height(enlargedPowerSpace())else Modifier.weight(1f).fillMaxWidth()) { PowerButton(state,dirty,connect) }
+            Box(if (compact) Modifier.fillMaxWidth().height(166.dp) else Modifier.weight(1f).fillMaxWidth()) {
+                PowerButton(state,dirty,connect)
+            }
             Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                HomeLine(if(state.live) "Exit IP: "+state.exitIp else "Exit IP: —",style=LocalTextStyle.current.copy(fontSize=13.sp),
+                HomeLine(if(state.live) "Exit IP: "+state.exitIp else "Exit IP: —",Modifier.heightIn(max=25.dp),style=LocalTextStyle.current.copy(fontSize=13.sp),
                     color=if(state.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 HomeLine(when {
                     !state.active -> "Android TUN"
                     state.locks>0 -> "TUN · "+state.locks+" locked"
                     else -> "TUN · Fail-Closed"
-                },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                },Modifier.heightIn(max=21.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if(state.active && (state.canRetry || state.hasWarning || state.hasError)) {
+            if(recovery) {
                 val context=androidx.compose.ui.platform.LocalContext.current
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     if(state.key=="Paused") item {
@@ -461,7 +467,8 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
             if(state.detail.startsWith("Always-on"))OutlinedButton(onClick=managedSettings,modifier=Modifier.heightIn(min=48.dp)) { Text("Open Android VPN settings") }
             Card(Modifier.fillMaxWidth(),elevation=CardDefaults.cardElevation(defaultElevation=2.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text("TUNNEL TRAFFIC",fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    HomeLine("TUNNEL TRAFFIC", Modifier.heightIn(max=21.dp), align=TextAlign.Start,
+                        style=MaterialTheme.typography.labelMedium.copy(fontSize=10.sp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         TrafficValue(if(state.live) "↑ "+bytes(state.uploadRate)+"/s" else "↑ —",
                             "${bytes(state.uploaded)} sent", MaterialTheme.colorScheme.primary)

@@ -43,7 +43,7 @@
     <Setter Property="FontSize" Value="18"/>
     <Setter Property="MinWidth" Value="96"/><Setter Property="MinHeight" Value="96"/>
     <Setter Property="ContentTemplate"><Setter.Value><DataTemplate>
-      <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center">
+      <Viewbox Stretch="Uniform" StretchDirection="DownOnly" MaxHeight="28" HorizontalAlignment="Center">
         <TextBlock x:Name="PowerLabel" Text="{Binding}" TextAlignment="Center" TextWrapping="NoWrap"/>
       </Viewbox>
     </DataTemplate></Setter.Value></Setter>

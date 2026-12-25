@@ -67,10 +67,17 @@ public static class MobileValidation
                 Assert(distance.Length <= radius, $"Power label extends past the circle at {scale}% ({action}).");
             }
             Assert(formatted.Height <= label.ActualHeight + 1, $"Power label clipped at {scale}% ({action}).");
+            Rect Slot(FrameworkElement control) => control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
+            var graph = Slot(Elements(root).Single(x => x.Name=="TrafficCard"));
+            var tabs = Slot(Elements(root).Single(x => x.Name=="BottomTabs"));
+            Assert(graph.Height >= 60 && bounds.Bottom <= graph.Top && graph.Bottom <= tabs.Top+1 &&
+                tabs.Bottom <= size.Height+1 && !Elements(root).OfType<ScrollViewer>().Any(x => x.IsVisible),
+                $"Text scale {scale}% displaced Home widgets ({action}) graph={graph} tabs={tabs}.");
             if (action == ConnectionAction.Apply)
             {
                 var notice = Elements(root).OfType<TextBlock>().Single(x => x.Name=="DirtyBanner");
-                Assert(notice.IsVisible && notice.TextWrapping==TextWrapping.NoWrap && notice.ActualHeight>0,
+                Assert(notice.IsVisible && notice.TextWrapping==TextWrapping.NoWrap && notice.ActualHeight>0 &&
+                    Slot(notice).Top>=bounds.Bottom && Slot(notice).Bottom<=graph.Top+1,
                     $"Pending change notice lost at {scale}%");
             }
             SavePreview(root, size, Path.Combine(output, $"Home-{action}-{scale}.png"));

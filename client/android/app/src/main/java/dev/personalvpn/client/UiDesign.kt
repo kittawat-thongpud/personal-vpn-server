@@ -70,9 +70,6 @@ internal val VpnTypography = DefaultTypography.copy(
     titleMedium = DefaultTypography.labelLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold),
 )
 
-@Composable internal fun enlargedPowerSpace() =
-    (166 + ((LocalDensity.current.fontScale - 1f).coerceIn(0f, 1.25f) * 96)).dp
-
 @Composable internal fun BoxScope.ThinScrollbar(state: LazyListState) {
     val thumbColor=MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(3.dp)) {
@@ -143,8 +140,15 @@ internal fun powerAppearance(state:TunnelState,light:Boolean=false): PowerAppear
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
-        val (label, fitted) = remember(text, shorter, style, measurer, density, width) {
-            val normal = style.copy(lineHeight = 1.3.em, letterSpacing = 0.01.em)
+        val height = constraints.maxHeight
+        val (label, fitted) = remember(text, shorter, style, measurer, density, width, height) {
+            // Bound the line box vertically too. A larger system font must
+            // not consume a sibling's row or change the parent's constraints.
+            val localSize = with(density) {
+                val cap = (height - 2).coerceAtLeast(1) / 1.3f
+                if (style.fontSize.toPx() > cap) cap.toSp() else style.fontSize
+            }
+            val normal = style.copy(fontSize = localSize, lineHeight = 1.3.em, letterSpacing = 0.01.em)
             fun pixels(value: String, type: TextStyle = normal) =
                 measurer.measure(value, style = type, softWrap = false, maxLines = 1).size.width
             val full = pixels(text)
@@ -176,19 +180,18 @@ internal data class ProfileTextLayout(val text: String, val scale: Float, val li
     val appearance=powerAppearance(state,MaterialTheme.colorScheme.background==DayScheme.background);val tint=appearance.tint
     val action=connectionAction(state,dirty)
     val density = LocalDensity.current
-    val enlarged = density.fontScale > 1.3f
-    val diameter = if (enlarged) enlargedPowerSpace() else 202.dp
     val labelStyle = MaterialTheme.typography.titleMedium
-    Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+        val diameter = minOf(maxHeight, maxWidth * .58f, 202.dp)
         Box(Modifier.sizeIn(maxWidth=diameter,maxHeight=diameter).aspectRatio(1f).background(Brush.radialGradient(listOf(tint.copy(alpha=.24f),Color.Transparent)),CircleShape).padding(12.dp)) {
-            Button(onClick=click,enabled=action!=ConnectionAction.Stopping,contentPadding=PaddingValues(horizontal=if (enlarged) 18.dp else 10.dp, vertical=10.dp),shape=CircleShape,
+            Button(onClick=click,enabled=action!=ConnectionAction.Stopping,contentPadding=PaddingValues(horizontal=diameter * .055f, vertical=10.dp),shape=CircleShape,
                 modifier=Modifier.fillMaxSize().shadow(12.dp,CircleShape).background(Brush.verticalGradient(listOf(lerp(tint,Color.White,.12f),tint,lerp(tint,Color.Black,.12f))),CircleShape).border(1.dp,Color.White.copy(alpha=.28f),CircleShape),
                 colors=ButtonDefaults.buttonColors(containerColor=Color.Transparent,contentColor=appearance.content,disabledContainerColor=Color.Transparent,disabledContentColor=appearance.content)) {
                 BoxWithConstraints {
                     val mark = (maxWidth * .22f).coerceIn(22.dp, 44.dp)
                     Column(horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.spacedBy(mark / 4f)) {
                         Icon(painterResource(R.drawable.ic_notification), null, Modifier.size(mark))
-                        HomeLine(action.label, style = labelStyle, onLayout = {
+                        HomeLine(action.label, Modifier.heightIn(max = diameter * .185f), style = labelStyle, onLayout = {
                             if (Repository.instrumentedDiagnostics) {
                                 Repository.instrumentedPowerText = PowerTextLayout(action.label, density.fontScale,
                                     with(density) { it.layoutInput.style.fontSize.toPx() }, it.hasVisualOverflow || it.isLineEllipsized(0), it.lineCount)
@@ -208,7 +211,7 @@ internal data class PowerTextLayout(val label: String, val scale: Float, val fon
     val peak=remember(history) { scale.update(history.maxOfOrNull { max(it.first,it.second).toDouble() }?:0.0) }
     val density=LocalDensity.current
     val palette=MaterialTheme.colorScheme
-    val paint=remember(density,palette) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=palette.onSurfaceVariant.toArgb();textSize=with(density){9.sp.toPx()} } }
+    val paint=remember(density,palette) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=palette.onSurfaceVariant.toArgb();textSize=with(density){minOf(9.sp.toPx(), 11.dp.toPx())} } }
     Canvas(modifier.fillMaxWidth().height(82.dp).semantics { contentDescription="Traffic over 60 seconds; shared upload and download scale" }) {
         val left=max(52.dp.toPx(),paint.measureText(bytes(peak.toLong())+"/s")+6.dp.toPx());val bottom=size.height-17.dp.toPx();val top=8.dp.toPx();val right=size.width-6.dp.toPx()
         val h=max(1f,bottom-top);val width=max(1f,right-left)

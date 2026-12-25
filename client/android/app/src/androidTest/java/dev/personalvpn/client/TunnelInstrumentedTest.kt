@@ -970,6 +970,12 @@ class TunnelInstrumentedTest {
                 throw IllegalStateException("Unexpected tabs at $scale for $label · "+uiHierarchy(),error)
             }
             val settingsTab=labels("Settings").single().visibleBounds
+            val chart = device.findObject(By.desc("Traffic over 60 seconds; shared upload and download scale"))
+                ?: error("Traffic chart left the viewport for $label at $scale")
+            val chartBounds = chart.visibleBounds
+            val chartDp = chartBounds.height() / context.resources.displayMetrics.density
+            assertTrue("Chart clipped at $scale for $label ($chartBounds, $chartDp dp)",
+                chartDp >= 80f && chartBounds.bottom <= settingsTab.top && chartBounds.top >= bounds.bottom)
             val homeLabels=labels("Home").map { it.visibleBounds }
             assertTrue("Home heading and two text tabs required",homeLabels.size==2 &&
                 homeLabels.count { kotlin.math.abs(it.centerY()-settingsTab.centerY())<=2 }==1 &&
