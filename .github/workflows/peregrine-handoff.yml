@@ -1,0 +1,113 @@
+name: Export qualified Peregrine clients
+on:
+  push:
+    branches: [reforge/v1-peregrine]
+    paths: ['.github/peregrine-handoff.json', '.github/workflows/peregrine-handoff.yml']
+
+# Release preparation only. Do not rebuild, sign, tag or publish from this branch.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the full trusted Gate 4 run for the selected source
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts/ci")
+          from scope import verdict
+
+          request = json.loads(Path(".github/peregrine-handoff.json").read_text())
+          sha, run, attempt = (request[k] for k in ("sha", "run", "attempt"))
+          if not (re.fullmatch("[a-f0-9]{40}", sha) and type(run) is type(attempt) is int and min(run, attempt) > 0):
+              sys.exit("Invalid gate reference")
+          subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
+          version = subprocess.check_output(["git", "show", sha + ":client/VERSION"], text=True).strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version) or version != Path("client/VERSION").read_text().strip():
+              sys.exit("Expected the current stable client version")
+          api = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}"
+          def get(path):
+              return json.loads(subprocess.check_output(["gh", "api", api + path]))
+          info = get("")
+          expected = dict(path=".github/workflows/peregrine-ci.yml", event="push",
+                          head_branch="reforge/v1-peregrine", head_sha=sha,
+                          run_attempt=attempt, conclusion="success", status="completed")
+          if any(info[k] != v for k, v in expected.items()):
+              sys.exit("Wrong source or unsuccessful gate")
+          jobs = get(f"/attempts/{attempt}/jobs?per_page=100")
+          if jobs["total_count"] != len(jobs["jobs"]) or not verdict(jobs["jobs"], sha):
+              sys.exit("Incomplete gate")
+          subprocess.run(["gh", "run", "download", str(run), "-n", f"qualified-{sha}-{attempt}", "-D", "evidence"], check=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"key=p4-{run}-{attempt}-{sha}", file=out)
+              print(f"sha={sha}", file=out)
+              print(f"version={version}", file=out)
+          PY
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: stage-x86
+          key: ${{ steps.gate.outputs.key }}-x86
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: stage-x64
+          key: ${{ steps.gate.outputs.key }}-x64
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: android-stage
+          key: ${{ steps.gate.outputs.key }}-android
+          fail-on-cache-miss: true
+      - name: Reproduce the approved client manifest and verify the APK signature
+        env:
+          SOURCE: ${{ steps.gate.outputs.sha }}
+          VERSION: ${{ steps.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach source "$SOURCE"
+          python3 - <<'PY'
+          import json, os, shutil, sys
+          from pathlib import Path
+          sys.path.insert(0, "source/client/release")
+          from publish import digest, stage
+          out = Path("bundle")
+          out.mkdir()
+          for base in ("stage-x86", "stage-x64", "android-stage"):
+              for item in Path(base).iterdir():
+                  if item.is_symlink() or not item.is_file() or (out / item.name).exists():
+                      sys.exit("Unexpected cache entry")
+                  shutil.copyfile(item, out / item.name)
+          stage(out, os.environ["VERSION"], os.environ["SOURCE"], [os.environ["GITHUB_REF_NAME"]])
+          for name in ("CLIENT-RELEASE.json", "SHA256SUMS.txt"):
+              if (out / name).read_bytes() != (Path("evidence") / name).read_bytes():
+                  sys.exit("Gate 4 mismatch: " + name)
+          if digest(out / "SHA256SUMS.txt") != json.loads(Path(".github/peregrine-handoff.json").read_text())["checksums"]:
+              sys.exit("Unapproved checksum list")
+          PY
+          (cd bundle && sha256sum -c SHA256SUMS.txt)
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" verify --print-certs "bundle/PersonalVPN-Android-$VERSION.apk" | tee cert.txt
+          expected=$(awk '/^SHA-256:/ {print tolower($2)}' source/client/android/SIGNING-CERTIFICATE.txt)
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" cert.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: clients-${{ steps.gate.outputs.sha }}
+          path: bundle
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
