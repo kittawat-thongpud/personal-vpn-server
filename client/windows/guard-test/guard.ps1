@@ -56,8 +56,15 @@ try {
         $env:PVN_GUARD = Join-Path $out 'guard-test.exe'
         $env:PVN_UPLINK = (Get-NetIPAddress -InterfaceIndex $nic.InterfaceIndex -AddressFamily IPv4 -AddressState Preferred | Where-Object { -not $_.SkipAsSource } | Select-Object -First 1).IPAddress
         if (-not $env:PVN_UPLINK) { throw 'Missing physical IPv4 fixture' }
-        & "$env:RUNNER_TEMP/uplink.test.exe" -test.v -test.run '^TestServiceUplink$' -test.timeout 4m
-        if ($LASTEXITCODE) { throw 'REALITY / Hysteria 2 Wintun underlay regression' }
+        # Dotted native arguments must be quoted. PowerShell can otherwise
+        # split -test.run into the unknown flag -test and a separate .run.
+        $uplinkLog = & "$env:RUNNER_TEMP/uplink.test.exe" '-test.v' '-test.run=^TestServiceUplink$' '-test.timeout=4m'
+        $exitCode = $LASTEXITCODE
+        $uplinkLog | Write-Host
+        if ($exitCode -or $uplinkLog -notcontains 'PASS') { throw 'REALITY / Hysteria 2 Wintun underlay regression' }
+        foreach ($protocol in @('REALITY','Hysteria 2')) {
+            if (!($uplinkLog -like "PASS ${protocol}: auto_detect_interface=true,*")) { throw "Missing authenticated payload proof for $protocol" }
+        }
     }
     $complete = $true
 } finally {

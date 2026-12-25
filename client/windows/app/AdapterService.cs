@@ -77,8 +77,22 @@ public static class AdapterService
     }
     private static WintunAdapter OpenOrCreate()
     {
-        try { return new WintunAdapter(AdapterName, RequestedId, openExisting: true); }
-        catch (Win32Exception) { return new WintunAdapter(AdapterName, RequestedId); }
+        WintunAdapter adapter;
+        try { adapter = new WintunAdapter(AdapterName, RequestedId, openExisting: true); }
+        catch (Win32Exception e) when (e.NativeErrorCode is 1168 or 2)
+        {
+            adapter = new WintunAdapter(AdapterName, RequestedId);
+        }
+        try
+        {
+            // A retiring legacy instance can still be visible by name. Before
+            // publishing the pipe, require a second handle to the same link.
+            using var probe = new WintunAdapter(AdapterName, RequestedId, openExisting: true);
+            if (probe.Luid != adapter.Luid || probe.DriverVersion == 0)
+                throw new Win32Exception(1168, "Adapter identity not ready.");
+            return adapter;
+        }
+        catch { adapter.Dispose(); throw; }
     }
     private static void ServiceMain(uint argc, IntPtr argv)
     {
@@ -191,16 +205,26 @@ public static class AdapterService
             using var installer = WindowsIdentity.GetCurrent();
             if (!installer.IsSystem)
                 Registry.SetValue(PersonalVpnService.Key, "OwnerSid", installer.User!.Value);
-            Start(service);
-            try { using var adapter = WaitReady(service); return adapter.DriverVersion; }
-            catch (AdapterReadinessException error) when (QueryServiceStatus(service, out var status) && status.State == 1)
+            bool startedHere = Start(service);
+            try { return VerifyBootstrap(service); }
+            catch (AdapterReadinessException error) when (startedHere)
             {
-                // Device removal can finish after the old service process has
-                // exited. Retry one failed bootstrap only after its full first
-                // readiness deadline, never restart a running capture service.
+                // Only retry our own failed bootstrap. A stale legacy device can
+                // disappear *after* the service opened it. A running service must
+                // positively identify as idle before a single controlled restart.
+                var current=Query(service);
+                if (current.Status.State != Stopped)
+                {
+                    if (current.Status.State!=Running || (current.Status.Accepted & 1)==0 ||
+                        current.Pid==0 || current.Pid!=error.Pid || error.DeviceError!=1168 ||
+                        ReadService() is not { State:"Disconnected", CorePid:0, Locks:0 } ||
+                        RuntimeSession.Present || HasActiveCapture || PhysicalGuard.InstalledCount()!=0 ||
+                        Query(service).Pid!=current.Pid) throw;
+                    StopService(service);
+                }
                 BootstrapAttempts = 2; BootstrapRecovery = error.Message;
                 Thread.Sleep(500); Start(service);
-                using var adapter = WaitReady(service); return adapter.DriverVersion;
+                return VerifyBootstrap(service);
             }
         }
         finally { if (service != IntPtr.Zero) CloseServiceHandle(service); CloseServiceHandle(manager); }
@@ -374,32 +398,64 @@ public static class AdapterService
             service = OpenService(manager, ServiceName, 0x14);
             if (service == IntPtr.Zero) throw new InvalidOperationException("Install the Windows setup package to prepare the persistent adapter service.");
             Start(service);
+            VerifyBootstrap(service);
         }
         finally { if (service != IntPtr.Zero) CloseServiceHandle(service); CloseServiceHandle(manager); }
-        using var adapter = WaitReady();
     }
-    private static void Start(IntPtr service)
+    private static bool Start(IntPtr service)
     {
-        if (!StartService(service, 0, IntPtr.Zero) && Marshal.GetLastWin32Error() != 1056) throw new Win32Exception();
+        if (StartService(service, 0, IntPtr.Zero)) return true;
+        if (Marshal.GetLastWin32Error() != 1056) throw new Win32Exception();
+        return false;
     }
-    private sealed class AdapterReadinessException(string message) : InvalidOperationException(message) { }
-    private static WintunAdapter WaitReady(IntPtr service = default)
+    private static SessionReply ReadService() =>
+        SessionChannel.Call(new("status",Guid.Empty), CancellationToken.None).GetAwaiter().GetResult();
+
+    internal static uint BootstrapPid { get; private set; }
+    private static uint VerifyBootstrap(nint service)
     {
-        int lastCode = 0;
-        for (int i = 0; i < 450; i++)
+        // SCM reports Running before device setup to release its startup lock.
+        // WintunOpenAdapter also triggers orphan cleanup. Do not race that
+        // operation against creation or legacy device removal.
+        var clock=Stopwatch.StartNew();
+        int lastCode=0;
+        uint readyPid=0;
+        while (clock.ElapsedMilliseconds < 3 * PeregrineSpec.ADAPTER_READY_TIMEOUT_MS)
         {
-            try
+            var current=Query(service);
+            if (current.Status.State==Stopped) break;
+            if (current.Status.State==Running && current.Pid!=0)
             {
-                var adapter = new WintunAdapter(AdapterName, RequestedId, openExisting: true);
-                if (service == IntPtr.Zero || (QueryServiceStatus(service, out var current) && current.State == 4)) return adapter;
-                adapter.Dispose(); Thread.Sleep(100);
+                try
+                {
+                    if (readyPid!=current.Pid)
+                    {
+                        _=ReadService(); // authenticates the server PID with SCM
+                        if (Query(service).Pid!=current.Pid) continue;
+                        readyPid=current.Pid;
+                    }
+                    using var adapter = new WintunAdapter(AdapterName, RequestedId, openExisting:true);
+                    uint version=adapter.DriverVersion;
+                    var live=Query(service);
+                    if (version!=0 && adapter.Luid!=0 && live.Status.State==Running && live.Pid==readyPid)
+                    {
+                        BootstrapPid=readyPid;
+                        return version;
+                    }
+                }
+                catch (Win32Exception ex) { lastCode=ex.NativeErrorCode; }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or TimeoutException)
+                { readyPid=0; }
             }
-            catch (Win32Exception error) { lastCode = error.NativeErrorCode; Thread.Sleep(100); }
+            Thread.Sleep(100);
         }
-        string detail = " Last device error: " + lastCode + ".";
-        if (service != IntPtr.Zero && QueryServiceStatus(service, out var status))
-            detail += " Service state: " + status.State + "; exit: " + status.Exit + "; service exit: " + status.SpecificExit + ".";
-        throw new AdapterReadinessException("The persistent adapter service did not prepare its device." + detail);
+        var final=Query(service);
+        throw new AdapterReadinessException($"Adapter bootstrap failed. Device error: {lastCode}. Pipe PID: {readyPid}. SCM: {final.Status.State}, PID: {final.Pid}, exit: {final.Status.Exit}/{final.Status.SpecificExit}.",readyPid,lastCode);
+    }
+    private sealed class AdapterReadinessException(string message,uint pid=0,int code=0) : InvalidOperationException(message)
+    {
+        internal uint Pid => pid;
+        internal int DeviceError => code;
     }
     [StructLayout(LayoutKind.Sequential)] private struct ProcessStatus { public Status Status; public uint Pid, Flags; }
     public static uint ProcessId

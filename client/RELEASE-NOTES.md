@@ -2,6 +2,7 @@
 
 - Windows TUN prepares Ethernet and Wi-Fi before REALITY or Hysteria 2 opens a connection. This addresses immediate outbound dial failures on adapters with IP forwarding or weak-host sending enabled.
 - The Windows service records the changed fields, keeps them while paused or restarting the VPN core, and restores them on disconnect. Inspector identifies adapter preparation failures.
+- Windows Setup verifies the service and adapter before reporting success during an upgrade from an earlier release.
 - Android keeps the existing VPN behavior and signing identity. This release shares the Windows version number.
 
 ## Client 0.9.8

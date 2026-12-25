@@ -48,6 +48,11 @@ function VerifyInstalled {
     if ((Get-Content (Join-Path $root 'CLIENT-VERSION.txt') -Raw).Trim() -ne $Version) { throw 'Installed shared version mismatch' }
     $driverReport = Get-Content (Join-Path $root 'driver-install.json') -Raw | ConvertFrom-Json
     if ($driverReport.result -ne 'PASS' -or $driverReport.bootstrapAttempts -notin @(1,2)) { throw 'Installed driver not ready' }
+    $identity=Get-CimInstance Win32_Service -Filter "Name='PersonalVpnService'"
+    if (!$driverReport.servicePid -or $driverReport.servicePid -ne $identity.ProcessId -or !$driverReport.driverVersion) {
+        throw 'Setup did not verify the running adapter service and driver'
+    }
+    Write-Output "Adapter bootstrap PID: $($driverReport.servicePid) driver: $($driverReport.driverVersion)"
     Write-Output "Adapter bootstrap attempts: $($driverReport.bootstrapAttempts); recovery: $($driverReport.bootstrapRecovery)"
     if (Get-Service PersonalVPNAdapter -ErrorAction SilentlyContinue) { throw 'Legacy service still registered' }
     if ((Get-Service PersonalVpnService).Status -ne 'Running') { throw 'Installed adapter service is not running' }

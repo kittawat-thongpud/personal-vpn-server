@@ -145,7 +145,6 @@ internal sealed class PersonalVpnService
             throw new InvalidOperationException("Missing session owner"));
         try
         {
-            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += RestoreReturnedLink;
             var previous = RuntimeSession.Read(owner);
             if (previous == null)
             {
@@ -172,6 +171,11 @@ internal sealed class PersonalVpnService
             session = Guid.NewGuid();
             state = "ActionRequired";
             reason = "Recovery unavailable. Disconnect to clear retained protection.";
+        }
+        finally
+        {
+            // A startup notification must never race active-session adoption.
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += RestoreReturnedLink;
         }
     }
     private void Checkpoint()
@@ -615,7 +619,7 @@ internal sealed class PersonalVpnService
                         {
 #if PEREGRINE_LAB
                             if (line.Contains("search process") || line.Contains("found process path") ||
-                                line.Contains("198.18.0.2:"))
+                                line.Contains("198.18.0.2:") || config.Selected.Name=="Uplink-Transport")
                                 AdapterService.Trace($"generation={generation} {line}");
 #endif
                             continue;
