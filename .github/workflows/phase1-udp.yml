@@ -1,4 +1,4 @@
-name: Phase 1 UDP integrity repetitions
+name: Phase 1 isolated UDP port integrity
 on:
   push:
     branches: [bench/phase1-103]

@@ -1,4 +1,4 @@
-name: Phase 1 calibration
+name: Phase 1 isolated UDP port calibration
 on:
   push:
     branches: [bench/phase1-103]

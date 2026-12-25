@@ -2,6 +2,7 @@
 import contextlib
 import itertools
 import os
+from pathlib import Path
 import random
 import re
 import select
@@ -94,6 +95,19 @@ def interactive(sock, start, end):
     return dict(samples=samples, status='ok')
 
 
+# The proxy clients bind ephemeral QUIC and SOCKS sockets on the same loopback
+# host. A delayed datagram for an old client can arrive at a reused port.
+# Assign a unique UDP probe port per trial outside that allocator instead.
+probe_ports = itertools.count(12000)
+
+
+def bind_probe(d):
+    low = int(Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()[0])
+    chosen = next(probe_ports)
+    check(chosen < low, 'probe port overlaps ephemeral range')
+    d.bind(('127.0.0.1',chosen))
+
+
 def video(proxy, target, start, end):
     # 25 paced, bidirectional 1000-byte datagrams/s. Each carries a unique ID.
     sent = {}
@@ -106,6 +120,10 @@ def video(proxy, target, start, end):
         with control, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as d:
             if relay[0] in ('0.0.0.0','::'):
                 relay = ('127.0.0.1',relay[1])
+            try:
+                bind_probe(d)
+            except OSError as exc:
+                raise RuntimeError('UDP probe allocation failed') from exc
             header = b'\0\0\0\1'+socket.inet_aton(HOST)+struct.pack('!H',target)
             data = os.urandom(996)
             wait_until(start)
@@ -120,7 +138,7 @@ def video(proxy, target, start, end):
                 timeout = max(0,min(next_at if next_at<end else end+1, end+1)-TICK())
                 if select.select([d],[],[],timeout)[0]:
                     pkt, sender = d.recvfrom(2048)
-                    if not (len(pkt)==1010 and pkt[:10]==header and pkt[14:]==data):
+                    if not (sender==relay and len(pkt)==1010 and pkt[:10]==header and pkt[14:]==data):
                         # Never include payloads, addresses or credentials in an error.
                         raise RuntimeError('UDP content mismatch '+str(dict(
                             size=len(pkt),from_relay=sender==relay,from_target_port=sender[1]==target,
