@@ -1,4 +1,4 @@
-# Deploy Personal VPN · Peregrine 1.0.1
+# Deploy Personal VPN · Peregrine 1.0.2
 
 Use this procedure for a **fresh** Linux amd64 installation during an approved deployment window. An existing installation needs [the migration and rollback runbook](docs/reforge/SERVER_UPGRADE_v1.md). Never run `init` over an existing server. CI qualification does not publish images or authorize deployment.
 

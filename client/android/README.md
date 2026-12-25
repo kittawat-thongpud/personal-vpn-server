@@ -1,4 +1,4 @@
-# Personal VPN for Android · Peregrine 1.0.1
+# Personal VPN for Android · Peregrine 1.0.2
 
 Android 10 (API 29) or later is required. `PersonalVPN-Android-<version>.apk` supports arm64-v8a and x86_64.
 

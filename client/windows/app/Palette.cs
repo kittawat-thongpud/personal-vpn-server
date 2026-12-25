@@ -13,6 +13,26 @@ public sealed partial class MainWindow
     private static Brush Color(string name) => Application.Current.TryFindResource(name) as Brush
         ?? new SolidColorBrush((System.Windows.Media.Color)ColorConverter.ConvertFromString(name));
 
+    // Decorative only. The canvas takes its size from the shell and never
+    // participates in hit testing or enlarges the window's desired size.
+    private static Canvas PeregrineBackground()
+    {
+        var layer = new Canvas { IsHitTestVisible=false, ClipToBounds=true, Name="PeregrineBackground" };
+        var silhouette = Geometry.Parse("F0 " + UI_EMBLEM_WATERMARK);
+        silhouette.Freeze();
+        var mark = new System.Windows.Shapes.Path { Data=silhouette, Opacity=.10, Stretch=Stretch.Uniform };
+        mark.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Link");
+        layer.Children.Add(mark);
+        layer.SizeChanged += (_,e) =>
+        {
+            double edge=Math.Min(240,Math.Min(e.NewSize.Width*.25,e.NewSize.Height*.32));
+            mark.Width=mark.Height=edge;
+            Canvas.SetLeft(mark,e.NewSize.Width*.018);
+            Canvas.SetTop(mark,(e.NewSize.Height-edge)/2);
+        };
+        return layer;
+    }
+
     private void ApplyPalette()
     {
         var light = settings.LightTheme;

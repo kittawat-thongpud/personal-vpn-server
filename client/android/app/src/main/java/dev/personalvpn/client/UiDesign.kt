@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +34,21 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
+
+@Composable internal fun BoxScope.PeregrineBackground() {
+    val mark=remember {
+        androidx.core.graphics.PathParser.createPathFromPathData(PeregrineSpec.UI_EMBLEM_WATERMARK)!!
+            .asComposePath().apply { fillType=PathFillType.EvenOdd }
+    }
+    val tint=MaterialTheme.colorScheme.secondary.copy(alpha=.10f)
+    Canvas(Modifier.matchParentSize()) {
+        val edge=minOf(240.dp.toPx(),size.width*.25f,size.height*.32f)
+        withTransform({
+            translate(size.width*.018f,(size.height-edge)/2f)
+            scale(edge/100f,edge/100f,Offset.Zero)
+        }) { drawPath(mark,tint) }
+    }
+}
 
 private fun ink(hex:String) = Color(hex.drop(1).toLong(16) or 0xff000000L)
 internal fun signalHex(state:String,light:Boolean):String = with(PeregrineSpec) {

@@ -1,4 +1,4 @@
-# Personal VPN for Windows · Peregrine 1.0.1
+# Personal VPN for Windows · Peregrine 1.0.2
 
 ## Install and import
 
@@ -14,6 +14,12 @@ Proxy uses the current user's WinINet settings. The default loopback ports are H
 TUN uses Wintun with MTU 1400. A LocalSystem service controls the adapter, sing-box and WFP. A restricted named pipe connects the desktop to the service. The service does not impersonate the user to edit the proxy. Per-app Bypass uses `policy_direct`. Only eligible network prefixes use `os_excluded`. See [Routing](../../ROUTING.md) in the matching source tree.
 
 **Cancel** stops the pending attempt and retains protection in Paused. **Disconnect** releases the session. Closing the window hides it in the tray. Left-click to reopen. Right-click once to open the menu, move away without closing it, then choose one command or dismiss with Escape or an outside click. **Disconnect & exit** closes the desktop and releases the session. An idle installed service is expected.
+
+## Review app rules
+
+Open **Settings → App Tunnel**. A red **!** marks a missing file or a rule that needs attention. Select the red name or the pencil to see what to fix. Use **Choose another .exe** if an app moved. For overlapping helper rules, match the actions or turn off **Include installed helpers** for the parent. Reopen App Tunnel to recheck after reinstalling an app.
+
+A missing ordinary exception remains saved. A missing Tunnel Only app or helper root prevents applying the new policy. The current connection stays in place. When **Apply & reconnect** requires a disconnect, confirming releases the current locks until protection resumes.
 
 ## Network adapter preparation
 

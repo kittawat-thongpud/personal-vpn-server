@@ -22,10 +22,18 @@ public sealed partial class MainWindow
     {
         CloseSheet(); sheetPreviousFocus = Keyboard.FocusedElement;
         var overlay = new Grid { Background = Color("#99050C17") };
-        var panel = new StackPanel { Margin = new Thickness(20, 14, 20, 18) };
+        // One constrained viewport. An inner ScrollViewer in a vertical
+        // StackPanel receives infinite height and consumes the wheel at offset 0.
+        var panel = PageRows(Auto,Star);
+        panel.Margin = new Thickness(20, 14, 14, 18);
         var heading = new DockPanel(); var close = Action("×", CloseSheet); close.MinWidth = 38; close.ToolTip = "Close"; DockPanel.SetDock(close,Dock.Right); heading.Children.Add(close);
-        heading.Children.Add(Text(title, 21)); panel.Children.Add(heading); panel.Children.Add(body);
-        var surface = new Border { Background = Color("Card"), BorderBrush = Color("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22,22,0,0), MaxHeight = Math.Max(200,ActualHeight - 90), VerticalAlignment=VerticalAlignment.Bottom, Child=WidgetScroll(panel) };
+        heading.Children.Add(Text(title, 21));
+        Put(panel,heading,0);
+        var viewport=WidgetScroll(body);
+        viewport.Name="SheetViewport";
+        viewport.Padding=new Thickness(0,0,6,0);
+        Put(panel,viewport,1);
+        var surface = new Border { Background = Color("Card"), BorderBrush = Color("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22,22,0,0), Margin = new Thickness(0, Math.Min(72, Math.Max(0,layoutRoot.ActualHeight*.12)),0,0), VerticalAlignment=VerticalAlignment.Bottom, Child=panel };
         overlay.Children.Add(surface);
         overlay.MouseDown += (_, e) => { if (ReferenceEquals(e.OriginalSource, overlay)) { e.Handled=true; CloseSheet(); } };
         overlay.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled=true; CloseSheet(); } };

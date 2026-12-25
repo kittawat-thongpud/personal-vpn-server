@@ -1,3 +1,10 @@
+## Client 1.0.2 · Peregrine
+
+- Scroll anywhere in the Windows Open apps list, including over app names and action buttons.
+- App Tunnel marks missing files and conflicting helper rules in red. Open the affected rule to see a fix or select the installed executable.
+- Windows keeps server latency visible before connecting and while changes are pending. Apply asks before disconnecting when a rule change requires it.
+- Windows and Android now show a subtle Peregrine falcon in the background. The Power icon stays in place.
+
 ## Client 1.0.1 · Peregrine
 
 - Windows TUN prepares Ethernet and Wi-Fi before REALITY or Hysteria 2 opens a connection. This addresses immediate outbound dial failures on adapters with IP forwarding or weak-host sending enabled.

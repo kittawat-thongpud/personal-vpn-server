@@ -65,9 +65,9 @@ internal sealed class AppFamilyMatcher
             cancel.ThrowIfCancellationRequested();
             var path=PackagedImage.Resolve(rule.Value);
             if(!paths.Add(path))
-                throw new InvalidOperationException("Two rules refer to the same updated app. Remove the duplicate in App Tunnel.");
+                throw new AppRuleFailure("Two rules refer to the same updated app. Remove the duplicate in App Tunnel.",path);
             if((rule.IncludeFamily || rule.Action=="TunnelOnly") && !File.Exists(path))
-                throw new InvalidOperationException($"Cannot find {Path.GetFileName(path)}. In App Tunnel, edit the rule and choose the installed .exe again. No changes applied.");
+                throw new AppRuleFailure($"Cannot find {Path.GetFileName(path)}. In App Tunnel, edit the rule and choose the installed .exe again. No changes applied.",path);
             if(!Paths.Equals(path,rule.Value)) changes.Add((rule,path));
         }
         foreach(var (entry,path) in changes) entry.Value=path;
@@ -88,10 +88,10 @@ internal sealed class AppFamilyMatcher
             if(entries.TryGetValue(image,out var prior))
             {
                 if(prior.Action!=root.Action || prior.ParentImage!=null && !Paths.Equals(prior.ParentImage,root.Value))
-                    throw new InvalidOperationException("A helper has conflicting policies. Choose a narrower app folder.");
+                    throw new AppRuleFailure($"Helper conflict between {Path.GetFileName(root.Value)} and {Path.GetFileName(prior.ParentImage??prior.Value)}. Check both rules or choose a narrower app folder.",root.Value,prior.ParentImage??prior.Value);
                 return;
             }
-            if(entries.Count>=500) throw new InvalidOperationException("Family exceeds the 500 image limit. Choose a narrower app folder.");
+            if(entries.Count>=500) throw new AppRuleFailure("Family exceeds the 500 image limit. Choose a narrower app folder.",root.Value);
             entries.Add(image,new TunnelException{Kind="App",Value=image,ParentImage=root.Value,Action=root.Action});
         }
         foreach(var root in roots.Values)
@@ -104,13 +104,13 @@ internal sealed class AppFamilyMatcher
                     new[]{Environment.SpecialFolder.Windows,Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
                         Environment.SpecialFolder.UserProfile,Environment.SpecialFolder.LocalApplicationData}
                         .Any(f=>Paths.Equals(folder,Environment.GetFolderPath(f))))
-                    throw new InvalidOperationException("Select a dedicated local installation directory.");
+                    throw new AppRuleFailure("Select a dedicated local installation directory.",root.Value);
                 var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true, IgnoreInaccessible=false,AttributesToSkip=FileAttributes.ReparsePoint};
                 foreach(string image in Directory.EnumerateFiles(folder,"*.exe",options).OrderBy(p=>p,Paths)) Add(root,image);
             }
             catch(Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                throw new InvalidOperationException($"Cannot read all helpers for {Path.GetFileName(root.Value)}. Choose the installed .exe again or check folder access. No changes applied.",e);
+                throw new AppRuleFailure($"Cannot read all helpers for {Path.GetFileName(root.Value)}. Choose the installed .exe again or check folder access. No changes applied.",root.Value);
             }
         }
         var matcher=new AppFamilyMatcher();

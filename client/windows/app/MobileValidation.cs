@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 
 namespace PersonalVpn;
@@ -33,6 +34,56 @@ public static class MobileValidation
         encoder.Save(file);
     }
 
+#if PEREGRINE_LAB
+    private static void CheckAppSheet(MainWindow window,FrameworkElement view,string output)
+    {
+        var backdrop=Elements(view).Single(x=>x.Name=="PeregrineBackground");
+        Assert(!backdrop.IsHitTestVisible && backdrop.ActualWidth>0,"Watermark must be passive");
+        var mark=Elements(backdrop).OfType<System.Windows.Shapes.Path>().Single();
+        Assert(mark.Opacity>0 && mark.Opacity<=.12 && mark.ActualWidth>0 &&
+            mark.ActualWidth<=backdrop.ActualWidth*.26,"Watermark sizing drift");
+        var bad=Elements(view).Single(x=>x.Name=="InvalidRule");
+        var summary=Elements(bad).OfType<TextBlock>().Single(t=>t.Name=="RuleSummary");
+        Assert(summary.Text.StartsWith("!") && summary.Foreground==window.FindResource("Bad") &&
+            summary.ToolTip?.ToString()?.Contains("missing")==true,"Stale app is not identifiable");
+        var review=Elements(view).OfType<Button>().Single(b=>b.Name=="ReviewRules");
+        Assert(review.IsVisible,"Missing rule review shortcut");
+        review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.UpdateLayout();
+        Assert(Elements(view).Any(x=>x.Name=="RuleIssueDetail" && x.IsVisible) &&
+            Elements(view).OfType<Button>().Any(x=>x.IsVisible && (x.Content as string)=="Choose another .exe"),
+            "Missing rule must open its repair sheet");
+        var sheet=window.OpenAppsForTest();
+        var viewport=Elements(sheet).OfType<ScrollViewer>().Single();
+        Assert(viewport.Name=="SheetViewport" && viewport.ScrollableHeight>0,"Expected one scrollable sheet");
+        var heading=Elements(sheet).OfType<TextBlock>().Single(t=>t.Text=="Open apps");
+        var origin=heading.TranslatePoint(new Point(),sheet);
+        var row=Elements(viewport).OfType<DockPanel>().First(p=>p.Children.OfType<TextBlock>().Any(t=>t.Text=="App 02"));
+        var title=row.Children.OfType<TextBlock>().Single();
+        var pill=row.Children.OfType<Button>().Single();
+        var wheelAt=new (UIElement Element,double X)[]{
+            (title,6), (row,row.ActualWidth*.55), (pill,pill.ActualWidth*.5)
+        };
+        foreach(var (element,x) in wheelAt)
+        {
+            viewport.ScrollToTop(); window.UpdateLayout();
+            var point=element.TranslatePoint(new Point(x,element.RenderSize.Height/2),sheet);
+            Assert(sheet.InputHitTest(point) is UIElement,"Open app wheel target missing");
+            var hit=(UIElement)sheet.InputHitTest(point);
+            hit.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120)
+                { RoutedEvent=Mouse.MouseWheelEvent });
+            window.UpdateLayout();
+            Assert(viewport.VerticalOffset>0 && heading.TranslatePoint(new Point(),sheet)==origin,
+                "Wheel over row must scroll while keeping the sheet title visible");
+            var up=(UIElement)sheet.InputHitTest(point);
+            up.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,120)
+                { RoutedEvent=Mouse.MouseWheelEvent });
+            window.UpdateLayout();
+            Assert(viewport.VerticalOffset==0,"Reverse wheel did not return to first app");
+        }
+        SavePreview(view,view.RenderSize,Path.Combine(output,"OpenApps.png"));
+    }
+#endif
     private static void CheckHomeLabels(MainWindow window, string output)
     {
         var size = new Size(380, 590);
@@ -296,6 +347,11 @@ public static class MobileValidation
                         var filters=Elements(view).Single(x=>x.Name=="ActionFilters");
                         Assert(Elements(filters).OfType<Button>().Count()==5, "Missing action filters after adding a rule");
                         SavePreview(view,mobile,Path.Combine(output,$"{light}-{page}Rules.png"));
+                        if(page=="AppTunnel")
+                        {
+                            CheckAppSheet(window,view,homeOutput);
+                            Log($"App Tunnel missing-rule repair and wheel on label, gap and button passed light={light}");
+                        }
                     }
                     foreach (string name in new[] { "Body","Secondary","Safe","Link","Bad","Caution" })
                         foreach(string surfaceName in new[] { "Canvas","Card","Selected" })

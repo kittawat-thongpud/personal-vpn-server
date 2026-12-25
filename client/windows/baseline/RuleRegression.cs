@@ -29,6 +29,22 @@ internal static class RuleRegression
             Check(policy.Entries.Count==9,"Expected 4 parents, 4 helpers and unrelated Bypass");
             foreach(var parent in policy.Entries.Where(x=>x.IncludeFamily))
                 Check(policy.Entries.Single(x=>x.ParentImage==parent.Value).Action==parent.Action,"Helper action mismatch");
+            var owner=policy.Entries.First(e=>e.Action=="TunnelOnly" && e.IncludeFamily);
+            var child=new TunnelException { Kind="App", Value=Path.Combine(Path.GetDirectoryName(owner.Value)!,"bin","helper.exe"),Action="Bypass" };
+            var absent=policy.Entries.Single(e=>e.Value==missing);
+            var issues=AppRuleReview.Inspect([owner,child,absent],null,CancellationToken.None);
+            Check(issues[absent].Issue!=null && issues[owner].Issue.Contains("helper.exe") &&
+                issues[child].Issue.Contains("main.exe"),"Both sides of a helper conflict and the stale Bypass need repair hints");
+            var conflict=new TunnelPolicy {Mode="Tunnel",Entries=[owner,child]};
+            bool caught=false;
+            try { AppFamilyMatcher.Prepare(conflict,CancellationToken.None); }
+            catch(AppRuleFailure e) { caught=e.Images.Contains(owner.Value) && e.Images.Contains(child.Value); }
+            Check(caught && conflict.Entries.Count==2,"Apply lost the blocking paths or changed rules");
+            child.Action=owner.Action;
+            File.WriteAllText(Path.Combine(work.CreateSubdirectory("no-such-folder").FullName,"missing.exe"),"");
+            var fixedRules=AppRuleReview.Inspect([owner,child,absent],null,CancellationToken.None);
+            Check(fixedRules.Values.All(v=>v.Issue==null),"Repaired rules still shown as invalid");
+            File.Delete(missing);
             foreach(bool include in new[]{false,true})
             {
                 var broken=new TunnelPolicy {Mode="Tunnel",Entries=[new(){Kind="App",Value=missing,

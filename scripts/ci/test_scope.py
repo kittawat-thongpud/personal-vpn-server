@@ -13,7 +13,7 @@ class Admission(unittest.TestCase):
                          {"p1-baseline","p1-release-policy"})
         for phase in range(1,5):
             self.assertEqual(select("push", BRANCH, dev, f"reforge(p{phase}): gate {phase}", []), ROLES)
-        for event,version in [("workflow_dispatch",dev),("push","1.0.0"),("push","1.0.1")]:
+        for event,version in [("workflow_dispatch",dev),("push","1.0.0"),("push","1.0.1"),("push","1.0.2")]:
             self.assertEqual(select(event,BRANCH,version,"",[]),ROLES)
         with self.assertRaises(ValueError):
             select("push","main",dev,"",[])

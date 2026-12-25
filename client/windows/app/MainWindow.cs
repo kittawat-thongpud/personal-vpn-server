@@ -118,7 +118,11 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(button, column); navigation.Children.Add(button);
         }
         Grid.SetRow(navigation, 2); shell.Children.Add(navigation);
-        layoutRoot = new Grid(); layoutRoot.SetResourceReference(BackgroundProperty, "Canvas"); layoutRoot.Children.Add(shell); Content = layoutRoot;
+        layoutRoot = new Grid();
+        layoutRoot.SetResourceReference(BackgroundProperty, "Canvas");
+        layoutRoot.Children.Add(PeregrineBackground());
+        layoutRoot.Children.Add(shell);
+        Content = layoutRoot;
         timer.Tick += (_, _) => Refresh(); timer.Start();
         Closing += (_, args) =>
         {
@@ -187,6 +191,13 @@ public sealed partial class MainWindow : Window
                 }
                 dirty = requestedRevision != settingsRevision;
             }
+        }
+        catch (AppRuleFailure failure) when (requestedRevision==settingsRevision && !request.IsCancellationRequested)
+        {
+            appFilter="All";
+            pendingRuleFailure=failure;
+            Navigate("AppTunnel");
+            throw;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         finally { connectionRequest = null; connectBusy = false; Refresh(); }

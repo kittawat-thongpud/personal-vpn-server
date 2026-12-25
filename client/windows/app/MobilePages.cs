@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Linq;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -207,7 +209,7 @@ public sealed partial class MainWindow
         });
         game.IsEnabled=tun; items.Children.Add(game);
         items.Children.Add(Text("Bypass uses policy_direct. Existing app rules and stronger restrictions take precedence. Reconnect to apply changes.",12,"Secondary"));
-        ShowSheet("Routing presets",WidgetScroll(items));
+        ShowSheet("Routing presets",items);
     }
 
     private Button SettingsRow(string title, string description, string target)
@@ -290,13 +292,39 @@ public sealed partial class MainWindow
         }), 2); return body;
     }
     private string appFilter="All", siteFilter="All";
+    private AppRuleFailure? pendingRuleFailure;
+    private Dictionary<TunnelException,AppRuleReview> appReview=new();
+    private async Task ReviewApps(TunnelException[] rules,ListBox? list,TextBlock hint,Button review,
+        AppRuleFailure? failure,CancellationToken token)
+    {
+        Dictionary<TunnelException,AppRuleReview> result;
+        try
+        {
+            result=previewOnly ? AppRuleReview.Inspect(rules,failure,token) :
+                await Task.Run(()=>AppRuleReview.Inspect(rules,failure,token),token);
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested) { return; }
+        if (token.IsCancellationRequested || page!="AppTunnel" || !settings.Apps.Entries.SequenceEqual(rules)) return;
+        appReview=result;
+        var issues=rules.Where(r=>result[r].Issue!=null).ToArray();
+        list?.Items.Refresh();
+        if(issues.Length==0) return;
+        var first=issues.FirstOrDefault(r=>failure!=null && result[r].Issue==failure.Message) ?? issues[0];
+        hint.Visibility=Visibility.Collapsed;
+        review.Content=(issues.Length==1 ? "1 rule needs attention" : $"{issues.Length} rules need attention")+" · Review";
+        review.ToolTip=result[first].Issue;
+        review.Tag=first;
+        review.Visibility=Visibility.Visible;
+        if(failure!=null) list?.ScrollIntoView(first);
+    }
     private UIElement TunnelEditor(bool apps)
     {
         var policy = apps ? settings.Apps : settings.Sites!; string target = apps ? "AppTunnel" : "SiteTunnel";
         var body = PageRows(Auto, Star, Auto); var header = Stack();
         if (apps && (settings.CaptureMode != "TUN" || !CaptureCapabilities.TunAvailable)) body.IsEnabled = false;
         header.Children.Add(Combo(ModeLabels, ModeName(policy.Mode), label => { policy.Mode = ModeValues[Array.IndexOf(ModeLabels, label)]; Changed(!apps || settings.CaptureMode == "TUN"); Navigate(target); }));
-        header.Children.Add(Text(apps ? "App exceptions take priority over site rules." : "Exceptions override the default. Rules off tunnels all traffic.", 12, "Secondary"));
+        var hint=Text(apps ? "App exceptions take priority over site rules." : "Exceptions override the default. Rules off tunnels all traffic.", 12, "Secondary");
+        header.Children.Add(hint);
         if (apps)
         {
             var pickers = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 2, Name = "AppPickers" };
@@ -338,6 +366,26 @@ public sealed partial class MainWindow
         if (policy.Entries.Count > 0) header.Children.Add(pills);
         bool none=!policy.Entries.Any(e=>filter=="All" || filter==e.Action);
         FrameworkElement list = none ? Text(filter=="All" ? (apps ? "No app exceptions yet." : "No site groups yet.") : "No matching rules", 13, "Secondary") : ExceptionList(policy, apps,filter);
+        if(apps)
+        {
+            var failure=pendingRuleFailure;
+            pendingRuleFailure=null;
+            appReview=new();
+            var review=new Button { Name="ReviewRules",Visibility=Visibility.Collapsed,Foreground=Color("Bad"),
+                FontSize=12,Padding=new Thickness(4,1,4,1),MinHeight=26,Margin=new Thickness(0,2,0,2) };
+            review.Click+=(_,_)=>EditException(policy,true,(TunnelException)review.Tag);
+            header.Children.Insert(2,review);
+            var rules=policy.Entries.ToArray();
+            if(rules.Length!=0)
+            {
+                var stop=new CancellationTokenSource();
+                body.Unloaded+=(_,_)=>stop.Cancel();
+                body.Loaded+=async (_,_)=>{
+                    try { await ReviewApps(rules,list as ListBox,hint,review,failure,stop.Token); }
+                    catch(Exception) { hint.Text="Could not check app rules. Reopen App Tunnel to retry."; }
+                };
+            }
+        }
         if (policy.Mode == "Disabled") { list.ToolTip = "Saved exceptions are ignored while rules are off."; }
         Put(body, Card(list), 1); var footer = Stack(); footer.Children.Add(Text(policy.Mode == "Disabled" ? "Rules off · saved exceptions are ignored" : policy.Entries.Count + (apps ? " app exceptions · not applied to Proxy" : " site groups · explicit Block exceptions first"), 10, "Secondary"));
         footer.Children.Add(apps && settings.CaptureMode != "TUN" ? Action("Save draft", () => { Policy.ValidateTunnel(policy, true); Changed(false); Navigate("Settings"); }) : AsyncAction("Save & apply", ApplyPolicy)); Put(body, footer, 2); return body;
@@ -347,37 +395,56 @@ public sealed partial class MainWindow
         var rows=Stack();
         var loading=Text("Finding open apps…",12);
         rows.Children.Add(loading);
-        ShowSheet("Open apps",WidgetScroll(rows));
+        ShowSheet("Open apps",rows);
+        var opened=sheet;
         try
         {
             var open=await Task.Run(LiveProcessDiscovery.Snapshot);
-            rows.Children.Clear();
+            if (sheet!=opened) return;
             using var own=System.Diagnostics.Process.GetCurrentProcess();
-            foreach(var item in open.Where(p=>p.Session==own.SessionId).DistinctBy(p=>p.Path,StringComparer.OrdinalIgnoreCase)
-                .OrderBy(p=>p.DisplayName,StringComparer.CurrentCultureIgnoreCase))
-            {
-                var prior=policy.Entries.FirstOrDefault(e=>AppFamilyMatcher.Paths.Equals(e.Value,item.Path));
-                var row=new DockPanel{LastChildFill=true,Margin=new Thickness(0,3,0,3)};
-                row.Children.Add(ExecutableIcon(item.Path));
-                var pill=Action(prior?.Action??"Default",()=>EditException(policy,true,prior,item.Path));
-                DockPanel.SetDock(pill,Dock.Right);row.Children.Add(pill);
-                var title=Text(item.DisplayName,13);
-                title.TextWrapping=TextWrapping.NoWrap;
-                title.TextTrimming=TextTrimming.CharacterEllipsis;
-                title.ToolTip=item.Path+"\nInstall root · "+item.Directory;
-                title.VerticalAlignment=VerticalAlignment.Center;
-                row.Children.Add(title);
-                rows.Children.Add(row);
-            }
-            rows.Children.Add(Text("Only apps with a readable executable path are shown.",11,"Secondary"));
+            FillOpenApps(policy,rows,open.Where(p=>p.Session==own.SessionId));
         }
-        catch(Exception) { loading.Text="App discovery is unavailable. Choose a local .exe file instead."; }
+        catch(Exception)
+        {
+            rows.Children.Clear();
+            rows.Children.Add(Text("App discovery is unavailable. Choose a local .exe file instead.",12,"Bad"));
+        }
+    }
+
+    private void FillOpenApps(TunnelPolicy policy,StackPanel rows,System.Collections.Generic.IEnumerable<OpenImage> open)
+    {
+        rows.Children.Clear();
+        var installed=policy.Entries.ToLookup(e=>PackagedImage.Resolve(e.Value),AppFamilyMatcher.Paths);
+        foreach(var item in open.DistinctBy(p=>p.Path,AppFamilyMatcher.Paths)
+            .OrderBy(p=>p.DisplayName,StringComparer.CurrentCultureIgnoreCase))
+        {
+            var prior=installed[item.Path].FirstOrDefault();
+            var row=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(0,3,0,3)};
+            row.Children.Add(ExecutableIcon(item.Path));
+            var pill=Action(prior?.Action??"Default",()=>EditException(policy,true,prior,item.Path));
+            DockPanel.SetDock(pill,Dock.Right);row.Children.Add(pill);
+            var title=Text(item.DisplayName,13);
+            title.TextWrapping=TextWrapping.NoWrap;
+            title.TextTrimming=TextTrimming.CharacterEllipsis;
+            title.ToolTip=item.Path+"\nInstall root · "+item.Directory;
+            title.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(title);
+            rows.Children.Add(row);
+        }
+        rows.Children.Add(Text("Only apps with a readable executable path are shown.",11,"Secondary"));
     }
     private void EditException(TunnelPolicy policy, bool apps, TunnelException? previous,string? fromOpen=null)
     {
         string? selected = fromOpen;
         if (apps && previous == null && selected==null) { var file = new OpenFileDialog { Filter = "Windows app (*.exe)|*.exe", CheckFileExists = true }; if (file.ShowDialog(this) != true) return; selected = file.FileName; }
-        var panel = Stack(); panel.Children.Add(Text(apps ? "App executable" : "Target type", 13));
+        var panel = Stack();
+        if(apps && previous!=null && appReview.TryGetValue(previous,out var check) && check.Issue!=null)
+        {
+            var warning=Text(check.Issue,12,"Bad");
+            warning.Name="RuleIssueDetail";
+            panel.Children.Add(warning);
+        }
+        panel.Children.Add(Text(apps ? "App executable" : "Target type", 13));
         var kind = Combo(apps ? new[] { "App" } : new[] { "Domain", "IP" }, previous?.Kind ?? (apps ? "App" : "Domain"), _ => { }); if (!apps) panel.Children.Add(kind);
         var name = new TextBox { Name="SiteGroupName", Text = previous?.Name ?? "", MaxLength = 80 };
         if (!apps) { panel.Children.Add(Text("Group name (optional)", 13)); panel.Children.Add(name); panel.Children.Add(Text("Targets", 13)); }
@@ -414,6 +481,18 @@ public sealed partial class MainWindow
             catch (InvalidOperationException e) { error.Text = e.Message; }
         })); ShowSheet(previous == null ? "Add exception" : "Edit exception", panel);
     }
+#if PEREGRINE_LAB
+    internal FrameworkElement OpenAppsForTest()
+    {
+        if(!previewOnly) throw new InvalidOperationException("Preview only");
+        var rows=Stack();
+        ShowSheet("Open apps",rows);
+        FillOpenApps(settings.Apps,rows,Enumerable.Range(1,48).Select(i=>
+            new OpenImage(new ProcessBirth(i,i),0, $@"C:\Preview\App{i:00}.exe",$"App {i:00}",0)));
+        layoutRoot.UpdateLayout();
+        return sheet!;
+    }
+#endif
     internal FrameworkElement LayoutForTest(string target, Size size)
     {
         if (IsVisible) { Width = size.Width; Height = size.Height; }
