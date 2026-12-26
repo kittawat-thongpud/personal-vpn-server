@@ -1,0 +1,18 @@
+"""Reuse the exact Phase 1 build overlay and compile only CI companions."""
+import runpy
+import shutil
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+scope = runpy.run_path(str(here.parent / "android_bypass/stage.py"))
+client = scope["client"]
+shutil.copy2(here / "CompatibilityTest.kt", scope["spec"])
+shutil.copy2(here / "CompatProbe.kt", client / "probe/src/main/java/dev/personalvpn/probe/ProbeActivity.kt")
+for name in ["probe", "probeSolo"]:
+    path = client / name / "src/main/AndroidManifest.xml"
+    content = path.read_text()
+    assert content.count("</application>") == 1
+    path.write_text(content.replace("</application>",
+        '<activity android:name="dev.personalvpn.probe.MiniActivity" android:process=":mini" android:exported="true"/></application>'))
+script = client / "debug.sh"
+script.write_text(script.read_text().rstrip() + " :probeAlias:assembleDebug\n")

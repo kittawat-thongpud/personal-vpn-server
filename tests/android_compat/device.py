@@ -1,0 +1,47 @@
+"""Extend the known Phase 1 boot and calibration on disposable GitHub workers."""
+import os
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+template = (here.parent / "android_bypass/device.sh").read_text()
+
+
+def replace(needle, value):
+    global template
+    assert template.count(needle) == 1, needle
+    template = template.replace(needle, value)
+
+
+replace('harness=$(cd "$(dirname "$0")" && pwd)', 'harness="$PWD/tests/android_compat"')
+replace('sudo ip address add 198.18.0.1/32 dev lo', '''for n in 1 2 3 4; do sudo ip address add 198.18.0.$n/32 dev lo; done
+for n in 1 2; do sudo ip -6 address add 2001:db8:ab::$n/128 dev lo; done
+sudo ip6tables -A OUTPUT -m owner --uid-owner nobody ! -o lo -j REJECT
+echo open > "$lab/ap"
+echo home > "$lab/epoch"
+python3 "$harness/portal.py" "$lab/ap" > "$proof/ap.txt" &
+ap_pid=$!''')
+replace('  sudo pkill', '  if [[ -n "$' + '{ap_pid:-}" ]]; then kill "$ap_pid"; fi\n  sudo pkill')
+replace(r'''        sudo iptables -t nat -A OUTPUT -p "$proto" -d 198.18.0.1 --dport "$source" \
+          -m owner --uid-owner "$owner" -j DNAT --to-destination "198.18.0.1:$((target+offset))"''',
+        r'''        for n in 1 2 3 4; do
+          sudo iptables -t nat -A OUTPUT -p "$proto" -d 198.18.0.$n --dport "$source" \
+            -m owner --uid-owner "$owner" -j DNAT --to-destination "198.18.0.$n:$((target+offset))"
+        done
+        for n in 1 2; do
+          sudo ip6tables -t nat -A OUTPUT -p "$proto" -d 2001:db8:ab::$n --dport "$source" \
+            -m owner --uid-owner "$owner" -j DNAT --to-destination "[2001:db8:ab::$n]:$((target+offset))"
+        done''')
+replace("DNS:*.shop.ab.test", "DNS:*.shop.ab.test,IP:198.18.0.2,IP:2001:db8:ab::1,IP:2001:db8:ab::2")
+replace('$harness/server.py', '$harness/compat_server.py')
+replace('adb shell svc wifi enable', '''adb reverse tcp:19191 tcp:18181
+adb shell settings put global mobile_data_always_on 1
+adb shell settings put global captive_portal_mode 1
+adb shell settings put global captive_portal_http_url http://10.0.2.2:18181/check
+adb shell settings put global captive_portal_https_url https://10.0.2.2:18182/check
+adb shell settings put global captive_portal_fallback_url http://10.0.2.2:18181/check
+adb shell svc wifi enable''')
+replace('adb shell appops set', '''adb install -r "$client/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk"
+adb shell appops set''')
+replace('-e class dev.personalvpn.client.BypassTest','-e suite "$SUITE" -e class dev.personalvpn.client.CompatibilityTest')
+replace('timeout 780 ', 'timeout 1000 ')
+(Path(os.environ["RUNNER_TEMP"]) / "device.sh").write_text(template)

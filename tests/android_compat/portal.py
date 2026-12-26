@@ -12,7 +12,13 @@ class AccessPoint(BaseHTTPRequestHandler):
 
     def do_GET(self):
         mode = state.read_text().strip()
-        if self.path.startswith("/login"):
+        if self.path in ("/set/portal", "/set/open", "/set/unvalidated"):
+            state.write_text(self.path.split("/")[-1])
+            status = 204
+        elif self.path in ("/epoch/home", "/epoch/away"):
+            state.with_name("epoch").write_text(self.path.split("/")[-1])
+            status = 204
+        elif self.path.startswith("/login"):
             status = 200
         elif self.path.startswith("/grant"):
             state.write_text("open")
