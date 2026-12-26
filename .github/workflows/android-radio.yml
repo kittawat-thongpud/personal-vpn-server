@@ -1,0 +1,22 @@
+name: Android 14 network fixture calibration
+on:
+  push:
+    branches: [bench/android-bypass-103]
+    paths: ['.github/workflows/android-radio.yml', 'tests/android_compat/calibrate.sh']
+permissions:
+  contents: read
+jobs:
+  radios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Calibrate emulator connectivity signals
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tests/android_compat/calibrate.sh
