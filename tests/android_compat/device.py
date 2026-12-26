@@ -52,4 +52,23 @@ replace('adb shell appops set', '''adb install -r "$client/probeAlias/build/outp
 adb shell appops set''')
 replace('-e class dev.personalvpn.client.BypassTest','-e suite "$SUITE" -e class dev.personalvpn.client.CompatibilityTest')
 replace('timeout 780 ', 'timeout 1000 ')
+replace('source "$lab/boot.sh"', '''source "$lab/boot.sh"
+if [[ "$SUITE" == dual ]]; then
+    # Only this disposable Android emulator. Model a Wi-Fi-only private login
+    # while the public control, mock DNS and tunnel work on both networks.
+    adb root
+    adb wait-for-device
+    test "$(adb shell id -u)" = 0
+    adb shell ip link show wlan0
+fi''')
+replace('adb shell pm grant', '''if [[ "$SUITE" == dual ]]; then
+    vpnuid=$(adb shell pm list packages -U dev.personalvpn.client | sed -n 's/^package:dev.personalvpn.client uid://p')
+    [[ "$vpnuid" =~ ^[0-9]+$ ]]
+    adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 10.203.40.5 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
+fi
+adb shell pm grant''')
+replace('  timeout 8 "$adb_binary" emu kill', '''  if [[ "$SUITE" == dual ]]; then
+    adb shell iptables -nvxL OUTPUT | grep 10.203.40.5 > "$proof/wifi-only.txt"
+  fi
+  timeout 8 "$adb_binary" emu kill''')
 (Path(os.environ["RUNNER_TEMP"]) / "device.sh").write_text(template)

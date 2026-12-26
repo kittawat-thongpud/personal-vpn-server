@@ -86,9 +86,12 @@ open class ProbeActivity : Activity() {
                     String(packet.data,0,packet.length)
                 }
             }
-            if(intent.getStringExtra("suite")=="iplogin") {
+            if(intent.getStringExtra("suite") in listOf("iplogin","dual")) {
                 row.put("privateIp",login("10.203.40.5",80,id+"-private"))
                 row.put("publicIp",login("198.51.100.6",80,id+"-public"))
+                if(intent.getStringExtra("suite")=="dual") {
+                    row.put("outside",fetch("198.18.0.5",id+"-outside"))
+                }
             } else if(id.contains("-portal-")) {
                 row.put("login",login())
             } else {

@@ -37,7 +37,7 @@ class CompatibilityTest {
         return ok()
     }
     private fun requireState(label:String,seconds:Int=35,ok:()->Boolean) {
-        check(waitFor(seconds,ok)) { label+" "+network()+" "+current.status+" "+
+        check(waitFor(seconds,ok)) { label+" "+network()+" "+current.status+" "+sh("cmd wifi status").take(125)+" "+
             Repository.logs.value.takeLast(10).joinToString{ it.code+ if(it.code in
                 setOf("network.changed","network.selection","health.target_failed","backend.retry"))
                 " "+it.detail.take(160) else "" } }
@@ -176,7 +176,13 @@ class CompatibilityTest {
         sh("svc wifi disable")
         requireState("wifi down"){wifi==null}
         control("set/"+ap)
+        // onLost precedes completion of radio shutdown on this emulator.
+        Thread.sleep(3500)
         sh("svc wifi enable")
+        if (!waitFor(16){wifi!=null}) {
+            sh("svc wifi enable")
+            sh("cmd wifi connect-network AndroidWifi open")
+        }
         requireState("new wifi",50){wifi!=null && cell==null && (if(ap=="portal") portal else !portal)}
         Thread.sleep(3800)
         check(wifi!=null && cell==null && !valid && portal==(ap=="portal"))
@@ -201,6 +207,8 @@ class CompatibilityTest {
         requireState("both after wifi",45){wifi!=null && cell!=null && current.status=="Connected"}
         Thread.sleep(1600)
         probe("bothback",warm="move")
+        Thread.sleep(7000)
+        probe("settled",warm="move")
         val back=SystemClock.elapsedRealtime()
         sh("svc data disable")
         requireState("wifi recovery",65){wifi!=null && cell==null && current.status=="Connected" &&
@@ -209,6 +217,41 @@ class CompatibilityTest {
         probe("back",warm="move")
         probe("back-guard",shared)
         disconnect()
+    }
+    private fun dual() {
+        cycle("unvalidated")
+        sh("svc data enable")
+        requireState("control radios",50){wifi!=null && cell!=null}
+        fun reference(net:Network,label:String):String {
+            return try {
+                net.socketFactory.createSocket().use { s ->
+                    s.soTimeout=2400
+                    s.connect(java.net.InetSocketAddress("10.203.40.5",80),2400)
+                    s.getOutputStream().write(("GET /"+proto+"-cal-"+label+" HTTP/1.0\r\n\r\n").toByteArray())
+                    s.getInputStream().bufferedReader().readLine().orEmpty()
+                }
+            } catch(e:Exception) { e.javaClass.simpleName }
+        }
+        check("200" in reference(checkNotNull(wifi),"wifi"))
+        check("200" !in reference(checkNotNull(cell),"mobile"))
+        for (scenario in listOf("numeric","default")) {
+            sh("svc data enable")
+            requireState("cell start",50){cell!=null}
+            sh("svc wifi disable")
+            requireState("cell alone",45){wifi==null && cell!=null}
+            apply(scenario,hard)
+            probe(scenario+"-cell")
+            sh("svc wifi enable")
+            requireState("second path",45){wifi!=null && cell!=null && current.status=="Connected"}
+            Thread.sleep(4800)
+            probe(scenario+"-both")
+            probe(scenario+"-guard",shared)
+            sh("svc data disable")
+            requireState("Wi-Fi alone",65){wifi!=null && cell==null && current.status=="Connected" &&
+                Repository.logs.value.lastOrNull{it.code=="network.changed"}?.detail?.contains("transport=wifi;")==true}
+            probe(scenario+"-wifi")
+            disconnect()
+        }
     }
     private fun iplogin() {
         for (state in listOf("unvalidated","portal")) {
@@ -246,6 +289,7 @@ class CompatibilityTest {
             .put("sameLink",wifi==n).put("resumed",resumed))
         if(!resumed){
             sh("svc wifi disable");requireState("after grant wifi down"){wifi==null}
+            Thread.sleep(3500)
             sh("svc wifi enable")
             requireState("after grant reconnect",65){wifi!=null && !portal && current.status=="Connected"}
         }
@@ -272,6 +316,7 @@ class CompatibilityTest {
                     "mobility" -> mobility()
                     "portal" -> captive()
                     "iplogin" -> iplogin()
+                    "dual" -> dual()
                     else -> error("Unrecognized suite")
                 }
             }

@@ -15,9 +15,11 @@ cases = {
                  "fallbackguarded","site-start","site-ordinary","site-guard","site-restored","v6-policy",
                  "v6-guard","v6-exclude","exclude-guard","shared-parent","shared-mini","conflict-mini","released"]
                 + ([] if legacy else ["site-locked"]),
-    "mobility": ["wifi","both","cell-event","cell","bothback","wifi-event","back","back-guard"],
+    "mobility": ["wifi","both","cell-event","cell","bothback","settled","wifi-event","back","back-guard"],
     "iplogin": [state+"-"+label for state in ("unvalidated","portal")
                 for label in ("off","normal","site","lockedsite","guard","app","released")],
+    "dual": [mode+"-"+condition for mode in ("numeric","default")
+             for condition in ("cell","both","guard","wifi")],
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -61,6 +63,34 @@ for proto in ("hy","re"):
         mini=case.endswith("mini") or case=="v6-exclude"
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
         record.update(captured=item["captured"],uid=item["uid"],packages=item["members"],process=item["process"])
+        if suite=="dual":
+            scenario,label=case.split("-")
+            require(sides("login",proto+"-cal-wifi")=={"physical"} and not sides("login",proto+"-cal-mobile"),
+                    "Wi-Fi-only calibration")
+            require(item["captured"] and item["status"]=="Connected","capture or state")
+            require((net["wlan"]!="null")==(label!="cell") and
+                    (net["mobile"]!="null")==(label!="wifi"),"radio count")
+            require(not net["portal"],"unexpected portal")
+            ordinary="tunnel" if label=="guard" or scenario=="numeric" else "physical"
+            record["outside"]=item["outside"]
+            require(sides("edge",key+"-outside")=={ordinary} and
+                    item["outside"]==f"200,{ordinary},tunnel,{key}-outside","ordinary HTTPS "+item["outside"])
+            for kind in ("private","public"):
+                nonce=key+"-"+kind
+                status=item[kind+"Ip"]
+                actual=sides("login",nonce)
+                record[kind]=status
+                record[kind+"Path"]="+".join(actual) or "no receipt"
+                if label=="guard":
+                    require(actual=={"tunnel"} and "403" in status,"guard "+status)
+                elif kind=="public" or label=="wifi":
+                    require(actual=={"physical"} and "200" in status,"direct "+status)
+                elif label=="cell":
+                    require(not actual and "200" not in status,"negative control "+status)
+                else:
+                    require((not actual and "200" not in status) or
+                            (actual=={"physical"} and "200" in status),"ambiguous transport "+status)
+            continue
         if suite=="iplogin":
             state,label=case.split("-")
             off=label in ("off","released")
@@ -101,7 +131,7 @@ for proto in ("hy","re"):
         if case.startswith("shared-") or case=="conflict-mini":
             require(item["members"]==2,"shared UID setup")
         if suite=="mobility":
-            if case in ("both","bothback"):
+            if case in ("both","bothback","settled"):
                 require(net["wlan"]!="null" and net["mobile"]!="null","two radios required")
             if case=="wifi":
                 require(not net["validated"] and not net["portal"] and net["mobile"]=="null","unvalidated Wi-Fi")
