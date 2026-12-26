@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import random
+import secrets
 import signal
 import socket
 import subprocess
@@ -27,7 +28,8 @@ def prepare(request, mode):
     s = policy.validate(request.get("settings", {}))
     policy.check_mode(s, mode, files=True)
     n = policy.locks(s)
-    return dict(config=render(request, mode, s), locks=n, guarded=bool(n or s["kill_switch"]),
+    return dict(config=render(request, mode, s), session_id=secrets.token_hex(16),
+                locks=n, guarded=bool(n or s["kill_switch"]),
                 auto=s["auto_recover"], lan=s["lan"], mesh=s["mesh"],
                 split=not (s["dns_shield"] or s["kill_switch"] or
                            any(r["action"] != "Bypass" for r in policy.active(s, "app"))),
@@ -308,7 +310,8 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
         event = dict(time=int(time.time()), phase=phase, cause=cause, attempt=fails)
         events.append(event)
         del events[:-32]
-        payload = dict(**event, exit_ip=verified, retry_at=int(time.time()+delay) if delay else 0,
+        payload = dict(**event, session_id=session["session_id"], exit_ip=verified,
+                       retry_at=int(time.time()+delay) if delay else 0,
                        ports={} if tun else {x["type"]: x["listen_port"] for x in config["inbounds"]},
                        locks=session["locks"], protected=session["guarded"], exclusions=excluded,
                        bypass_mode="os_excluded" if excluded else "policy_direct", events=events)

@@ -414,6 +414,7 @@ class Home(Gtk.Window, Panels):
         self.diagnose.set_visible(problem)
         self.apply.set_visible(bool(self.running.get("pending")))
         self.actions.set_sensitive(not self.busy)
+        self.update_tray()
 
     def toggle(self, *_):
         if self.label.get_text() == "Cancel":

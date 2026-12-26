@@ -24,6 +24,9 @@ def wait_for(check):
                         tuple(win.get_preferred_width()),tuple(win.graph.get_preferred_width())))
 
 wait_for(lambda: not win.polling)
+assert win.tray_entries["Profiles"].get_submenu().get_children()
+assert win.tray_entries["Protocol"].get_submenu().get_children()
+assert win.tray_entries["Capture mode"].get_submenu().get_children()
 win.settings_tab.clicked()
 assert win.page == "Settings"
 win.open_page("VPN configure")
@@ -56,6 +59,9 @@ win.modes.set_active_id("proxy")
 win.power.clicked()
 wait_for(lambda: win.state.get_text()=="Connected" and not win.busy)
 assert win.label.get_text()=="Disconnect"
+assert win.tray_entries["Connect"].get_label()=="Disconnect"
+assert win.tray_entries["Copy exit IP"].get_sensitive()
+assert not win.tray_entries["Profiles"].get_sensitive()
 win.pause.clicked()
 wait_for(lambda: win.state.get_text()=="Paused" and not win.busy)
 assert win.retry.get_visible()
@@ -65,7 +71,7 @@ win.open_page("Inspector")
 assert "policy_direct" in win.summary.get_text() and "Paused" in win.old_log
 win.open_page("Home")
 assert '"protocol": "reality"' in subprocess.check_output(["personal-vpn","status","--json"],text=True)
-from gi.repository import Gdk
+from gi.repository import GdkX11
 for width,height in ((360,640),(460,760)):
     print("Checking GTK layout",width,height)
     win.resize(width,height)
@@ -74,8 +80,13 @@ for width,height in ((360,640),(460,760)):
     Gtk.main()
     assert win.power.get_allocated_width() >= 180
     assert win.label.get_allocated_width() >= win.label.get_layout().get_pixel_size()[0]
-    shot=Gdk.pixbuf_get_from_window(win.get_window(),0,0,width,height)
-    shot.savev(str(Path.home()/("ubuntu-"+str(width)+".png")),"png",[],[])
+    # X11 capture avoids Jammy's cairo assertion in Gdk.pixbuf_get_from_window.
+    # Verify the actual screenshot size independently of the GTK dimensions.
+    xid = GdkX11.X11Window.get_xid(win.get_window())
+    path = str(Path.home()/("ubuntu-"+str(width)+".png"))
+    subprocess.run(["import", "-silent", "-window", str(xid), path], check=True, timeout=8)
+    size = subprocess.check_output(["identify", "-format", "%wx%h", path], text=True)
+    assert size == f"{width}x{height}", size
 print("GTK connected using CLI profile, cancelling through the same service")
 win.power.clicked()
 wait_for(lambda: win.state.get_text()=="Disconnected" and not win.busy)

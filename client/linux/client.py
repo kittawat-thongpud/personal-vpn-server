@@ -24,7 +24,8 @@ def proxy_info(info):
 def private(folder):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not folder.is_symlink() and folder.stat().st_uid == os.getuid(), "Invalid profile directory.")
-    folder.chmod(0o700)
+    if folder.stat().st_mode & 0o777 != 0o700:
+        folder.chmod(0o700)
     return folder
 
 
@@ -88,10 +89,6 @@ def session_path():
     return Path(runtime) / "personal-vpn" / "session.json"
 
 
-def invocation(mode):
-    return ctl(mode, "show", "--property=InvocationID", "--value").stdout.strip()
-
-
 def settings_path():
     return private(profile_path("default").parent.parent) / "settings.json"
 
@@ -103,12 +100,17 @@ def settings():
 
 def status():
     from operations import digest
-    result = {}
-    for mode, unit in dict(UNITS, guard=GUARD).items():
-        r = subprocess.run(["/usr/bin/systemctl", *(["--user"] if mode == "proxy" else []),
-                            "show", "--property=ActiveState,StatusText", unit],
+    result, records = {}, {}
+    for user, units in ((["--user"], [UNITS["proxy"]]), ([], [UNITS["tun"], GUARD])):
+        r = subprocess.run(["/usr/bin/systemctl", *user, "show",
+                            "--property=Id,ActiveState,StatusText,IPIngressBytes,IPEgressBytes", *units],
                            timeout=6, capture_output=True, text=True)
-        fields = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
+        for block in r.stdout.strip().split("\n\n"):
+            fields = dict(x.split("=", 1) for x in block.splitlines() if "=" in x)
+            if "Id" in fields:
+                records[fields["Id"]] = fields
+    for mode, unit in dict(UNITS, guard=GUARD).items():
+        fields = records.get(unit, {})
         result[mode] = fields.get("ActiveState", "unavailable")
         if result[mode] in LIVE and fields.get("StatusText") and mode != "guard":
             try:
@@ -123,7 +125,7 @@ def status():
             info = json.loads(session_path().read_bytes())
             mode = info["mode"]
             if (mode in UNITS and result[mode] == "active" and info["id"]
-                    and info["id"] == invocation(mode) and info["protocol"] in PROTOCOLS
+                    and info["id"] == result.get("session_id") and info["protocol"] in PROTOCOLS
                     and isinstance(info["profile"], str)):
                 result.update(profile=info["profile"], protocol=info["protocol"], mode=mode)
                 result["pending"] = digest(settings()) != info.get("policy")
@@ -136,8 +138,7 @@ def status():
         except (OSError, ValueError):
             pass
     elif result["proxy"] in LIVE:
-        fields = dict(x.split("=", 1) for x in ctl("proxy", "show", "-p",
-                      "IPIngressBytes,IPEgressBytes").stdout.splitlines() if "=" in x)
+        fields = records[UNITS["proxy"]]
         if all(fields.get(k, "").isdigit() and int(fields[k]) < 2**63 for k in ("IPIngressBytes", "IPEgressBytes")):
             result.update(sent=int(fields["IPEgressBytes"]), received=int(fields["IPIngressBytes"]))
     return result
@@ -186,7 +187,7 @@ def connect(name, mode, protocol=None):
         now = status()
         require(now[mode] == "active", "Connection stopped before verification.")
         try:
-            save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=invocation(mode),
+            save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=now.get("session_id"),
                                       policy=digest(prefs)))
         except (OSError, subprocess.SubprocessError):
             pass  # The live unit remains authoritative.

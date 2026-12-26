@@ -8,7 +8,7 @@ test "$(dpkg --print-architecture)" = amd64
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get -o Acquire::Retries=3 update -qq
 (cd dist && sha256sum -c SHA256SUMS.txt)
-sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 python3-gi-cairo xvfb xauth dbus-x11 desktop-file-utils gsettings-desktop-schemas gir1.2-ayatanaappindicator3-0.1
+sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 python3-gi-cairo xvfb xauth dbus-x11 desktop-file-utils gsettings-desktop-schemas gir1.2-ayatanaappindicator3-0.1 imagemagick
 desktop-file-validate /usr/share/applications/personal-vpn.desktop
 sudo systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
 /usr/bin/python3 -B -m unittest discover -s client/linux/tests -v

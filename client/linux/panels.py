@@ -345,6 +345,8 @@ class Panels:
             return
         self.indicator = App.Indicator.new("personal-vpn", "personal-vpn", App.IndicatorCategory.APPLICATION_STATUS)
         menu = Gtk.Menu()
+        self.tray_entries = {}
+        self.menu_items = None
         def show(page):
             self.open_page(page)
             self.present()
@@ -357,14 +359,20 @@ class Panels:
                 else:
                     self.destroy()
             async_call(client.disconnect, done)
-        for label, fn in (("Show Personal VPN", lambda: show("Home")), ("Hide", self.hide),
-                          ("Connect / disconnect", lambda: self.power.clicked()),
+        for label, fn in (("Personal VPN", None), ("Show Personal VPN", lambda: show("Home")), ("Hide", self.hide),
+                          ("Connect", lambda: self.power.clicked()),
+                          ("Profiles", None), ("Protocol", None), ("Capture mode", None),
                           ("Pause", lambda: self.task(lambda: ops.control("pause"))),
                           ("Retry now", lambda: self.task(lambda: ops.control("retry"))),
+                          ("Apply changes", self.apply_changes),
                           ("Settings", lambda: show("Settings")), ("Inspector", lambda: show("Inspector")),
+                          ("Export logs", lambda: self.transfer("logs")),
+                          ("Clear logs", lambda: self.perform(lambda: ops.logs(clear=True))),
                           ("Copy exit IP", lambda: self.copy_ip()), ("Disconnect & exit", quit_session)):
             item = Gtk.MenuItem(label=label)
-            item.connect("activate", lambda _, f=fn: f())
+            self.tray_entries[label] = item
+            if fn:
+                item.connect("activate", lambda _, f=fn: f())
             menu.add(item)
         menu.show_all()
         self.has_tray = False
@@ -372,6 +380,32 @@ class Panels:
         self.indicator.set_menu(menu)
         self.indicator.set_status(App.IndicatorStatus.ACTIVE)
         self.connect("delete-event", lambda *_: self.has_tray and self.hide_on_delete())
+
+    def update_tray(self):
+        if not hasattr(self, "tray_entries"):
+            return
+        t = self.tray_entries
+        t["Personal VPN"].set_label("Personal VPN · " + self.state.get_text())
+        t["Personal VPN"].set_sensitive(False)
+        t["Connect"].set_label(self.label.get_text())
+        t["Connect"].set_sensitive(self.power.get_sensitive())
+        t["Pause"].set_sensitive(self.pause.get_visible() and not self.busy)
+        t["Retry now"].set_sensitive(bool(self.live) and not self.busy)
+        t["Apply changes"].set_sensitive(self.apply.get_visible() and not self.busy)
+        t["Copy exit IP"].set_sensitive(bool(self.running.get("exit_ip")))
+        options = (("Profiles", self.profiles), ("Protocol", self.protocols), ("Capture mode", self.modes))
+        signature = tuple((w.get_active_id(), tuple(r[0] for r in w.get_model())) for _, w in options)
+        for title, picker in options:
+            t[title].set_sensitive(picker.get_sensitive())
+            if signature != self.menu_items:
+                sub = Gtk.Menu()
+                for i, row in enumerate(picker.get_model()):
+                    choice = Gtk.MenuItem(label=("✓  " if i == picker.get_active() else "") + row[0])
+                    choice.connect("activate", lambda _, w=picker, n=i: w.set_active(n))
+                    sub.add(choice)
+                sub.show_all()
+                t[title].set_submenu(sub)
+        self.menu_items = signature
 
     def copy_ip(self):
         address = self.running.get("exit_ip")

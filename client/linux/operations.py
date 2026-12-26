@@ -9,7 +9,7 @@ import time
 
 import client
 import policy
-from profiles import HTTP, SOCKS, Problem, require, validate
+from profiles import require, validate
 
 
 def digest(s):
