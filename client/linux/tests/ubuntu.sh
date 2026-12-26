@@ -108,7 +108,7 @@ for protocol in reality hysteria2; do
     personal-vpn status --json | grep -F '"tun": "active"'
     client ip -4 route get 1.1.1.1 | grep pvntun0
     client ip -6 route get 2606:4700:4700::1111 | grep pvntun0
-    client ip -4 route get 198.19.9.2 mark 17891 | grep pvn-c
+    client ip -4 route get 198.19.9.2 mark 17893 | grep pvn-c
     client ip -4 route get 198.19.9.2 | grep pvntun0
     sample client curl
     sudo "$lib/pvn-tun" stop
@@ -140,6 +140,7 @@ systemctl --user is-failed personal-vpn-proxy
 systemctl --user reset-failed personal-vpn-proxy
 personal-vpn remove invalid
 echo "PASS invalid certificate rejected"
+source client/linux/tests/protected.sh
 xvfb-run -a /usr/bin/python3 client/linux/tests/gui.py
 personal-vpn remove ci
 test -z "$(personal-vpn list)"

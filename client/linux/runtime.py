@@ -103,7 +103,7 @@ def ip(*args, check=True):
 def rule(family, action, marked=False):
     # Local, unmarked application traffic cannot borrow the server exception.
     return [family, "rule", action, "pref", "17889" if marked else TABLE, "iif", "lo",
-            *(["fwmark", "17888/0xfffffff8", "lookup", "main"] if marked else ["lookup", TABLE])]
+            *(["fwmark", f"{policy.DIRECT}/0xfffffffe", "lookup", "main"] if marked else ["lookup", TABLE])]
 
 
 def free_table():
