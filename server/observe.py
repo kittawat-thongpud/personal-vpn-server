@@ -81,11 +81,13 @@ def tcp_parse(output):
     for line in output.splitlines():
         key=identity(line)
         rtt=re.search(r'\brtt:([\d.]+)/',line)
-        gaps=re.findall(r'\blast(?:snd|rcv):(\d+)',line)
-        if not key or not rtt or len(gaps)!=2:
+        # iproute2 ss omits each zero-valued last-data timer. Require
+        # actual TCP_INFO counters before interpreting a missing timer as 0.
+        gaps=[counter(line,r'\blast'+side+r':(\d+)') for side in ('snd','rcv')]
+        if not key or not rtt or not re.search(r'\bsegs_out:\d+',line):
             skipped+=1
             continue
-        data[key]=(float(rtt[1]),min(map(int,gaps)),counter(line,r'\bretrans:\d+/(\d+)'),
+        data[key]=(float(rtt[1]),min(gaps),counter(line,r'\bretrans:\d+/(\d+)'),
                    counter(line,r'\bsegs_out:(\d+)'))
     return data,skipped
 

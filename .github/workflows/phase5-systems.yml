@@ -1,4 +1,4 @@
-name: Phase 5 server activity and client recovery comparisons
+name: Phase 5 activity, health and process-aware recovery
 on:
   push:
     branches: [bench/phase5-103]
@@ -15,6 +15,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Verify zero-age activity, socket lifetime and health classifications
+        run: python3 tests/test_phase5_observe.py
       - name: Prepare digest-pinned cores outside the lab
         run: |
           python3 -m venv "$RUNNER_TEMP/bench"
