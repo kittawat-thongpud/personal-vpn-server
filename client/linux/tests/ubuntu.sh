@@ -10,7 +10,7 @@ sudo apt-get -o Acquire::Retries=3 update -qq
 (cd dist && sha256sum -c SHA256SUMS.txt)
 sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 xvfb xauth dbus-x11 desktop-file-utils
 desktop-file-validate /usr/share/applications/personal-vpn.desktop
-systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
+sudo systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
 /usr/bin/python3 -B -m unittest discover -s client/linux/tests -v
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 sudo loginctl enable-linger "$(whoami)"
@@ -32,6 +32,7 @@ cleanup() {
     sudo ip netns pids pvn-server | xargs -r sudo kill
     sudo ip netns delete pvn-client
     sudo ip netns delete pvn-server
+    sudo ip route del unreachable 198.18.0.1/32
 }
 trap cleanup EXIT
 trap 'sudo journalctl -u personal-vpn-tun.service --no-pager -n 15; journalctl --user -u personal-vpn-proxy.service --no-pager -n 15' ERR
@@ -51,6 +52,8 @@ server ip link set pvn-d up
 client ip route add default via 198.19.9.2
 # Only the test servers can see the private TLS target. No forwarding or real VPS.
 server sysctl -q -w net.ipv4.ip_forward=0
+sudo ip route add unreachable 198.18.0.1/32
+client ip route add unreachable 198.18.0.1/32
 sudo ip netns exec pvn-server runuser -u "$(whoami)" -- "$PWD/build/linux/fixture" "$proof/fixture.json" "$PWD/build/linux/xray" >"$RUNNER_TEMP/gateway.log" 2>&1 &
 for t in {1..60}; do [[ -s "$proof/fixture.json" ]] && break; sleep .2; done
 test -s "$proof/fixture.json"
@@ -75,7 +78,7 @@ systemctl --user daemon-reload
 personal-vpn import ci "$proof/proxy.txt"
 personal-vpn list | grep -F 'ci reality, hysteria2'
 sample() {
-    "$@" -q --silent --show-error --fail --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+    "$@" -q --silent --show-error --fail --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
 }
 clean_link() {
     for fam in -4 -6; do
@@ -88,8 +91,8 @@ clean_link() {
 for protocol in reality hysteria2; do
     personal-vpn connect ci --protocol "$protocol" --mode proxy
     personal-vpn status --json | grep -F '"proxy": "active"'
-    curl -q --proxy http://127.0.0.1:17890 --noproxy "" -fsS --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
-    curl -q --proxy socks5h://127.0.0.1:17891 --noproxy "" -fsS --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+    curl -q --proxy http://127.0.0.1:17890 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+    curl -q --proxy socks5h://127.0.0.1:17891 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
     personal-vpn disconnect
     echo "PASS $protocol loopback HTTP and SOCKS5"
     sudo "$lib/pvn-tun" start < "$proof/tun-$protocol"

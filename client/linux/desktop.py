@@ -4,6 +4,7 @@ from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 import client
 from profiles import Problem, PROTOCOLS
@@ -31,6 +32,8 @@ window.pvn { background: #0d1729; color: #f5f8ff; }
 def line(title, style="", align=.5):
     label = Gtk.Label(label=title, xalign=align, wrap=True)
     label.set_max_width_chars(42)
+    if align == .5:
+        label.set_justify(Gtk.Justification.CENTER)
     if style:
         label.get_style_context().add_class(style)
     return label
@@ -60,7 +63,7 @@ class Home(Gtk.Window):
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add(scroll)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=22)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, margin=18)
         scroll.add(body)
         body.add(line("Home", "heading"))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -106,8 +109,10 @@ class Home(Gtk.Window):
         self.power.connect("clicked", self.toggle)
         body.pack_start(self.power, True, True, 8)
         self.note = line("", "warning")
+        self.note.set_no_show_all(True)
+        self.note.connect("notify::label", lambda label, *_: label.set_visible(bool(label.get_text())))
         body.add(self.note)
-        body.add(line("Closing this window keeps the service running.\nUse Disconnect to stop it.", "caption"))
+        body.add(line("Closing this window keeps the VPN running.\nUse Disconnect to stop it.", "caption"))
         self.live = None
         self.running = {}
         self.busy = self.polling = False
@@ -210,7 +215,7 @@ class Home(Gtk.Window):
         for key, on in (("live", connected), ("pending", starting)):
             (style.add_class if on else style.remove_class)(key)
         self.hint.set_text(("TUN · System-wide routing" if connected else "TUN changes routes for this computer.")
-                           if mode == "tun" else client.PROXY_INFO if connected
+                           if mode == "tun" else client.PROXY_INFO.replace("   ·   ", "\n") if connected
                            else "Local proxy · Configure each app to use the proxy.")
 
     def toggle(self, *_):

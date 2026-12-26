@@ -108,6 +108,8 @@ def probe(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
            "--connect-timeout", "5", "--max-filesize", "16384", *path, *extra, url]
     for _ in range(3):
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            print(f"HTTPS check via {mode} failed (curl {result.returncode}).", file=sys.stderr)
         if result.returncode == 0:
             lines = result.stdout.decode("ascii", "replace").strip().splitlines()
             for value in lines:

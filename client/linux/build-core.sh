@@ -18,7 +18,10 @@ go build "${flags[@]}" -o "$out/sing-box" ./cmd/sing-box
 cp LICENSE "$out/LICENSE-sing-box"
 echo "$revision" > "$out/CORE-SOURCE"
 mkdir -p cmd/pvn-fixture
-cp "$repo/client/android/test-fixture/main.go" cmd/pvn-fixture/
+# Issue the synthetic origin certificate for the actual test destination.
+# Jammy's curl resolves --connect-to differently across SOCKS and CONNECT.
+sed 's/net.ParseIP("10.0.2.2"),net.ParseIP("127.0.0.1")/net.ParseIP("198.18.0.1"),net.ParseIP("127.0.0.1")/' "$repo/client/android/test-fixture/main.go" > cmd/pvn-fixture/main.go
+grep -F 'IPAddresses:[]net.IP{net.ParseIP("198.18.0.1")' cmd/pvn-fixture/main.go >/dev/null
 go build "${flags[@]}" -o "$out/fixture" ./cmd/pvn-fixture
 cd "$out"
 curl --fail --location --retry 3 -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip
