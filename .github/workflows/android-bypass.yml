@@ -1,0 +1,55 @@
+name: Android Bypass paired regression
+on:
+  push:
+    branches: [bench/android-bypass-103]
+    paths: ['.github/workflows/android-bypass.yml', 'tests/android_bypass/**']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.9.8'
+            revision: f536226ed9264ec9c32eedd220a06a830ee56898
+          - version: '1.0.3'
+            revision: f0d791594bbeec638e3a48acc7cf62f4daea7551
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - name: Verify reference client
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+          test "$(cat client/VERSION)" = "${{ matrix.version }}"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: native
+        with:
+          key: bypass-native-v1-${{ matrix.revision }}
+          path: client/android/app/libs/
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build the original native library and test gateway
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.0.13004108'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bash client/android/build-native.sh
+      - name: Verify cached or rebuilt library
+        run: |
+          cd client/android/app/libs
+          echo "$(cut -d ' ' -f 1 CORE-SHA256.txt)  personalvpn.aar" | sha256sum -c -
+          cat CORE-SOURCE.txt
+          sha256sum personalvpn.aar xray-fixture test-fixture
