@@ -2,9 +2,9 @@
 
 [Detailed results and Actions runs](MEASUREMENTS.md) · [2,400 measured windows](matrix.csv) · [Earlier loopback and WAN baseline](../server-1.0.3/README.md)
 
-**Preliminary.** [Long-session measurements](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51846562875) are still in progress. For replay of the current snapshot skip the `soak` entry below and pass `--preliminary` to the report generator.
-
 ## Decision
+
+The nine runs used for the report completed all 96 jobs successfully. Three earlier runs recorded failed UDP integrity checks and are linked under data quality. A completed test can still contain a failed connection or a missed packet.
 
 Keep the current server settings and VPS size while validating the bottleneck on the actual route. Test fair sharing of spare capacity in a lab next. The evidence supports separating congestion from server failure and checking new application traffic after a network interruption. There was no production deployment, traffic to the live VPS, change to the shipped server or client, or release.
 
@@ -34,10 +34,16 @@ Four repetitions with the project's Linux sing-box transport, ten accounts on ea
 
 [All 52 jobs](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51850385209) produced the required measurements. The grid crosses 1, 2, 5, 10 and 20 accounts, nominal RTTs of 30, 100, 200 and 300 ms, 0, 0.3, 1, 3 and 5% configured loss per direction, delay variation of 5, 20 and 50 ms and caps of 10, 50, 100 and 500 Mbps. Each protocol has 1,200 ten-second windows and 9,120 account attempts. Another 112 longer controls compare standalone clients at a fixed operating point. The [recovery](MEASUREMENTS.md) and access-link controls also use Linux sing-box.
 
-- All 9,120 Hysteria 2 accounts returned a startup echo and then downloaded verified data. For REALITY, 9,106 achieved both. Another eight returned the first echo and then delivered zero bytes. Six missed the first check and subsequently downloaded data. All fourteen REALITY cases had 200–300 ms nominal RTT and 3–5% configured loss. These are separate application streams. A one-time health check can misrepresent subsequent usability in either direction.
+- All 9,120 Hysteria 2 account trials returned a startup echo and then downloaded verified data. For REALITY, 9,106 achieved both. Another eight returned the first echo and then delivered zero bytes. Six missed the first check and subsequently downloaded data. All fourteen REALITY cases had 200–300 ms nominal RTT and 3–5% configured loss. These are separate application streams. A one-time health check can misrepresent subsequent usability in either direction.
 - At 5% configured transport loss per direction, the median aggregate download across the 240 affected windows was 3.17 Mbps for REALITY and 42.36 Mbps for Hysteria 2. UDP echo frame misses were 4.34% and 11.26% respectively, including return-path loss and late packets. The median of each window's p95 absolute difference between consecutive UDP RTTs was 163.4 ms for REALITY and 40.0 ms for Hysteria 2. Jitter excludes missing pairs. Evaluate delay and loss together.
 - The highest observed combined server memory reading in the grid was 173.16 MiB. Per-window CPU p95 was 3.58% for REALITY and 33.77% for Hysteria 2. A 10-second window can hide short peaks. Memory is a high-water mark across a shard. Neither figure includes the whole operating system.
 - The original UDP receiver caught an unexpected packet during a first run. A focused check reproduced a packet from another source. Further diagnostics also caught an unexpected inner address or port on a reply from the relay. The accepted matrix reran every combination with distinct probe ports and strict sender and content checks. [Repeats with separate socket ranges](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51850731626) delivered 20,000 valid replies from 20,000 transmitted frames. The earlier events are recorded in [data quality](MEASUREMENTS.md#data-quality-and-repeat-tests). Their exact origin remains unconfirmed.
+
+## Session longevity
+
+[Two completed jobs](https://github.com/kittawat-thongpud/personal-vpn-server/actions/runs/51846562875) provided 350 minutes plus 15 minutes on separate runners. Ten clients in each segment exchanged 16 KiB payloads every five seconds and probed a new stream once a minute. All 43,800 payload echoes and all 3,650 fresh stream probes succeeded. No persistent stream had to reopen. The server pair had 29 descriptors at every one-minute sample. On the longer run median charged memory moved from 14.30 MiB in the first five minutes to 15.59 MiB in the last five, peaking at 16.30 MiB.
+
+The measured workload was light and steady. The longest uninterrupted lifetime tested was 5 h 50 min. [GitHub's hosted job limit](https://docs.github.com/en/actions/reference/limits) includes setup and artifact upload. Neither a continuous six-hour session nor a 24-hour soak has been demonstrated.
 
 ## Recommended next measurements
 

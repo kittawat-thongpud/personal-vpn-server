@@ -1,7 +1,5 @@
 # Server benchmark · Phase 1
 
-**Preliminary · long-session measurements still pending.**
-
 Measured on GitHub-hosted Ubuntu, 26 December 2026. **No deployment or live VPS traffic.**
 
 Both server processes share one logical CPU with a combined 1 GiB memory ceiling. The clients and echo services use the remaining CPUs. Tests use generated, distinct device credentials, production egress rules and pinned Xray v26.10.31 and Hysteria v2.13.0. All measured traffic remains within loopback in a fresh network namespace. Scheduled server memory excludes the host and clients. The observed CPU models and run SHA are included in the archived data.
@@ -311,6 +309,19 @@ The integrity test repeats the adjacent 20-account and 2-account settings 40 tim
 
 The final integrity repetitions sent 20,000 frames and received 20,000 valid distinct replies. Missing frames are counted separately from invalid data.
 
+## Long sessions
+
+Ten accounts (five per transport) exchange verified 16 KiB echoes every five seconds and open fresh short streams every minute on a 100 ms path. Each segment uses a new hosted runner. GitHub limits a hosted job to [six hours including setup and upload](https://docs.github.com/en/actions/reference/limits). A single uninterrupted six-hour process lifetime was not measured.
+- 350 min measured 21000.0 s. Median server memory over the first and last five minutes was 14.30 and 15.59 MiB. Combined file descriptors at minute one and end were 29 and 29.
+- 15 min measured 900.0 s. Median server memory over the first and last five minutes was 14.08 and 15.16 MiB. Combined file descriptors at minute one and end were 29 and 29.
+
+| Minutes | Transport | Echoes OK | Missed | Reopens | Fresh probes | Fresh misses | Pair CPU % | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 350 | REALITY | 21000 | 0 | 0 | 1750 | 0 | 0.11 | 16.30 |
+| 350 | Hysteria2 | 21000 | 0 | 0 | 1750 | 0 | 0.11 | 16.30 |
+| 15 | REALITY | 900 | 0 | 0 | 75 | 0 | 0.21 | 15.75 |
+| 15 | Hysteria2 | 900 | 0 | 0 | 75 | 0 | 0.21 | 15.75 |
+
 ## Evidence
 
 The matrix is the complete 52-job rerun with separate UDP probe ports and strict relay checks. No performance samples were filled from the superseded run. The final 80 focused integrity windows additionally separated all ephemeral ports.
@@ -336,3 +347,4 @@ Aggregated measurements preserve artifact fields and are keyed by artifact name.
 - [matrix.json.gz](matrix.json.gz) · SHA-256 `a989741ff4d45a7ecb69acc6bfca737c8761ece12f10788c68fdab62429b14df`
 - [matrix.csv](matrix.csv) · SHA-256 `22576dfd63c0f2eb3f239a089000fcd653018c9e611d84baa653d8d31608e904`
 - [udp.json.gz](udp.json.gz) · SHA-256 `3f92434a4ea994fbb9ff4474ee6b093b26e93378fc5727fb812b659d68c2d267`
+- [soak.json.gz](soak.json.gz) · SHA-256 `5f5978fc0e476755d2149a8aa4352f6a86a4cc4d3313580fe2dcbae5942a4e3b`
