@@ -13,6 +13,9 @@ from phase4_lab import BASE,Engine,document,lab,path,restart,sandbox,sockets
 from phase4_udp import LOADS,make_flow,seed,verify_budget,sample
 from phase4_cross import LOADS as CONTROLS
 
+sys.path.insert(0,str(PROJECT))
+from server.observe import udp_snapshot,udp_delta
+
 MIB=1<<20
 ARMS=['stock','rebuilt','forward','listener','both']
 
@@ -64,7 +67,15 @@ def window(b,set_rx,engine,arm,rep,n,up,load,seconds):
             stats=sockets()
             check(all(stats[f[2].getsockname()[1]]['rb']==BASE for f in flows),'target budget')
             v=verify_budget(b,flows,up,forward,listener,forward)
+            verified={flow[-1][1] for flow in flows}
+            before=udp_snapshot(b.transport[1],verified)
             row=sample(b,flows,ports[rep%n],up,forward,load,seconds,listener,forward)
+            result=udp_delta(before,udp_snapshot(b.transport[1],verified))
+            for key,count in [('listener',1),('forward',n)]:
+                check(result[key]['matched']==count,'missing socket identity '+str(result))
+                check(result[key]['drops']==row['drops']['vpn' if key=='listener' else 'forward'],
+                      'socket accounting mismatch '+str(result))
+            row['observer']=result
         finally:
             set_rx()
         row.update(arm=arm,size=forward,listener_rb=v['listener_rb'],forward_rb=v['forward_rb'])
