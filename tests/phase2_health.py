@@ -3,12 +3,14 @@ import contextlib
 import os
 from pathlib import Path
 import signal
+import socket
+import struct
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from integration import Processes
-from phase1_lab import (PROJECT,TICK,check,isolate,json_read,lab,metadata,millis,
+from phase1_lab import (HOST,PROJECT,TICK,check,isolate,json_read,lab,metadata,millis,
                         parallel,probe,run,save,shape)
 from phase1_links import Account,address
 from phase1_recovery import PersistentEcho,docker_pair,recover,reuse,state,warm
@@ -31,8 +33,35 @@ def block(indices):
 
 def heartbeat(port,tcp):
     try:
-        probe(port,tcp,.7)
-        return True
+        # The Phase 1 SOCKS helper gives the CONNECT reply its own four
+        # seconds. For watchdog decisions bound the entire challenge instead.
+        deadline=TICK()+.7
+        with socket.create_connection(('127.0.0.1',port),timeout=.7) as s:
+            def read(n):
+                data=bytearray()
+                while len(data)<n:
+                    left=deadline-TICK()
+                    if left<=0:
+                        raise TimeoutError
+                    s.settimeout(left)
+                    part=s.recv(n-len(data))
+                    if not part:
+                        raise ConnectionError
+                    data.extend(part)
+                return bytes(data)
+            s.sendall(bytes([5,1,0]))
+            if read(2)!=bytes([5,0]):
+                return False
+            s.sendall(bytes([5,1,0,1])+socket.inet_aton(HOST)+struct.pack('!H',tcp))
+            head=read(4)
+            if head[:3]!=bytes([5,0,0]) or head[3] not in (1,3,4):
+                return False
+            length=read(1)[0] if head[3]==3 else (4 if head[3]==1 else 16)
+            read(length+2)
+            data=os.urandom(64)
+            s.sendall(b'E'+data)
+            check(read(len(data))==data,'watchdog content mismatch')
+            return TICK()<=deadline
     except OSError:
         return False
 
@@ -95,10 +124,20 @@ def exercise(ids,b,which,fault,enabled):
                 run('tc','qdisc','del','dev','lo','clsact')
             return millis(start)
 
-        with ThreadPoolExecutor(max_workers=12) as pool:
+        def new_identity_check():
+            # Same account, fresh local process. Fixed offset is identical in both arms.
+            if fault not in ('hang','crash'):
+                return None
+            time.sleep(max(0,start+5.5-TICK()))
+            with contextlib.closing(Processes(b.work)) as new:
+                port=b.launch(b.config(which,which),new)
+                return recover(port,b.tcp,start,limit=60)
+
+        with ThreadPoolExecutor(max_workers=13) as pool:
             cleanup=pool.submit(release)
             watch=pool.submit(observe,ids,b,active,before,start,enabled)
-            tests=[pool.submit(recover,port,b.tcp,start) for port,_ in active[:10]]
+            newcomer=pool.submit(new_identity_check)
+            tests=[pool.submit(recover,port,b.tcp,start,60) for port,_ in active[:10]]
             history,decisions=watch.result()
             released=cleanup.result()
             fresh=[task.result() for task in tests]
@@ -110,7 +149,7 @@ def exercise(ids,b,which,fault,enabled):
             check(heartbeat(active[14+i][0],b.tcp) or
                   recover(active[14+i][0],b.tcp,TICK(),10)['ok_ms'] is not None,'post-fault health')
         return dict(fault=fault,target=which,enabled=enabled,checks=history,decisions=decisions,
-                    restored_ms=released,fresh=fresh,old=old,
+                    restored_ms=released,fresh=fresh,old=old,new_process=newcomer.result(),
                     changed=[a[0]!=b0[0] for a,b0 in zip(after,before)],
                     restarts=[a[1]-b0[1] for a,b0 in zip(after,before)])
 
