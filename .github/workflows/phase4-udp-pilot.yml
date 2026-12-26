@@ -1,4 +1,4 @@
-name: Phase 4 separate transport and forwarding pilot
+name: Phase 4 allocate probe ranges before attaching delay devices
 on:
   push:
     branches: [bench/phase4-103]

@@ -173,7 +173,7 @@ def main(name):
         order=order[rep%5:]+order[:rep%5]
         if rep>=5:
             order.reverse()
-    with sandbox() as (cpu,set_rx),lab(cpu,n) as b,path(b):
+    with sandbox() as (cpu,set_rx),lab(cpu,n) as b:
         engine=Engine(b,'native' if pilot else 'singbox')
         doc=dict(**document(name),engine=engine.flavor,order=order)
         for idx in order:
@@ -182,7 +182,7 @@ def main(name):
             set_rx(size if up else BASE)
             restart(b,1)
             set_rx()
-            with contextlib.ExitStack() as stack:
+            with path(b),contextlib.ExitStack() as stack:
                 ps=stack.enter_context(contextlib.closing(Processes(b.work)))
                 configs=[engine.config(1,i) for i in range(n)]
                 ports=parallel(configs,lambda c:engine.launch(c,ps))
