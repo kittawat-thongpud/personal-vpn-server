@@ -26,8 +26,8 @@ internal data class NetworkEpoch(val generation: Long = 0, val physical: Physica
 }
 
 // Callback-provided snapshots avoid racing repeated synchronous CM queries.
-internal class PhysicalNetworks(private val changed: (List<PhysicalNetwork>) -> Unit,
-                                private val retiring:(Network)->Unit = {}) : ConnectivityManager.NetworkCallback() {
+internal class PhysicalNetworks(private val retiring:(Network)->Unit = {},
+                                private val changed: (List<PhysicalNetwork>) -> Unit) : ConnectivityManager.NetworkCallback() {
     private data class Entry(val network: Network, var caps: NetworkCapabilities? = null, var links: PhysicalLink? = null)
     private val entries = mutableMapOf<Network, Entry>()
     @Synchronized override fun onAvailable(network: Network) { entries.getOrPut(network) { Entry(network) } }

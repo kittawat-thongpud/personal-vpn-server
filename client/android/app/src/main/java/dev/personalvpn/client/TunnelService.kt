@@ -138,7 +138,7 @@ class TunnelService : VpnService() {
     private var networkRecoveryStarted = 0L
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val monitor = PhysicalNetworks(::networksChanged,::retiring)
+    private val monitor = PhysicalNetworks(changed=::networksChanged,retiring=::retiring)
     @Volatile private var baseUp = 0L
     @Volatile private var baseDown = 0L
     @Volatile private var trafficEpoch = 0L
