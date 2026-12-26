@@ -200,7 +200,9 @@ assert group["mode"]=="none" and http["port"]==old and http["host"]=="changed-by
 PY
 echo "PASS site import/export, live Block, Proxy lock rejection, custom ports, pause, retry, logs and GNOME lease"
 source client/linux/tests/protected.sh
+server nft delete table inet proof
 xvfb-run -a /usr/bin/python3 -X faulthandler -u client/linux/tests/gui.py
+clean_link
 personal-vpn remove ci
 test -z "$(personal-vpn list)"
 mkdir -p screenshots

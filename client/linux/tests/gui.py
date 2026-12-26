@@ -5,6 +5,8 @@ from desktop import Gtk, GLib, Home
 from pathlib import Path
 import time
 import operations as ops
+import client
+import json
 errors = []
 def report_error(*args):
     errors.append(args[1])
@@ -80,6 +82,10 @@ for width,height in ((360,640),(460,760)):
     Gtk.main()
     assert win.power.get_allocated_width() >= 180
     assert win.label.get_allocated_width() >= win.label.get_layout().get_pixel_size()[0]
+    plot_bottom = win.graph.translate_coordinates(win, 0, win.graph.get_allocated_height())[1]
+    tab_top = win.home_tab.translate_coordinates(win, 0, 0)[1]
+    assert 0 < plot_bottom <= tab_top, (plot_bottom, tab_top)
+    assert win.graph.get_pixbuf().get_width() <= win.graph.get_allocated_width()
     # X11 capture avoids Jammy's cairo assertion in Gdk.pixbuf_get_from_window.
     # Verify the actual screenshot size independently of the GTK dimensions.
     xid = GdkX11.X11Window.get_xid(win.get_window())
@@ -90,6 +96,34 @@ for width,height in ((360,640),(460,760)):
 print("GTK connected using CLI profile, cancelling through the same service")
 win.power.clicked()
 wait_for(lambda: win.state.get_text()=="Disconnected" and not win.busy)
+assert not win.note.get_text(), win.note.get_text()
+# CI has no interactive polkit agent. Keep the installed helper, systemd
+# units and TUN real, substituting only the runner's authorization mechanism.
+def authorize(action, profile=None):
+    subprocess.run(["sudo", "-n", "/usr/lib/personal-vpn/pvn-tun", action],
+                   input=json.dumps(profile).encode() if profile else b"", check=True)
+
+client.tunnel = authorize
+client.add("campus", ["/run/pvn-proof/tun.txt"])
+win.refresh_profiles("campus")
+win.modes.set_active_id("tun")
+ops.change("app", rule=dict(target="/usr/bin/curl", action="TunnelOnly"))
+win.power.clicked()
+wait_for(lambda: win.state.get_text()=="Connected" and not win.busy)
+assert win.running["protected"] and win.running["locks"] == 1
+assert client.status()["profile"] == "campus"
+win.pause.clicked()
+wait_for(lambda: win.state.get_text()=="Paused" and not win.busy)
+assert client.status()["guard"] == "active"
+win.retry.clicked()
+wait_for(lambda: win.state.get_text()=="Connected" and not win.busy)
+win.power.clicked()
+wait_for(lambda: win.state.get_text()=="Disconnected" and not win.busy)
+assert client.status()["guard"]=="inactive"
+ops.change("app", index=1)
+ops.change("app", mode="Disabled")
+client.profile_path("campus").unlink()
+print("PASS GTK protected TUN connect, pause, retry and disconnect via installed launcher")
 win.destroy()
 assert not errors, errors
 print("PASS GTK pages, shared App/Site rules, Inspector and pause/retry controls")

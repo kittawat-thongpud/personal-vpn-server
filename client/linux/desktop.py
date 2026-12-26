@@ -112,6 +112,9 @@ class Home(Gtk.Window, Panels):
         tabs.set_margin_bottom(12)
         outer.pack_end(tabs, False, True, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=14)
+        self.body = body
+        self.compact = False
+        self.connect("size-allocate", self.resize_home)
         scroll.add(body)
         body.add(line("Home", "heading"))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -171,14 +174,19 @@ class Home(Gtk.Window, Panels):
         self.note.connect("notify::label", lambda label, *_: label.set_visible(bool(label.get_text())))
         outer.pack_start(self.note, False, True, 5)
         self.exit_label = line("", "caption")
-        body.add(self.exit_label)
+        summary = Gtk.Box(spacing=8)
+        summary.pack_start(self.exit_label, True, True, 0)
+        body.add(summary)
         self.actions = Gtk.Box(homogeneous=True, spacing=6)
         body.add(self.actions)
         self.pause = button("Pause", lambda: self.task(lambda: ops.control("pause")))
+        self.pause.set_hexpand(False)
+        self.pause.set_no_show_all(True)
+        summary.pack_end(self.pause, False, False, 0)
         self.retry = button("Retry now", lambda: self.task(lambda: ops.control("retry")))
         self.diagnose = button("Diagnose", self.diagnosis)
         self.apply = button("Apply changes", self.apply_changes)
-        for item in (self.pause, self.retry, self.diagnose, self.apply):
+        for item in (self.retry, self.diagnose, self.apply):
             item.set_no_show_all(True)
             self.actions.add(item)
         self.traffic = line("Traffic  ·  —", "traffic")
@@ -191,7 +199,6 @@ class Home(Gtk.Window, Panels):
         self.busy = self.polling = False
         self.operation = 0
         self.refresh_id = 0
-        self.live = None
         if policy.locks(client.settings()) or client.settings()["kill_switch"]:
             self.modes.set_active_id("tun")
         self.tray()
@@ -200,6 +207,14 @@ class Home(Gtk.Window, Panels):
         GLib.timeout_add_seconds(1, self.poll)
         GLib.timeout_add_seconds(300, self.refresh_latency)
         self.connect("show", lambda *_: self.open_page("Home"))
+
+    def resize_home(self, _, allocation):
+        compact = allocation.height < 710
+        if compact != self.compact:
+            self.compact = compact
+            self.body.set_spacing(3 if compact else 8)
+            self.graph.set_size_request(-1, 60 if compact else 100)
+            GLib.idle_add(self.chart)
 
     def mode_changed(self, *_):
         if not self.live:
@@ -252,9 +267,10 @@ class Home(Gtk.Window, Panels):
     def chart(self):
         import cairo
         width = max(240, self.graph.get_allocated_width()-8)
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, 100)
+        height = 60 if self.compact else 100
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
         cr = cairo.Context(surface)
-        w, h = width-66, 68
+        w, h = width-66, height-32
         top = max([1]+[max(x,y) for _,x,y in self.samples])
         cr.set_source_rgb(*((.22,.35,.47) if self.get_style_context().has_class("light") else (.65,.75,.85)))
         cr.set_font_size(10)
@@ -262,7 +278,7 @@ class Home(Gtk.Window, Panels):
             cr.move_to(1, 12+i*h/2)
             cr.show_text(f"{top*(2-i)/2:.1f}")
         for i in range(5):
-            cr.move_to(45+i*w/4, 94)
+            cr.move_to(45+i*w/4, height-6)
             cr.show_text(str(-60+15*i)+"s")
         cr.set_line_width(.55)
         cr.set_source_rgba(.45,.60,.78,.50)
@@ -281,7 +297,7 @@ class Home(Gtk.Window, Panels):
                 if age <= 60:
                     cr.line_to(54+w*(1-age/60), 8+h*(1-sample[j]/top))
             cr.stroke()
-        self.graph.set_from_pixbuf(Gdk.pixbuf_get_from_surface(surface, 0, 0, width, 100))
+        self.graph.set_from_pixbuf(Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height))
 
     def refresh_profiles(self, selected=None):
         self.profiles.remove_all()
@@ -410,9 +426,11 @@ class Home(Gtk.Window, Panels):
             (f"TUN  ·  {self.running.get('locks', 0)} locked" if mode == "tun" else
             client.proxy_info(self.running).replace("   ·   ", "\n"))) if connected else "")
         self.pause.set_visible(connected)
+        self.pause.set_sensitive(not self.busy)
         self.retry.set_visible(problem and state == "active")
         self.diagnose.set_visible(problem)
         self.apply.set_visible(bool(self.running.get("pending")))
+        self.actions.set_visible(problem or self.apply.get_visible())
         self.actions.set_sensitive(not self.busy)
         self.update_tray()
 
