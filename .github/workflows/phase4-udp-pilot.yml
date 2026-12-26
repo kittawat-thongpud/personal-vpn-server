@@ -1,0 +1,50 @@
+name: Phase 4 separate transport and forwarding pilot
+on:
+  push:
+    branches: [bench/phase4-103]
+    paths: ['.github/workflows/phase4-udp-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        case: ["preup-2-0","predown-2-0"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare digest-pinned cores outside the lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          for attempt in 1 2 3; do
+            PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)' && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 8
+          done
+
+          if ! command -v ethtool >/dev/null || ! sudo modprobe tcp_bbr || ! sudo modprobe sch_fq_codel || ! sudo modprobe ifb || ! sudo modprobe sch_netem; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool "linux-modules-extra-$(uname -r)"
+          fi
+          sudo modprobe tcp_bbr
+          sudo modprobe sch_fq_codel
+          sudo modprobe ifb
+          sudo modprobe sch_netem
+      - name: Measure in a disposable network namespace
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$RUNNER_TEMP/bench/bin/python" -u tests/phase4_udp.py "${{ matrix.case }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.case }}
+          path: measurements/*.json
+          retention-days: 30
+          if-no-files-found: error
