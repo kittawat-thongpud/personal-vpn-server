@@ -84,6 +84,8 @@ for width,height in ((360,640),(460,760)):
     assert win.label.get_allocated_width() >= win.label.get_layout().get_pixel_size()[0]
     plot_bottom = win.graph.translate_coordinates(win, 0, win.graph.get_allocated_height())[1]
     tab_top = win.home_tab.translate_coordinates(win, 0, 0)[1]
+    print("Graph vs nav", plot_bottom, tab_top, "compact", win.compact,
+          "heights", [(type(w).__name__,w.get_allocated_height()) for w in win.body.get_children()])
     assert 0 < plot_bottom <= tab_top, (plot_bottom, tab_top)
     assert win.graph.get_pixbuf().get_width() <= win.graph.get_allocated_width()
     # X11 capture avoids Jammy's cairo assertion in Gdk.pixbuf_get_from_window.

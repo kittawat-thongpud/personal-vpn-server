@@ -168,7 +168,7 @@ class Home(Gtk.Window, Panels):
         box.add(self.label)
         self.power.add(box)
         self.power.connect("clicked", self.toggle)
-        body.pack_start(self.power, True, True, 8)
+        body.pack_start(self.power, True, True, 3)
         self.note = line("", "warning")
         self.note.set_no_show_all(True)
         self.note.connect("notify::label", lambda label, *_: label.set_visible(bool(label.get_text())))
@@ -209,12 +209,20 @@ class Home(Gtk.Window, Panels):
         self.connect("show", lambda *_: self.open_page("Home"))
 
     def resize_home(self, _, allocation):
-        compact = allocation.height < 710
-        if compact != self.compact:
-            self.compact = compact
-            self.body.set_spacing(3 if compact else 8)
-            self.graph.set_size_request(-1, 60 if compact else 100)
-            GLib.idle_add(self.chart)
+        # GTK can discard resize requests made while allocating a parent.
+        # Apply the entire layout in one idle pass after the allocation.
+        if (allocation.height < 710) != self.compact:
+            GLib.idle_add(self.fit_home)
+
+    def fit_home(self):
+        self.compact = self.get_allocated_height() < 710
+        self.body.set_spacing(3 if self.compact else 8)
+        self.body.set_margin_top(8 if self.compact else 14)
+        self.body.set_margin_bottom(6 if self.compact else 14)
+        self.graph.set_size_request(-1, 60 if self.compact else 100)
+        self.chart()
+        self.body.queue_resize()
+        return False
 
     def mode_changed(self, *_):
         if not self.live:
