@@ -96,7 +96,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
-          python3 scripts/ci/junit.py junit RecoveryDecisionTest#freshStreamAndObserverScope RecoveryTest#captureIsReleasedWhenNativeTeardownThrows RecoveryTest#nativeCloseStillRunsAfterCancellationAndCounterErrors RecoveryTest#destructionWaitsForWorkerCleanupBeforeReleasingCaptureAndCancellingScope
+          python3 scripts/ci/junit.py junit RecoveryDecisionTest#failedCaptureCannotBecomeAnObserverFault RecoveryDecisionTest#freshStreamAndObserverScope RecoveryTest#captureIsReleasedWhenNativeTeardownThrows RecoveryTest#nativeCloseStillRunsAfterCancellationAndCounterErrors RecoveryTest#destructionWaitsForWorkerCleanupBeforeReleasingCaptureAndCancellingScope
 
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:

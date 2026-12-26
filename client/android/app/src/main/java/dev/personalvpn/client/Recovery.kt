@@ -125,6 +125,14 @@ internal class HealthFailures(private val limit: Int = 2) {
 }
 
 internal object BackendFailures {
+    // A later unavailable observer cannot explain away a failed capture.
+    fun healthReason(prior:ReasonCode, phase:String, cause:String):ReasonCode = when {
+        phase=="exit_comparison" || cause=="exit_mismatch" || prior==ReasonCode.CaptureMismatch ->
+            ReasonCode.CaptureMismatch
+        phase=="capture" || cause=="dns" || prior==ReasonCode.ConnectivityUnknown ->
+            ReasonCode.ConnectivityUnknown
+        else -> ReasonCode.ProbeUnavailable
+    }
     fun stage(phase:String, failed:String?, http:Int):String? = when {
         phase!="outbound" && phase!="capture" -> null
         failed in setOf("dns","dial","tls","ttfb","body") -> "$phase · $failed"

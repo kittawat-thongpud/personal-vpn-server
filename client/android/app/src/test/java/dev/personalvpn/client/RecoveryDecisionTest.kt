@@ -10,6 +10,16 @@ class RecoveryDecisionTest {
         assertEquals(null,BackendFailures.stage("capture","endpoint_dns",0))
         assertEquals(null,BackendFailures.stage("outbound","untrusted",0))
     }
+    @Test fun failedCaptureCannotBecomeAnObserverFault() {
+        fun next(prior:ReasonCode)=BackendFailures.healthReason(prior,"outbound","timeout")
+        val observer=next(ReasonCode.ProbeUnavailable)
+        assertEquals(ReasonCode.ProbeUnavailable,observer)
+        val mismatch=BackendFailures.healthReason(observer,"exit_comparison","exit_mismatch")
+        assertEquals(ReasonCode.CaptureMismatch,next(mismatch))
+        val capture=BackendFailures.healthReason(observer,"capture","timeout")
+        assertEquals(ReasonCode.ConnectivityUnknown,next(capture))
+        assertEquals(capture,BackendFailures.healthReason(observer,"outbound","dns"))
+    }
     @Test fun freshStreamAndObserverScope() {
         var now=0L
         val m=RecoveryDecision({now},{0})

@@ -496,7 +496,10 @@ class TunnelService : VpnService() {
         while (currentCoroutineContext().isActive) {
             checkEpoch(epoch)
             val started = SystemClock.elapsedRealtime()
-            if(connected && degradedAt!=0L && core?.running()==true &&
+            val capturePresent = if(connected && degradedAt!=0L && core?.running()==true) {
+                try { requireCapture(epoch,command); true } catch (_:IOException) { false }
+            } else false
+            if(capturePresent &&
                 recovery.resumeFromTraffic(epoch.generation,networkEpoch.signal(),started-sampleTime,
                     (core?.download()?:0L)-payloadAtCheck)) {
                 synchronized(control) {
@@ -531,6 +534,7 @@ class TunnelService : VpnService() {
             }
             var result: String? = null
             var lastFailure: Exception = IOException("HTTPS health failed")
+            var failure = ReasonCode.ProbeUnavailable
             var evidence:String?=null
             for (target in healthTargets()) {
                 checkEpoch(epoch)
@@ -571,6 +575,8 @@ class TunnelService : VpnService() {
                     Repository.log("WARN", "health.target_failed",
                         "target=${target.label}; generation=${epoch.generation}; phase=$phase; reason=$reason; elapsed=${elapsed}ms")
                     if (reason in setOf("certificate_pin", "reality_authentication", "authentication")) throw SessionBlocked(reason, epoch.generation)
+                    failure=BackendFailures.healthReason(failure,phase,reason)
+                    if(failure==ReasonCode.CaptureMismatch) break
                 }
             }
             checkEpoch(epoch)
@@ -602,11 +608,6 @@ class TunnelService : VpnService() {
                 }
                 Surfaces.refresh(this)
             } else {
-                val failure=when(BackendFailures.reason(lastFailure)) {
-                    "exit_mismatch"->ReasonCode.CaptureMismatch
-                    "dns"->ReasonCode.ConnectivityUnknown
-                    else->ReasonCode.ProbeUnavailable
-                }
                 val decision=recovery.probe(epoch.generation,networkEpoch.signal(true),failure)
                 if(decision.state==VpnState.Connected) {
                     // A verified session with current payload must not fall
