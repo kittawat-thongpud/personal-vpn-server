@@ -29,6 +29,10 @@ def prepare(request, mode):
     n = policy.locks(s)
     return dict(config=render(request, mode, s), locks=n, guarded=bool(n or s["kill_switch"]),
                 auto=s["auto_recover"], lan=s["lan"], mesh=s["mesh"],
+                split=not (s["dns_shield"] or s["kill_switch"] or
+                           any(r["action"] != "Bypass" for r in policy.active(s, "app"))),
+                split_domains=[t for r in policy.active(s, "site") if r["kind"] == "Domain"
+                               and r["action"] == "Bypass" for t in policy.targets("Domain", r["target"])],
                 exclude=not (n or s["kill_switch"] or s["dns_shield"] or
                              s["app"]["mode"] != "Disabled" or s["site"]["mode"] != "Disabled"))
 
@@ -116,8 +120,8 @@ def free_table():
             "VPN interface is already in use.")
 
 
-def exclusions(session, family):
-    if not session["exclude"] or not (session["lan"] or session["mesh"]):
+def local_routes(session, family):
+    if not (session["lan"] or session["mesh"]):
         return
     for route in json.loads(ip("-j", family, "route", "show", "table", "main").stdout):
         dev, dst = route.get("dev", ""), route.get("dst", "default")
@@ -129,7 +133,52 @@ def exclusions(session, family):
         net = ipaddress.ip_network(dst)
         allowed = policy.LAN + (policy.MESH if mesh else [])
         if any(net.version == x.version and net.subnet_of(x) for x in map(ipaddress.ip_network, allowed)):
-            yield str(net)
+            yield str(net), mesh
+
+
+def configure_local(session):
+    config = session["config"]
+    local = dict(pair for family in ("-4", "-6") for pair in local_routes(session, family))
+    session["prefixes"] = sorted(local)
+    if local and not session["exclude"]:
+        rules = config["route"]["rules"]
+        if "action" not in rules[-1] or len(rules[-1]) != 1:
+            rules.append(policy.decision("Bypass", ip_cidr=sorted(local)))
+            if not any(x["tag"] == "direct" for x in config["outbounds"]):
+                config["outbounds"].append(dict(type="direct", tag="direct", routing_mark=policy.DIRECT))
+    if not session["split"]:
+        return
+    # Trust only numeric resolvers from this host's active network. No public
+    # fallback or forwarding the local stub back into our own DNS capture.
+    dns = config["dns"]
+    for source in (Path("/run/systemd/resolve/resolv.conf"), Path("/etc/resolv.conf")):
+        try:
+            lines = source.read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 2 or parts[0] != "nameserver":
+                continue
+            try:
+                host = ipaddress.ip_address(parts[1])
+            except ValueError:
+                continue
+            if host.is_loopback or host.is_multicast or host.is_unspecified or "%" in parts[1]:
+                continue
+            match = next((mesh for prefix, mesh in local.items() if host in ipaddress.ip_network(prefix)), None)
+            if match is None and not session["split_domains"]:
+                continue
+            tag = "uplink-" + str(len(dns["servers"]))
+            dns["servers"].append(dict(type="udp", tag=tag, server=str(host), routing_mark=policy.DIRECT))
+            for rule in dns.setdefault("rules", []):
+                if rule["domain_suffix"][0] in session["split_domains"] and rule.get("server") == "remote":
+                    rule["server"] = tag
+            if match is not None:
+                dns["rules"].append(dict(domain_suffix=["ts.net"] if match else ["lan", "local"],
+                                         server=tag, action="route"))
+        if len(dns["servers"]) > 1:
+            return
 
 
 def setup_routes(session):
@@ -142,7 +191,9 @@ def setup_routes(session):
     thrown = []
     for family in ("-4", "-6"):
         ip(family, "route", "add", "default", "dev", INTERFACE, "table", TABLE)
-        for dest in exclusions(session, family):
+        for dest in session["prefixes"] if session["exclude"] else ():
+            if ipaddress.ip_network(dest).version != int(family[1]):
+                continue
             ip(family, "route", "add", "throw", dest, "table", TABLE)
             thrown.append((family, dest))
             (STATE / "excluded").write_text(json.dumps(thrown))
@@ -181,8 +232,8 @@ def retry_delay(attempt):
     return min(30, min(30, 2 ** attempt) * random.uniform(.8, 1.2))
 
 
-def probe(mode, url, extra, pending, attempts=1):
-    path = (["--proxy", f"http://127.0.0.1:{HTTP}", "--noproxy", ""]
+def probe(mode, url, extra, pending, attempts=1, port=HTTP):
+    path = (["--proxy", f"http://127.0.0.1:{port}", "--noproxy", ""]
             if mode == "proxy" else ["--interface", "if!" + INTERFACE, "--noproxy", "*"])
     cmd = ["/usr/bin/curl", "-q", "--silent", "--fail", "--max-time", "7",
            "--connect-timeout", "5", "--max-filesize", "16384", *path, *extra, url]
@@ -214,20 +265,23 @@ def probe(mode, url, extra, pending, attempts=1):
 def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
     tun = mode == "tun"
     saved = STATE / "protected"
-    data = sys.stdin.buffer.read()
+    data = sys.stdin.buffer.read() if tun else (Path(os.environ["XDG_RUNTIME_DIR"]) / "personal-vpn/proxy.json").read_bytes()
     restarting = not data
     if restarting:
         require(tun and saved.exists(), "No protected session to restore.")
         data = saved.read_bytes()
     session = json.loads(data)
+    if tun:
+        configure_local(session)
     config = session["config"]
     if tun and session["guarded"] and not restarting:
         saved.write_bytes(data)
     # A verification request must never be routed to a direct default.
     check = urlsplit(url)
     rules = config["route"].setdefault("rules", [])
-    rules.insert(0, policy.decision("Tunnel", ip_cidr=[str(ipaddress.ip_network(check.hostname))],
-                                    port=check.port or 443, network="tcp"))
+    index = next((n for n, r in enumerate(rules) if r["action"] == "route" or len(r) == 1), len(rules))
+    rules.insert(index, policy.decision("Tunnel", ip_cidr=[str(ipaddress.ip_network(check.hostname))],
+                                        port=check.port or 443, network="tcp"))
     command = None
     def control(sig, _):
         nonlocal command
@@ -245,6 +299,7 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
         events.append(event)
         del events[:-32]
         payload = dict(**event, exit_ip=verified, retry_at=int(time.time()+delay) if delay else 0,
+                       ports={} if tun else {x["type"]: x["listen_port"] for x in config["inbounds"]},
                        locks=session["locks"], protected=session["guarded"], exclusions=excluded,
                        bypass_mode="os_excluded" if excluded else "policy_direct", events=events)
         start = not ready and phase in ("Connected", "Paused")
@@ -320,7 +375,8 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
                 continue
             if not ready or fails:
                 report("Verifying", "Checking the VPN exit")
-            address, error = probe(mode, url, extra, lambda: command is not None, 3 if not ready else 1)
+            address, error = probe(mode, url, extra, lambda: command is not None, 3 if not ready else 1,
+                                   HTTP if tun else config["inbounds"][0]["listen_port"])
             if command:
                 continue
             if address:
@@ -351,6 +407,9 @@ def main(action):
         supervise("tun" if action == "run" else "proxy")
     elif action == "cleanup":
         cleanup()
+    elif action == "restore-proxy":
+        from operations import proxy_lease
+        proxy_lease(restore=True)
     elif action == "lock":
         lock()
     elif action == "unlock":

@@ -16,7 +16,9 @@ from profiles import MAX_PROFILE, PROTOCOLS, HTTP, SOCKS, Problem, parse, render
 LIB = Path("/usr/lib/personal-vpn")
 UNITS = {"proxy": "personal-vpn-proxy.service", "tun": "personal-vpn-tun.service"}
 LIVE = ("activating", "active", "deactivating", "reloading")
-PROXY_INFO = f"HTTP 127.0.0.1:{HTTP}   ·   SOCKS5 127.0.0.1:{SOCKS}"
+def proxy_info(info):
+    ports = info.get("ports") or policy.PORTS
+    return f"HTTP 127.0.0.1:{ports['http']}   ·   SOCKS5 127.0.0.1:{ports['socks']}"
 
 
 def private(folder):
@@ -100,6 +102,7 @@ def settings():
 
 
 def status():
+    from operations import digest
     result = {}
     for mode, unit in dict(UNITS, guard=GUARD).items():
         r = subprocess.run(["/usr/bin/systemctl", *(["--user"] if mode == "proxy" else []),
@@ -123,8 +126,20 @@ def status():
                     and info["id"] == invocation(mode) and info["protocol"] in PROTOCOLS
                     and isinstance(info["profile"], str)):
                 result.update(profile=info["profile"], protocol=info["protocol"], mode=mode)
-        except (OSError, KeyError, ValueError, TypeError):
+                result["pending"] = digest(settings()) != info.get("policy")
+        except (OSError, KeyError, ValueError, TypeError, Problem):
             pass  # A system tunnel can be owned by a different login.
+    if result["tun"] in LIVE:
+        try:
+            stats = Path("/sys/class/net/pvntun0/statistics")
+            result.update(sent=int((stats / "tx_bytes").read_text()), received=int((stats / "rx_bytes").read_text()))
+        except (OSError, ValueError):
+            pass
+    elif result["proxy"] in LIVE:
+        fields = dict(x.split("=", 1) for x in ctl("proxy", "show", "-p",
+                      "IPIngressBytes,IPEgressBytes").stdout.splitlines() if "=" in x)
+        if all(fields.get(k, "").isdigit() and int(fields[k]) < 2**63 for k in ("IPIngressBytes", "IPEgressBytes")):
+            result.update(sent=int(fields["IPEgressBytes"]), received=int(fields["IPIngressBytes"]))
     return result
 
 
@@ -136,6 +151,7 @@ def tunnel(command, profile=None):
 
 
 def connect(name, mode, protocol=None):
+    from operations import digest, proxy_lease
     require(mode in UNITS)
     options = read(name)
     if protocol is None:
@@ -170,9 +186,16 @@ def connect(name, mode, protocol=None):
         now = status()
         require(now[mode] == "active", "Connection stopped before verification.")
         try:
-            save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=invocation(mode)))
+            save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=invocation(mode),
+                                      policy=digest(prefs)))
         except (OSError, subprocess.SubprocessError):
             pass  # The live unit remains authoritative.
+        if mode == "proxy" and prefs["system_proxy"]:
+            try:
+                proxy_lease(ports=prefs["ports"])
+            except Exception:
+                disconnect("proxy")
+                raise Problem("Desktop proxy conflict. Check GNOME proxy settings and permissions.") from None
         return f"{name} · {PROTOCOLS[protocol]} · {now.get('cause', 'Check status')}"
 
 
@@ -183,12 +206,15 @@ def disconnect(mode=None):
             continue
         if key == "proxy":
             require(ctl(key, "stop", timeout=20).returncode == 0, "Could not stop the proxy.")
+            from operations import proxy_lease
+            proxy_lease(restore=True)
         else:
             tunnel("stop")
         require(status()[key] not in LIVE, "The service is still active.")
 
 
 def cli():
+    import operations
     parser = argparse.ArgumentParser(prog="personal-vpn", description="Personal VPN · Peregrine")
     parser.add_argument("--version", action="version", version=(LIB / "VERSION").read_text().strip())
     commands = parser.add_subparsers(required=True, dest="action")
@@ -206,6 +232,7 @@ def cli():
     commands.add_parser("disconnect").add_argument("--mode", choices=UNITS)
     commands.add_parser("status").add_argument("--json", action="store_true")
     commands.add_parser("gui")
+    operations.commands(commands)
     args = parser.parse_args()
     require(os.geteuid() != 0, "Run as your normal user. TUN requests its own authorization.")
     os.umask(0o077)
@@ -227,15 +254,17 @@ def cli():
     elif args.action == "connect":
         print(connect(args.name, args.mode, args.protocol))
         if args.mode == "proxy":
-            print(PROXY_INFO)
+            print(proxy_info(status()))
     elif args.action == "status":
         info = status()
         print(json.dumps(info) if args.json else "\n".join(f"{k}  {v}" for k, v in info.items()))
         if not args.json and info["proxy"] == "active":
-            print(PROXY_INFO)
-    else:
+            print(proxy_info(info))
+    elif args.action == "disconnect":
         disconnect(args.mode)
         print("Disconnect complete.")
+    else:
+        operations.execute(args)
 
 
 if __name__ == "__main__":

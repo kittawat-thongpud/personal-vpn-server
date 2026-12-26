@@ -54,7 +54,9 @@ def validate(p):
             user = str(uuid.UUID(text(p.get("uuid"), 36)))
         except ValueError:
             raise Problem("Invalid REALITY user ID.") from None
-        result.update(key=key.rstrip("="), sid=sid, uuid=user)
+        fingerprint = p.get("fingerprint", "chrome")
+        require(fingerprint in ("chrome", "firefox", "safari", "edge"), "Unsupported TLS fingerprint.")
+        result.update(key=key.rstrip("="), sid=sid, uuid=user, fingerprint=fingerprint)
     else:
         pin = text(p.get("pin", ""), 95, True)
         require(not pin or re.fullmatch(r"(?i)(?:[a-f0-9]{64}|(?:[a-f0-9]{2}:){31}[a-f0-9]{2})", pin),
@@ -77,7 +79,8 @@ def _link(link):
     if uri.scheme == "vless":
         require(q.get("security") == "reality" and q.get("flow", "xtls-rprx-vision") == "xtls-rprx-vision")
         require(q.get("type", "tcp") in ("tcp", "raw"))
-        return validate(dict(**common, protocol=REALITY, uuid=user, key=q["pbk"], sid=q.get("sid", "")))
+        return validate(dict(**common, protocol=REALITY, uuid=user, key=q["pbk"], sid=q.get("sid", ""),
+                             fingerprint=q.get("fp", "chrome")))
     require(uri.scheme in ("hysteria2", "hy2") and q.get("insecure", "0") in ("0", "1"))
     require(q.get("obfs", "") in ("", "salamander"))
     if q.get("obfs"):
@@ -97,7 +100,7 @@ def _export(obj):
         require(user["flow"] == "xtls-rprx-vision")
         return validate(dict(protocol=REALITY, server=remote["address"], port=remote["port"],
                              sni=tls["serverName"], key=tls.get("password") or tls.get("publicKey"),
-                             sid=tls.get("shortId", ""), uuid=user["id"]))
+                             sid=tls.get("shortId", ""), uuid=user["id"], fingerprint=tls.get("fingerprint", "chrome")))
     authority = urlsplit("//" + obj["server"])
     require(not (authority.username or authority.path or authority.query or authority.fragment))
     tls, obfs = obj["tls"], obj.get("obfs", {})
@@ -130,7 +133,7 @@ def render(profile, mode, settings=None):
     out = dict(tag="tunnel", server=p["server"], server_port=p["port"], tls=tls)
     if p["protocol"] == REALITY:
         out.update(type="vless", uuid=p["uuid"], flow="xtls-rprx-vision")
-        tls.update(utls=dict(enabled=True, fingerprint="chrome"),
+        tls.update(utls=dict(enabled=True, fingerprint=p["fingerprint"]),
                    reality=dict(enabled=True, public_key=p["key"], short_id=p["sid"]))
     else:
         out.update(type="hysteria2", password=p["auth"])

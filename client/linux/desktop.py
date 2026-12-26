@@ -230,7 +230,7 @@ class Home(Gtk.Window):
         for key, on in (("live", connected), ("pending", starting)):
             (style.add_class if on else style.remove_class)(key)
         self.hint.set_text(("TUN · System-wide routing" if connected else "TUN changes routes for this computer.")
-                           if mode == "tun" else client.PROXY_INFO.replace("   ·   ", "\n") if connected
+                           if mode == "tun" else client.proxy_info(self.running).replace("   ·   ", "\n") if connected
                            else "Local proxy · Configure each app to use the proxy.")
 
     def toggle(self, *_):

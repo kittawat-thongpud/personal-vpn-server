@@ -8,7 +8,7 @@ test "$(dpkg --print-architecture)" = amd64
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get -o Acquire::Retries=3 update -qq
 (cd dist && sha256sum -c SHA256SUMS.txt)
-sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 python3-gi-cairo xvfb xauth dbus-x11 desktop-file-utils
+sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 python3-gi-cairo xvfb xauth dbus-x11 desktop-file-utils gsettings-desktop-schemas gir1.2-ayatanaappindicator3-0.1
 desktop-file-validate /usr/share/applications/personal-vpn.desktop
 sudo systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
 /usr/bin/python3 -B -m unittest discover -s client/linux/tests -v
@@ -140,6 +140,59 @@ systemctl --user is-failed personal-vpn-proxy
 systemctl --user reset-failed personal-vpn-proxy
 personal-vpn remove invalid
 echo "PASS invalid certificate rejected"
+personal-vpn site import client/android/app/src/test/resources/site-tunnel-v1.json
+personal-vpn site list | grep 'Local machines'
+personal-vpn site export "$proof/sites.json"
+personal-vpn site import "$proof/sites.json"
+for idx in 3 2 1; do personal-vpn site remove "$idx"; done
+personal-vpn site default Tunnel
+sudo ip netns exec pvn-server /usr/bin/python3 -m http.server 18082 --bind 198.19.8.2 --directory "$proof" >"$RUNNER_TEMP/site.log" 2>&1 &
+personal-vpn site add IP 198.19.8.2 Block
+personal-vpn connect ci --protocol reality
+curl -q --noproxy '*' --max-time 5 -fsS http://198.19.8.2:18082/sites.json >/dev/null
+if curl -q --proxy http://127.0.0.1:17890 --noproxy "" -fsS --max-time 5 http://198.19.8.2:18082/sites.json; then
+    echo "Site Block was ignored"; exit 1
+fi
+personal-vpn disconnect
+personal-vpn site edit 1 Domain denied.test Block
+personal-vpn app add /usr/bin/curl TunnelOnly
+if personal-vpn connect ci --mode proxy; then exit 1; fi
+personal-vpn app edit 1 /usr/bin/curl Bypass
+personal-vpn app remove 1
+personal-vpn app default Disabled
+personal-vpn site remove 1
+personal-vpn site default Disabled
+personal-vpn ports 17990 17991 7688
+personal-vpn connect ci --protocol reality
+personal-vpn pause
+sleep 1
+personal-vpn status --json | grep '"phase": "Paused"'
+personal-vpn retry
+for t in {1..30}; do personal-vpn status --json | grep -q '"phase": "Connected"' && break; sleep .2; done
+curl -q --proxy http://127.0.0.1:17990 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+personal-vpn logs --export "$proof/events.json"
+grep -q Paused "$proof/events.json"
+personal-vpn logs --clear
+personal-vpn logs | grep -Fx '[]'
+personal-vpn disconnect
+personal-vpn ports 17890 17891 7688
+GSETTINGS_BACKEND=memory /usr/bin/python3 -I - <<'PY'
+import sys
+sys.path.insert(0, "/usr/lib/personal-vpn")
+from operations import proxy_lease
+from policy import PORTS
+from gi.repository import Gio
+group = Gio.Settings.new("org.gnome.system.proxy")
+http = Gio.Settings.new("org.gnome.system.proxy.http")
+group["mode"]="none"
+old=http["port"]
+proxy_lease(ports=PORTS)
+assert group["mode"]=="manual" and http["port"]==17890
+http["host"]="changed-by-another-app"
+proxy_lease(restore=True)
+assert group["mode"]=="none" and http["port"]==old and http["host"]=="changed-by-another-app"
+PY
+echo "PASS site import/export, live Block, Proxy lock rejection, custom ports, pause, retry, logs and GNOME lease"
 source client/linux/tests/protected.sh
 xvfb-run -a /usr/bin/python3 client/linux/tests/gui.py
 personal-vpn remove ci

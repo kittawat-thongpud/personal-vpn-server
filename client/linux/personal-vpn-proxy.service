@@ -4,7 +4,8 @@ Description=Personal VPN loopback proxy (Peregrine)
 [Service]
 Type=notify
 ExecStart=/usr/lib/personal-vpn/pvn-runtime proxy
-StandardInput=file:%t/personal-vpn/proxy.json
+IPAccounting=yes
+ExecStopPost=/usr/lib/personal-vpn/pvn-runtime restore-proxy
 NoNewPrivileges=yes
 TimeoutStartSec=30
 TimeoutStopSec=12

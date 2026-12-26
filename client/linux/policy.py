@@ -10,7 +10,9 @@ from profiles import Problem, require, text
 ACTIONS = ("Tunnel", "Bypass", "Block")
 APP_ACTIONS = ACTIONS + ("TunnelOnly",)
 MODES = ("Disabled",) + ACTIONS
-PRESETS = ("lan", "mesh", "dns_shield", "kill_switch", "auto_recover", "system_proxy", "light")
+PRESETS = ("lan", "mesh", "dns_shield", "kill_switch", "auto_recover", "system_proxy", "light",
+           "ipv6_dns", "chain_reality")
+PORTS = {"http": 17890, "socks": 17891, "upstream": 7688}
 MAX_SITE = 512 * 1024
 FORMAT = "personal-vpn.site-tunnel"
 DIRECT, TRANSPORT = 17892, 17893
@@ -46,8 +48,13 @@ def targets(kind, raw):
 
 
 def validate(raw):
-    require(isinstance(raw, dict) and set(raw) <= set(PRESETS) | {"app", "site"}, "Invalid settings.")
+    require(isinstance(raw, dict) and set(raw) <= set(PRESETS) | {"app", "site", "ports"}, "Invalid settings.")
     result = {}
+    ports = raw.get("ports", {})
+    require(isinstance(ports, dict) and ports.keys() <= PORTS.keys())
+    result["ports"] = PORTS | ports
+    require(all(type(v) is int and 1024 <= v <= 65535 for v in result["ports"].values())
+            and len(set(result["ports"].values())) == 3, "Use three distinct ports from 1024 to 65535.")
     for key in PRESETS:
         value = raw.get(key, key == "auto_recover")
         require(type(value) is bool)
@@ -124,6 +131,8 @@ def check_mode(settings, mode, files=False):
     if mode == "proxy":
         require(not locks(settings) and not settings["kill_switch"],
                 "Tunnel Only and Kill Switch require TUN for DNS and leak protection.")
+    elif settings["chain_reality"]:
+        raise Problem("Disable upstream proxy chaining before using TUN.")
     elif files:
         for r in active(settings, "app"):
             if r["action"] == "TunnelOnly" or r["helpers"]:
@@ -141,11 +150,24 @@ def compile_policy(config, settings, mode):
     check_mode(s, mode)
     tun = mode == "tun"
     apps = active(s, "app") if tun else []
-    sites = active(s, "site")
+    sites = []
+    for group in active(s, "site"):
+        for target in targets(group["kind"], group["target"]):
+            score = len(target) if group["kind"] == "Domain" else ipaddress.ip_network(target).prefixlen
+            sites.append(dict(group, target=target, score=score))
+    sites.sort(key=lambda r: -r["score"])
     route = config["route"]
     rules = route.setdefault("rules", [])
     if tun:
         config["outbounds"][0]["routing_mark"] = TRANSPORT
+        config["dns"]["strategy"] = "prefer_ipv4" if s["ipv6_dns"] else "ipv4_only"
+    else:
+        for inbound in config["inbounds"]:
+            inbound["listen_port"] = s["ports"][inbound["type"]]
+        if s["chain_reality"] and config["outbounds"][0]["type"] == "vless":
+            config["outbounds"][0]["detour"] = "upstream"
+            config["outbounds"].append(dict(type="http", tag="upstream", server="127.0.0.1",
+                                            server_port=s["ports"]["upstream"]))
     if apps:
         route["find_process"] = True
     if apps or sites or s["dns_shield"]:
@@ -173,16 +195,16 @@ def compile_policy(config, settings, mode):
             else:
                 field = "ip_cidr" if r["kind"] == "IP" else "domain_suffix"
                 match = {field: targets(r["kind"], r["target"])}
+                if tun and field == "domain_suffix":
+                    dns_rule = (dict(action="predefined", rcode="REFUSED") if block else
+                                dict(server="remote", action="route"))
+                    config["dns"].setdefault("rules", []).append(dict(**match, **dns_rule))
             rules.append(decision(r["action"], **match))
-    if s["lan"]:
-        rules.append(decision("Bypass", ip_cidr=LAN))
-    if s["mesh"]:
-        rules.append(decision("Bypass", ip_cidr=MESH))
     default = s["app"]["mode"] if tun else "Disabled"
     if default == "Disabled":
         default = s["site"]["mode"]
     if default == "Block":
-        rules.append(decision("Block", network=["tcp", "udp"]))
+        rules.append(decision("Block"))
     elif default == "Bypass":
         route["final"] = "direct"
     if route["final"] == "direct" or any(r.get("outbound") == "direct" for r in rules):

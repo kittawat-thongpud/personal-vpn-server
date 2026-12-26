@@ -17,7 +17,8 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(len(d["rules"]), 3)
         c = render(PROFILE, "proxy", {"site": d})
         self.assertEqual(c["route"]["final"], "direct")
-        self.assertIn("192.0.2.0/24", c["route"]["rules"][1]["ip_cidr"])
+        self.assertTrue(any("192.0.2.0/24" in r.get("ip_cidr", []) and r.get("action") == "reject"
+                            for r in c["route"]["rules"]))
         self.assertEqual(c["route"]["rules"][1]["action"], "reject")
 
     def test_invalid_file(self):
