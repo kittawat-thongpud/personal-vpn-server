@@ -1,0 +1,65 @@
+protocol,rep,fault,monitor_only,combined,held_out,peer,monitors,users
+REALITY,0,ok,ok,ok,4,4,12,8
+REALITY,0,silent,ok,no_recent_payload,4,4,12,0
+REALITY,0,blind,alarm,observer_fault,4,4,0,8
+REALITY,0,no_app,alarm,unknown,4,4,0,0
+REALITY,0,one_user,ok,partial,4,4,12,4
+REALITY,0,all_users,ok,unavailable,0,4,12,0
+REALITY,0,link,unknown,unavailable,0,0,0,0
+REALITY,0,stopped,alarm,unavailable,0,4,0,0
+REALITY,1,silent,ok,no_recent_payload,4,4,12,0
+REALITY,1,blind,alarm,observer_fault,4,4,0,8
+REALITY,1,no_app,alarm,unknown,4,4,0,0
+REALITY,1,one_user,ok,partial,4,4,12,4
+REALITY,1,all_users,ok,unavailable,0,4,12,0
+REALITY,1,link,unknown,unavailable,0,0,0,0
+REALITY,1,stopped,alarm,unavailable,0,4,0,0
+REALITY,1,ok,ok,ok,4,4,12,8
+REALITY,2,blind,alarm,observer_fault,4,4,0,8
+REALITY,2,no_app,alarm,unknown,4,4,0,0
+REALITY,2,one_user,ok,partial,4,4,12,4
+REALITY,2,all_users,ok,unavailable,0,4,12,0
+REALITY,2,link,unknown,unavailable,0,0,0,0
+REALITY,2,stopped,alarm,unavailable,0,4,0,0
+REALITY,2,ok,ok,ok,4,4,12,8
+REALITY,2,silent,ok,no_recent_payload,4,4,12,0
+REALITY,3,no_app,alarm,unknown,4,4,0,0
+REALITY,3,one_user,ok,partial,4,4,12,4
+REALITY,3,all_users,ok,unavailable,0,4,12,0
+REALITY,3,link,unknown,unavailable,0,0,0,0
+REALITY,3,stopped,alarm,unavailable,0,4,0,0
+REALITY,3,ok,ok,ok,4,4,12,8
+REALITY,3,silent,ok,no_recent_payload,4,4,12,0
+REALITY,3,blind,alarm,observer_fault,4,4,0,8
+Hysteria 2,0,ok,ok,ok,4,4,12,8
+Hysteria 2,0,silent,ok,no_recent_payload,4,4,12,0
+Hysteria 2,0,blind,alarm,observer_fault,4,4,0,8
+Hysteria 2,0,no_app,alarm,unknown,4,4,0,0
+Hysteria 2,0,one_user,ok,partial,4,4,12,4
+Hysteria 2,0,all_users,ok,unavailable,0,4,12,0
+Hysteria 2,0,link,unknown,unavailable,0,0,0,0
+Hysteria 2,0,stopped,alarm,unavailable,0,4,0,0
+Hysteria 2,1,silent,ok,no_recent_payload,4,4,12,0
+Hysteria 2,1,blind,alarm,observer_fault,4,4,0,8
+Hysteria 2,1,no_app,alarm,unknown,4,4,0,0
+Hysteria 2,1,one_user,ok,partial,4,4,12,4
+Hysteria 2,1,all_users,ok,unavailable,0,4,12,0
+Hysteria 2,1,link,unknown,unavailable,0,0,0,0
+Hysteria 2,1,stopped,alarm,unavailable,0,4,0,0
+Hysteria 2,1,ok,ok,ok,4,4,12,8
+Hysteria 2,2,blind,alarm,observer_fault,4,4,0,8
+Hysteria 2,2,no_app,alarm,unknown,4,4,0,0
+Hysteria 2,2,one_user,ok,partial,4,4,12,4
+Hysteria 2,2,all_users,ok,unavailable,0,4,12,0
+Hysteria 2,2,link,unknown,unavailable,0,0,0,0
+Hysteria 2,2,stopped,alarm,unavailable,0,4,0,0
+Hysteria 2,2,ok,ok,ok,4,4,12,8
+Hysteria 2,2,silent,ok,no_recent_payload,4,4,12,0
+Hysteria 2,3,no_app,alarm,unknown,4,4,0,0
+Hysteria 2,3,one_user,ok,partial,4,4,12,4
+Hysteria 2,3,all_users,ok,unavailable,0,4,12,0
+Hysteria 2,3,link,unknown,unavailable,0,0,0,0
+Hysteria 2,3,stopped,alarm,unavailable,0,4,0,0
+Hysteria 2,3,ok,ok,ok,4,4,12,8
+Hysteria 2,3,silent,ok,no_recent_payload,4,4,12,0
+Hysteria 2,3,blind,alarm,observer_fault,4,4,0,8

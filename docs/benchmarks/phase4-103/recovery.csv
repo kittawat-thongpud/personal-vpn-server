@@ -1,0 +1,705 @@
+rep,n,seconds,user,protocol,arm,old_ms,trial_ms,retained_ms,fallback,ok_ms
+0,2,5,0,REALITY,retain,113.858,342.355,342.271,False,342.271
+0,2,5,1,Hysteria 2,retain,114.015,342.355,114.74,False,114.74
+0,2,5,0,REALITY,cold,,,,False,396.975
+0,2,5,1,Hysteria 2,cold,,,,False,397.49
+0,2,15,0,REALITY,retain,114.658,342.482,342.385,False,342.385
+0,2,15,1,Hysteria 2,retain,114.149,342.482,114.533,False,114.533
+0,2,15,0,REALITY,cold,,,,False,399.663
+0,2,15,1,Hysteria 2,cold,,,,False,398.443
+0,2,60,0,REALITY,retain,114.839,342.532,342.419,False,342.419
+0,2,60,1,Hysteria 2,retain,,342.532,342.515,False,342.515
+0,2,60,0,REALITY,cold,,,,False,400.804
+0,2,60,1,Hysteria 2,cold,,,,False,401.312
+0,2,0,0,REALITY,retain,,3004.534,,True,3397.88
+0,2,0,1,Hysteria 2,retain,,3004.534,,True,3398.831
+0,2,0,0,REALITY,cold,,,,False,393.193
+0,2,0,1,Hysteria 2,cold,,,,False,394.204
+0,20,5,0,REALITY,retain,114.035,350.611,344.423,False,344.423
+0,20,5,1,Hysteria 2,retain,114.567,350.611,118.794,False,118.794
+0,20,5,2,REALITY,retain,114.579,350.611,346.754,False,346.754
+0,20,5,3,Hysteria 2,retain,114.902,350.611,118.181,False,118.181
+0,20,5,4,REALITY,retain,114.349,350.611,345.008,False,345.008
+0,20,5,5,Hysteria 2,retain,114.937,350.611,119.777,False,119.777
+0,20,5,6,REALITY,retain,114.432,350.611,345.82,False,345.82
+0,20,5,7,Hysteria 2,retain,114.881,350.611,119.315,False,119.315
+0,20,5,8,REALITY,retain,115.247,350.611,346.518,False,346.518
+0,20,5,9,Hysteria 2,retain,114.722,350.611,120.514,False,120.514
+0,20,5,10,REALITY,retain,115.233,350.611,350.566,False,350.566
+0,20,5,11,Hysteria 2,retain,115.003,350.611,119.676,False,119.676
+0,20,5,12,REALITY,retain,115.087,350.611,350.153,False,350.153
+0,20,5,13,Hysteria 2,retain,115.541,350.611,120.217,False,120.217
+0,20,5,14,REALITY,retain,115.379,350.611,348.279,False,348.279
+0,20,5,15,Hysteria 2,retain,115.643,350.611,121.565,False,121.565
+0,20,5,16,REALITY,retain,116.188,350.611,349.56,False,349.56
+0,20,5,17,Hysteria 2,retain,116.168,350.611,121.708,False,121.708
+0,20,5,18,REALITY,retain,115.95,350.611,349.283,False,349.283
+0,20,5,19,Hysteria 2,retain,116.206,350.611,121.83,False,121.83
+0,20,5,0,REALITY,cold,,,,False,656.238
+0,20,5,1,Hysteria 2,cold,,,,False,702.178
+0,20,5,2,REALITY,cold,,,,False,654.02
+0,20,5,3,Hysteria 2,cold,,,,False,684.013
+0,20,5,4,REALITY,cold,,,,False,552.044
+0,20,5,5,Hysteria 2,cold,,,,False,663.751
+0,20,5,6,REALITY,cold,,,,False,455.03
+0,20,5,7,Hysteria 2,cold,,,,False,594.008
+0,20,5,8,REALITY,cold,,,,False,654.432
+0,20,5,9,Hysteria 2,cold,,,,False,562.773
+0,20,5,10,REALITY,cold,,,,False,633.929
+0,20,5,11,Hysteria 2,cold,,,,False,654.495
+0,20,5,12,REALITY,cold,,,,False,492.604
+0,20,5,13,Hysteria 2,cold,,,,False,652.239
+0,20,5,14,REALITY,cold,,,,False,656.812
+0,20,5,15,Hysteria 2,cold,,,,False,582.644
+0,20,5,16,REALITY,cold,,,,False,542.482
+0,20,5,17,Hysteria 2,cold,,,,False,701.777
+0,20,5,18,REALITY,cold,,,,False,701.648
+0,20,5,19,Hysteria 2,cold,,,,False,702.055
+0,20,15,0,REALITY,retain,114.031,350.795,346.52,False,346.52
+0,20,15,1,Hysteria 2,retain,114.466,350.795,117.746,False,117.746
+0,20,15,2,REALITY,retain,113.954,350.795,345.461,False,345.461
+0,20,15,3,Hysteria 2,retain,114.53,350.795,117.555,False,117.555
+0,20,15,4,REALITY,retain,114.09,350.795,345.608,False,345.608
+0,20,15,5,Hysteria 2,retain,114.266,350.795,118.708,False,118.708
+0,20,15,6,REALITY,retain,114.744,350.795,347.996,False,347.996
+0,20,15,7,Hysteria 2,retain,114.429,350.795,118.87,False,118.87
+0,20,15,8,REALITY,retain,114.547,350.795,348.668,False,348.668
+0,20,15,9,Hysteria 2,retain,114.933,350.795,120.385,False,120.385
+0,20,15,10,REALITY,retain,115.075,350.795,348.987,False,348.987
+0,20,15,11,Hysteria 2,retain,115.581,350.795,120.352,False,120.352
+0,20,15,12,REALITY,retain,115.617,350.795,347.609,False,347.609
+0,20,15,13,Hysteria 2,retain,115.444,350.795,122.418,False,122.418
+0,20,15,14,REALITY,retain,115.334,350.795,350.381,False,350.381
+0,20,15,15,Hysteria 2,retain,115.515,350.795,121.446,False,121.446
+0,20,15,16,REALITY,retain,115.499,350.795,350.77,False,350.77
+0,20,15,17,Hysteria 2,retain,115.855,350.795,122.403,False,122.403
+0,20,15,18,REALITY,retain,115.878,350.795,350.581,False,350.581
+0,20,15,19,Hysteria 2,retain,115.929,350.795,122.37,False,122.37
+0,20,15,0,REALITY,cold,,,,False,480.102
+0,20,15,1,Hysteria 2,cold,,,,False,704.875
+0,20,15,2,REALITY,cold,,,,False,595.796
+0,20,15,3,Hysteria 2,cold,,,,False,617.007
+0,20,15,4,REALITY,cold,,,,False,701.422
+0,20,15,5,Hysteria 2,cold,,,,False,601.836
+0,20,15,6,REALITY,cold,,,,False,701.025
+0,20,15,7,Hysteria 2,cold,,,,False,704.575
+0,20,15,8,REALITY,cold,,,,False,701.144
+0,20,15,9,Hysteria 2,cold,,,,False,604.776
+0,20,15,10,REALITY,cold,,,,False,655.479
+0,20,15,11,Hysteria 2,cold,,,,False,691.59
+0,20,15,12,REALITY,cold,,,,False,551.822
+0,20,15,13,Hysteria 2,cold,,,,False,651.615
+0,20,15,14,REALITY,cold,,,,False,582.504
+0,20,15,15,Hysteria 2,cold,,,,False,656.27
+0,20,15,16,REALITY,cold,,,,False,651.06
+0,20,15,17,Hysteria 2,cold,,,,False,693.137
+0,20,15,18,REALITY,cold,,,,False,550.242
+0,20,15,19,Hysteria 2,cold,,,,False,656.405
+0,20,60,0,REALITY,retain,113.823,352.509,345.496,False,345.496
+0,20,60,1,Hysteria 2,retain,,352.509,346.116,False,346.116
+0,20,60,2,REALITY,retain,113.946,352.509,345.605,False,345.605
+0,20,60,3,Hysteria 2,retain,,352.509,346.912,False,346.912
+0,20,60,4,REALITY,retain,113.884,352.509,345.89,False,345.89
+0,20,60,5,Hysteria 2,retain,,352.509,347.051,False,347.051
+0,20,60,6,REALITY,retain,114.486,352.509,346.065,False,346.065
+0,20,60,7,Hysteria 2,retain,,352.509,347.022,False,347.022
+0,20,60,8,REALITY,retain,114.347,352.509,349.004,False,349.004
+0,20,60,9,Hysteria 2,retain,,352.509,347.278,False,347.278
+0,20,60,10,REALITY,retain,114.634,352.509,350.229,False,350.229
+0,20,60,11,Hysteria 2,retain,,352.509,351.508,False,351.508
+0,20,60,12,REALITY,retain,114.615,352.509,349.259,False,349.259
+0,20,60,13,Hysteria 2,retain,,352.509,352.408,False,352.408
+0,20,60,14,REALITY,retain,115.016,352.509,352.096,False,352.096
+0,20,60,15,Hysteria 2,retain,,352.509,352.465,False,352.465
+0,20,60,16,REALITY,retain,115.359,352.509,352.165,False,352.165
+0,20,60,17,Hysteria 2,retain,,352.509,351.569,False,351.569
+0,20,60,18,REALITY,retain,115.379,352.509,349.739,False,349.739
+0,20,60,19,Hysteria 2,retain,,352.509,352.483,False,352.483
+0,20,60,0,REALITY,cold,,,,False,584.203
+0,20,60,1,Hysteria 2,cold,,,,False,651.612
+0,20,60,2,REALITY,cold,,,,False,698.804
+0,20,60,3,Hysteria 2,cold,,,,False,641.235
+0,20,60,4,REALITY,cold,,,,False,639.627
+0,20,60,5,Hysteria 2,cold,,,,False,698.913
+0,20,60,6,REALITY,cold,,,,False,505.182
+0,20,60,7,Hysteria 2,cold,,,,False,704.605
+0,20,60,8,REALITY,cold,,,,False,682.084
+0,20,60,9,Hysteria 2,cold,,,,False,689.877
+0,20,60,10,REALITY,cold,,,,False,689.292
+0,20,60,11,Hysteria 2,cold,,,,False,655.461
+0,20,60,12,REALITY,cold,,,,False,598.009
+0,20,60,13,Hysteria 2,cold,,,,False,651.073
+0,20,60,14,REALITY,cold,,,,False,703.507
+0,20,60,15,Hysteria 2,cold,,,,False,608.024
+0,20,60,16,REALITY,cold,,,,False,708.69
+0,20,60,17,Hysteria 2,cold,,,,False,685.882
+0,20,60,18,REALITY,cold,,,,False,655.536
+0,20,60,19,Hysteria 2,cold,,,,False,657.316
+0,20,0,0,REALITY,retain,,3009.273,,True,3548.173
+0,20,0,1,Hysteria 2,retain,,3009.273,,True,3640.922
+0,20,0,2,REALITY,retain,,3009.273,,True,3681.175
+0,20,0,3,Hysteria 2,retain,,3009.273,,True,3682.714
+0,20,0,4,REALITY,retain,,3009.273,,True,3632.01
+0,20,0,5,Hysteria 2,retain,,3009.273,,True,3682.606
+0,20,0,6,REALITY,retain,,3009.273,,True,3691.389
+0,20,0,7,Hysteria 2,retain,,3009.273,,True,3633.092
+0,20,0,8,REALITY,retain,,3009.273,,True,3590.829
+0,20,0,9,Hysteria 2,retain,,3009.273,,True,3691.979
+0,20,0,10,REALITY,retain,,3009.273,,True,3688.785
+0,20,0,11,Hysteria 2,retain,,3009.273,,True,3676.087
+0,20,0,12,REALITY,retain,,3009.273,,True,3673.78
+0,20,0,13,Hysteria 2,retain,,3009.273,,True,3640.03
+0,20,0,14,REALITY,retain,,3009.273,,True,3681.131
+0,20,0,15,Hysteria 2,retain,,3009.273,,True,3580.282
+0,20,0,16,REALITY,retain,,3009.273,,True,3574.943
+0,20,0,17,Hysteria 2,retain,,3009.273,,True,3639.889
+0,20,0,18,REALITY,retain,,3009.273,,True,3641.908
+0,20,0,19,Hysteria 2,retain,,3009.273,,True,3597.049
+0,20,0,0,REALITY,cold,,,,False,670.642
+0,20,0,1,Hysteria 2,cold,,,,False,686.351
+0,20,0,2,REALITY,cold,,,,False,674.732
+0,20,0,3,Hysteria 2,cold,,,,False,571.059
+0,20,0,4,REALITY,cold,,,,False,617.946
+0,20,0,5,Hysteria 2,cold,,,,False,629.898
+0,20,0,6,REALITY,cold,,,,False,670.048
+0,20,0,7,Hysteria 2,cold,,,,False,576.962
+0,20,0,8,REALITY,cold,,,,False,668.644
+0,20,0,9,Hysteria 2,cold,,,,False,668.943
+0,20,0,10,REALITY,cold,,,,False,668.77
+0,20,0,11,Hysteria 2,cold,,,,False,637.022
+0,20,0,12,REALITY,cold,,,,False,579.468
+0,20,0,13,Hysteria 2,cold,,,,False,672.344
+0,20,0,14,REALITY,cold,,,,False,670.17
+0,20,0,15,Hysteria 2,cold,,,,False,618.035
+0,20,0,16,REALITY,cold,,,,False,634.158
+0,20,0,17,Hysteria 2,cold,,,,False,564.985
+0,20,0,18,REALITY,cold,,,,False,606.775
+0,20,0,19,Hysteria 2,cold,,,,False,619.639
+1,20,5,0,Hysteria 2,cold,,,,False,764.083
+1,20,5,1,REALITY,cold,,,,False,600.495
+1,20,5,2,Hysteria 2,cold,,,,False,701.023
+1,20,5,3,REALITY,cold,,,,False,604.758
+1,20,5,4,Hysteria 2,cold,,,,False,664.688
+1,20,5,5,REALITY,cold,,,,False,761.422
+1,20,5,6,Hysteria 2,cold,,,,False,720.782
+1,20,5,7,REALITY,cold,,,,False,754.146
+1,20,5,8,Hysteria 2,cold,,,,False,763.184
+1,20,5,9,REALITY,cold,,,,False,647.865
+1,20,5,10,Hysteria 2,cold,,,,False,762.996
+1,20,5,11,REALITY,cold,,,,False,753.082
+1,20,5,12,Hysteria 2,cold,,,,False,664.426
+1,20,5,13,REALITY,cold,,,,False,660.163
+1,20,5,14,Hysteria 2,cold,,,,False,700.976
+1,20,5,15,REALITY,cold,,,,False,768.84
+1,20,5,16,Hysteria 2,cold,,,,False,744.686
+1,20,5,17,REALITY,cold,,,,False,606.668
+1,20,5,18,Hysteria 2,cold,,,,False,748.174
+1,20,5,19,REALITY,cold,,,,False,762.133
+1,20,5,0,Hysteria 2,retain,114.825,353.56,119.597,False,119.597
+1,20,5,1,REALITY,retain,115.21,353.56,347.82,False,347.82
+1,20,5,2,Hysteria 2,retain,115.791,353.56,119.721,False,119.721
+1,20,5,3,REALITY,retain,115.366,353.56,347.368,False,347.368
+1,20,5,4,Hysteria 2,retain,115.053,353.56,121.575,False,121.575
+1,20,5,5,REALITY,retain,114.435,353.56,350.465,False,350.465
+1,20,5,6,Hysteria 2,retain,115.137,353.56,121.966,False,121.966
+1,20,5,7,REALITY,retain,115.556,353.56,349.83,False,349.83
+1,20,5,8,Hysteria 2,retain,115.577,353.56,122.387,False,122.387
+1,20,5,9,REALITY,retain,115.829,353.56,350.274,False,350.274
+1,20,5,10,Hysteria 2,retain,116.728,353.56,123.616,False,123.616
+1,20,5,11,REALITY,retain,117.307,353.56,351.284,False,351.284
+1,20,5,12,Hysteria 2,retain,116.747,353.56,123.015,False,123.015
+1,20,5,13,REALITY,retain,116.174,353.56,351.594,False,351.594
+1,20,5,14,Hysteria 2,retain,116.163,353.56,124.291,False,124.291
+1,20,5,15,REALITY,retain,116.904,353.56,352.824,False,352.824
+1,20,5,16,Hysteria 2,retain,116.579,353.56,125.699,False,125.699
+1,20,5,17,REALITY,retain,117.246,353.56,353.149,False,353.149
+1,20,5,18,Hysteria 2,retain,117.739,353.56,125.929,False,125.929
+1,20,5,19,REALITY,retain,117.721,353.56,353.513,False,353.513
+1,20,15,0,Hysteria 2,cold,,,,False,662.985
+1,20,15,1,REALITY,cold,,,,False,694.736
+1,20,15,2,Hysteria 2,cold,,,,False,762.895
+1,20,15,3,REALITY,cold,,,,False,606.683
+1,20,15,4,Hysteria 2,cold,,,,False,761.847
+1,20,15,5,REALITY,cold,,,,False,716.081
+1,20,15,6,Hysteria 2,cold,,,,False,656.648
+1,20,15,7,REALITY,cold,,,,False,707.242
+1,20,15,8,Hysteria 2,cold,,,,False,598.456
+1,20,15,9,REALITY,cold,,,,False,757.977
+1,20,15,10,Hysteria 2,cold,,,,False,721.426
+1,20,15,11,REALITY,cold,,,,False,757.123
+1,20,15,12,Hysteria 2,cold,,,,False,758.464
+1,20,15,13,REALITY,cold,,,,False,757.664
+1,20,15,14,Hysteria 2,cold,,,,False,664.163
+1,20,15,15,REALITY,cold,,,,False,752.383
+1,20,15,16,Hysteria 2,cold,,,,False,755.392
+1,20,15,17,REALITY,cold,,,,False,759.773
+1,20,15,18,Hysteria 2,cold,,,,False,708.196
+1,20,15,19,REALITY,cold,,,,False,789.57
+1,20,15,0,Hysteria 2,retain,114.11,353.925,123.713,False,123.713
+1,20,15,1,REALITY,retain,113.831,353.925,346.386,False,346.386
+1,20,15,2,Hysteria 2,retain,115.045,353.925,120.582,False,120.582
+1,20,15,3,REALITY,retain,115.207,353.925,348.891,False,348.891
+1,20,15,4,Hysteria 2,retain,114.858,353.925,123.689,False,123.689
+1,20,15,5,REALITY,retain,114.328,353.925,349.118,False,349.118
+1,20,15,6,Hysteria 2,retain,115.026,353.925,123.622,False,123.622
+1,20,15,7,REALITY,retain,115.169,353.925,348.548,False,348.548
+1,20,15,8,Hysteria 2,retain,115.882,353.925,123.405,False,123.405
+1,20,15,9,REALITY,retain,115.342,353.925,350.841,False,350.841
+1,20,15,10,Hysteria 2,retain,115.574,353.925,124.021,False,124.021
+1,20,15,11,REALITY,retain,115.747,353.925,351.414,False,351.414
+1,20,15,12,Hysteria 2,retain,116.267,353.925,124.996,False,124.996
+1,20,15,13,REALITY,retain,115.901,353.925,351.253,False,351.253
+1,20,15,14,Hysteria 2,retain,116.408,353.925,126.285,False,126.285
+1,20,15,15,REALITY,retain,116.477,353.925,353.286,False,353.286
+1,20,15,16,Hysteria 2,retain,116.796,353.925,126.232,False,126.232
+1,20,15,17,REALITY,retain,116.817,353.925,353.118,False,353.118
+1,20,15,18,Hysteria 2,retain,116.987,353.925,126.212,False,126.212
+1,20,15,19,REALITY,retain,116.97,353.925,353.869,False,353.869
+1,20,60,0,Hysteria 2,cold,,,,False,712.029
+1,20,60,1,REALITY,cold,,,,False,754.563
+1,20,60,2,Hysteria 2,cold,,,,False,700.098
+1,20,60,3,REALITY,cold,,,,False,759.701
+1,20,60,4,Hysteria 2,cold,,,,False,760.769
+1,20,60,5,REALITY,cold,,,,False,605.375
+1,20,60,6,Hysteria 2,cold,,,,False,750.546
+1,20,60,7,REALITY,cold,,,,False,693.665
+1,20,60,8,Hysteria 2,cold,,,,False,729.176
+1,20,60,9,REALITY,cold,,,,False,762.176
+1,20,60,10,Hysteria 2,cold,,,,False,749.766
+1,20,60,11,REALITY,cold,,,,False,768.436
+1,20,60,12,Hysteria 2,cold,,,,False,747.337
+1,20,60,13,REALITY,cold,,,,False,691.626
+1,20,60,14,Hysteria 2,cold,,,,False,694.039
+1,20,60,15,REALITY,cold,,,,False,712.867
+1,20,60,16,Hysteria 2,cold,,,,False,755.066
+1,20,60,17,REALITY,cold,,,,False,760.117
+1,20,60,18,Hysteria 2,cold,,,,False,611.19
+1,20,60,19,REALITY,cold,,,,False,691.149
+1,20,60,0,Hysteria 2,retain,,358.584,347.393,False,347.393
+1,20,60,1,REALITY,retain,114.104,358.584,349.115,False,349.115
+1,20,60,2,Hysteria 2,retain,,358.584,348.157,False,348.157
+1,20,60,3,REALITY,retain,114.482,358.584,350.844,False,350.844
+1,20,60,4,Hysteria 2,retain,,358.584,350.487,False,350.487
+1,20,60,5,REALITY,retain,114.424,358.584,349.587,False,349.587
+1,20,60,6,Hysteria 2,retain,,358.584,350.276,False,350.276
+1,20,60,7,REALITY,retain,115.274,358.584,352.111,False,352.111
+1,20,60,8,Hysteria 2,retain,,358.584,352.384,False,352.384
+1,20,60,9,REALITY,retain,115.211,358.584,351.31,False,351.31
+1,20,60,10,Hysteria 2,retain,,358.584,351.61,False,351.61
+1,20,60,11,REALITY,retain,115.525,358.584,353.96,False,353.96
+1,20,60,12,Hysteria 2,retain,,358.584,354.945,False,354.945
+1,20,60,13,REALITY,retain,116.667,358.584,356.97,False,356.97
+1,20,60,14,Hysteria 2,retain,,358.584,358.55,False,358.55
+1,20,60,15,REALITY,retain,116.603,358.584,353.545,False,353.545
+1,20,60,16,Hysteria 2,retain,,358.584,354.61,False,354.61
+1,20,60,17,REALITY,retain,117.291,358.584,357.196,False,357.196
+1,20,60,18,Hysteria 2,retain,,358.584,355.419,False,355.419
+1,20,60,19,REALITY,retain,117.316,358.584,356.894,False,356.894
+1,20,0,0,Hysteria 2,cold,,,,False,687.869
+1,20,0,1,REALITY,cold,,,,False,728.993
+1,20,0,2,Hysteria 2,cold,,,,False,733.792
+1,20,0,3,REALITY,cold,,,,False,727.633
+1,20,0,4,Hysteria 2,cold,,,,False,685.927
+1,20,0,5,REALITY,cold,,,,False,633.522
+1,20,0,6,Hysteria 2,cold,,,,False,733.49
+1,20,0,7,REALITY,cold,,,,False,681.144
+1,20,0,8,Hysteria 2,cold,,,,False,733.56
+1,20,0,9,REALITY,cold,,,,False,628.903
+1,20,0,10,Hysteria 2,cold,,,,False,729.126
+1,20,0,11,REALITY,cold,,,,False,681.968
+1,20,0,12,Hysteria 2,cold,,,,False,680.962
+1,20,0,13,REALITY,cold,,,,False,730.24
+1,20,0,14,Hysteria 2,cold,,,,False,684.465
+1,20,0,15,REALITY,cold,,,,False,726.701
+1,20,0,16,Hysteria 2,cold,,,,False,727.591
+1,20,0,17,REALITY,cold,,,,False,730.865
+1,20,0,18,Hysteria 2,cold,,,,False,733.513
+1,20,0,19,REALITY,cold,,,,False,694.134
+1,20,0,0,Hysteria 2,retain,,3013.977,,True,3733.555
+1,20,0,1,REALITY,retain,,3013.977,,True,3741.789
+1,20,0,2,Hysteria 2,retain,,3013.977,,True,3743.696
+1,20,0,3,REALITY,retain,,3013.977,,True,3749.336
+1,20,0,4,Hysteria 2,retain,,3013.977,,True,3741.707
+1,20,0,5,REALITY,retain,,3013.977,,True,3713.71
+1,20,0,6,Hysteria 2,retain,,3013.977,,True,3733.999
+1,20,0,7,REALITY,retain,,3013.977,,True,3693.647
+1,20,0,8,Hysteria 2,retain,,3013.977,,True,3707.616
+1,20,0,9,REALITY,retain,,3013.977,,True,3680.289
+1,20,0,10,Hysteria 2,retain,,3013.977,,True,3742.536
+1,20,0,11,REALITY,retain,,3013.977,,True,3745.322
+1,20,0,12,Hysteria 2,retain,,3013.977,,True,3750.052
+1,20,0,13,REALITY,retain,,3013.977,,True,3742.694
+1,20,0,14,Hysteria 2,retain,,3013.977,,True,3736.488
+1,20,0,15,REALITY,retain,,3013.977,,True,3735.118
+1,20,0,16,Hysteria 2,retain,,3013.977,,True,3743.089
+1,20,0,17,REALITY,retain,,3013.977,,True,3735.922
+1,20,0,18,Hysteria 2,retain,,3013.977,,True,3714.687
+1,20,0,19,REALITY,retain,,3013.977,,True,3745.662
+1,2,5,0,Hysteria 2,cold,,,,False,398.128
+1,2,5,1,REALITY,cold,,,,False,397.603
+1,2,5,0,Hysteria 2,retain,114.44,342.625,114.714,False,114.714
+1,2,5,1,REALITY,retain,113.927,342.625,342.565,False,342.565
+1,2,15,0,Hysteria 2,cold,,,,False,397.827
+1,2,15,1,REALITY,cold,,,,False,397.385
+1,2,15,0,Hysteria 2,retain,113.984,342.598,114.802,False,114.802
+1,2,15,1,REALITY,retain,114.083,342.598,342.519,False,342.519
+1,2,60,0,Hysteria 2,cold,,,,False,398.037
+1,2,60,1,REALITY,cold,,,,False,397.941
+1,2,60,0,Hysteria 2,retain,,342.805,342.737,False,342.737
+1,2,60,1,REALITY,retain,114.775,342.805,342.25,False,342.25
+1,2,0,0,Hysteria 2,cold,,,,False,394.545
+1,2,0,1,REALITY,cold,,,,False,393.948
+1,2,0,0,Hysteria 2,retain,,3005.113,,True,3400.1
+1,2,0,1,REALITY,retain,,3005.113,,True,3400.493
+2,2,5,0,REALITY,cold,,,,False,397.923
+2,2,5,1,Hysteria 2,cold,,,,False,398.019
+2,2,5,0,REALITY,retain,114.557,341.834,341.764,False,341.764
+2,2,5,1,Hysteria 2,retain,114.311,341.834,114.44,False,114.44
+2,2,15,0,REALITY,cold,,,,False,400.494
+2,2,15,1,Hysteria 2,cold,,,,False,400.983
+2,2,15,0,REALITY,retain,114.411,342.065,341.994,False,341.994
+2,2,15,1,Hysteria 2,retain,114.042,342.065,114.605,False,114.605
+2,2,60,0,REALITY,cold,,,,False,396.378
+2,2,60,1,Hysteria 2,cold,,,,False,396.876
+2,2,60,0,REALITY,retain,114.571,342.662,341.69,False,341.69
+2,2,60,1,Hysteria 2,retain,,342.662,342.622,False,342.622
+2,2,0,0,REALITY,cold,,,,False,393.574
+2,2,0,1,Hysteria 2,cold,,,,False,394.028
+2,2,0,0,REALITY,retain,,3004.921,,True,3398.066
+2,2,0,1,Hysteria 2,retain,,3004.921,,True,3398.671
+2,20,5,0,REALITY,cold,,,,False,709.433
+2,20,5,1,Hysteria 2,cold,,,,False,659.676
+2,20,5,2,REALITY,cold,,,,False,706.872
+2,20,5,3,Hysteria 2,cold,,,,False,610.698
+2,20,5,4,REALITY,cold,,,,False,623.356
+2,20,5,5,Hysteria 2,cold,,,,False,620.349
+2,20,5,6,REALITY,cold,,,,False,708.211
+2,20,5,7,Hysteria 2,cold,,,,False,659.859
+2,20,5,8,REALITY,cold,,,,False,707.007
+2,20,5,9,Hysteria 2,cold,,,,False,609.156
+2,20,5,10,REALITY,cold,,,,False,659.785
+2,20,5,11,Hysteria 2,cold,,,,False,705.302
+2,20,5,12,REALITY,cold,,,,False,708.925
+2,20,5,13,Hysteria 2,cold,,,,False,621.468
+2,20,5,14,REALITY,cold,,,,False,659.734
+2,20,5,15,Hysteria 2,cold,,,,False,664.703
+2,20,5,16,REALITY,cold,,,,False,704.831
+2,20,5,17,Hysteria 2,cold,,,,False,605.861
+2,20,5,18,REALITY,cold,,,,False,708.875
+2,20,5,19,Hysteria 2,cold,,,,False,711.001
+2,20,5,0,REALITY,retain,114.101,351.841,346.492,False,346.492
+2,20,5,1,Hysteria 2,retain,114.176,351.841,118.098,False,118.098
+2,20,5,2,REALITY,retain,114.014,351.841,346.556,False,346.556
+2,20,5,3,Hysteria 2,retain,114.067,351.841,117.842,False,117.842
+2,20,5,4,REALITY,retain,114.394,351.841,347.56,False,347.56
+2,20,5,5,Hysteria 2,retain,114.638,351.841,118.155,False,118.155
+2,20,5,6,REALITY,retain,114.306,351.841,348.82,False,348.82
+2,20,5,7,Hysteria 2,retain,114.466,351.841,119.781,False,119.781
+2,20,5,8,REALITY,retain,114.75,351.841,350.556,False,350.556
+2,20,5,9,Hysteria 2,retain,115.06,351.841,121.789,False,121.789
+2,20,5,10,REALITY,retain,114.894,351.841,349.212,False,349.212
+2,20,5,11,Hysteria 2,retain,115.105,351.841,121.564,False,121.564
+2,20,5,12,REALITY,retain,115.395,351.841,350.189,False,350.189
+2,20,5,13,Hysteria 2,retain,115.304,351.841,122.08,False,122.08
+2,20,5,14,REALITY,retain,115.351,351.841,351.813,False,351.813
+2,20,5,15,Hysteria 2,retain,115.897,351.841,122.177,False,122.177
+2,20,5,16,REALITY,retain,116.048,351.841,349.83,False,349.83
+2,20,5,17,Hysteria 2,retain,115.846,351.841,122.606,False,122.606
+2,20,5,18,REALITY,retain,115.912,351.841,351.634,False,351.634
+2,20,5,19,Hysteria 2,retain,116.139,351.841,122.535,False,122.535
+2,20,15,0,REALITY,cold,,,,False,642.179
+2,20,15,1,Hysteria 2,cold,,,,False,645.345
+2,20,15,2,REALITY,cold,,,,False,687.125
+2,20,15,3,Hysteria 2,cold,,,,False,644.671
+2,20,15,4,REALITY,cold,,,,False,636.596
+2,20,15,5,Hysteria 2,cold,,,,False,642.153
+2,20,15,6,REALITY,cold,,,,False,690.033
+2,20,15,7,Hysteria 2,cold,,,,False,640.233
+2,20,15,8,REALITY,cold,,,,False,686.149
+2,20,15,9,Hysteria 2,cold,,,,False,639.025
+2,20,15,10,REALITY,cold,,,,False,688.026
+2,20,15,11,Hysteria 2,cold,,,,False,681.528
+2,20,15,12,REALITY,cold,,,,False,594.561
+2,20,15,13,Hysteria 2,cold,,,,False,643.56
+2,20,15,14,REALITY,cold,,,,False,638.425
+2,20,15,15,Hysteria 2,cold,,,,False,689.139
+2,20,15,16,REALITY,cold,,,,False,688.512
+2,20,15,17,Hysteria 2,cold,,,,False,689.055
+2,20,15,18,REALITY,cold,,,,False,686.102
+2,20,15,19,Hysteria 2,cold,,,,False,642.004
+2,20,15,0,REALITY,retain,114.276,350.364,345.649,False,345.649
+2,20,15,1,Hysteria 2,retain,114.119,350.364,118.076,False,118.076
+2,20,15,2,REALITY,retain,113.77,350.364,345.544,False,345.544
+2,20,15,3,Hysteria 2,retain,114.36,350.364,118.319,False,118.319
+2,20,15,4,REALITY,retain,114.104,350.364,346.144,False,346.144
+2,20,15,5,Hysteria 2,retain,114.288,350.364,118.659,False,118.659
+2,20,15,6,REALITY,retain,114.484,350.364,346.483,False,346.483
+2,20,15,7,Hysteria 2,retain,114.42,350.364,121.37,False,121.37
+2,20,15,8,REALITY,retain,114.587,350.364,347.463,False,347.463
+2,20,15,9,Hysteria 2,retain,114.831,350.364,121.76,False,121.76
+2,20,15,10,REALITY,retain,114.991,350.364,347.773,False,347.773
+2,20,15,11,Hysteria 2,retain,114.997,350.364,121.01,False,121.01
+2,20,15,12,REALITY,retain,115.187,350.364,347.723,False,347.723
+2,20,15,13,Hysteria 2,retain,115.25,350.364,122.415,False,122.415
+2,20,15,14,REALITY,retain,115.574,350.364,348.975,False,348.975
+2,20,15,15,Hysteria 2,retain,115.527,350.364,122.516,False,122.516
+2,20,15,16,REALITY,retain,115.768,350.364,349.733,False,349.733
+2,20,15,17,Hysteria 2,retain,116.096,350.364,122.85,False,122.85
+2,20,15,18,REALITY,retain,115.843,350.364,350.34,False,350.34
+2,20,15,19,Hysteria 2,retain,116.077,350.364,123.536,False,123.536
+2,20,60,0,REALITY,cold,,,,False,651.883
+2,20,60,1,Hysteria 2,cold,,,,False,702.703
+2,20,60,2,REALITY,cold,,,,False,698.78
+2,20,60,3,Hysteria 2,cold,,,,False,467.416
+2,20,60,4,REALITY,cold,,,,False,647.345
+2,20,60,5,Hysteria 2,cold,,,,False,620.979
+2,20,60,6,REALITY,cold,,,,False,696.362
+2,20,60,7,Hysteria 2,cold,,,,False,664.701
+2,20,60,8,REALITY,cold,,,,False,665.542
+2,20,60,9,Hysteria 2,cold,,,,False,605.045
+2,20,60,10,REALITY,cold,,,,False,647.418
+2,20,60,11,Hysteria 2,cold,,,,False,655.527
+2,20,60,12,REALITY,cold,,,,False,691.472
+2,20,60,13,Hysteria 2,cold,,,,False,652.911
+2,20,60,14,REALITY,cold,,,,False,699.889
+2,20,60,15,Hysteria 2,cold,,,,False,704.111
+2,20,60,16,REALITY,cold,,,,False,687.789
+2,20,60,17,Hysteria 2,cold,,,,False,614.535
+2,20,60,18,REALITY,cold,,,,False,583.669
+2,20,60,19,Hysteria 2,cold,,,,False,700.936
+2,20,60,0,REALITY,retain,113.868,352.347,344.966,False,344.966
+2,20,60,1,Hysteria 2,retain,,352.347,347.103,False,347.103
+2,20,60,2,REALITY,retain,113.813,352.347,345.018,False,345.018
+2,20,60,3,Hysteria 2,retain,,352.347,346.806,False,346.806
+2,20,60,4,REALITY,retain,113.856,352.347,345.438,False,345.438
+2,20,60,5,Hysteria 2,retain,,352.347,346.851,False,346.851
+2,20,60,6,REALITY,retain,114.179,352.347,345.585,False,345.585
+2,20,60,7,Hysteria 2,retain,,352.347,348.178,False,348.178
+2,20,60,8,REALITY,retain,114.2,352.347,347.169,False,347.169
+2,20,60,9,Hysteria 2,retain,,352.347,347.828,False,347.828
+2,20,60,10,REALITY,retain,114.736,352.347,348.952,False,348.952
+2,20,60,11,Hysteria 2,retain,,352.347,348.789,False,348.789
+2,20,60,12,REALITY,retain,114.871,352.347,348.89,False,348.89
+2,20,60,13,Hysteria 2,retain,,352.347,348.75,False,348.75
+2,20,60,14,REALITY,retain,114.975,352.347,350.008,False,350.008
+2,20,60,15,Hysteria 2,retain,,352.347,349.263,False,349.263
+2,20,60,16,REALITY,retain,115.101,352.347,350.708,False,350.708
+2,20,60,17,Hysteria 2,retain,,352.347,352.225,False,352.225
+2,20,60,18,REALITY,retain,115.35,352.347,350.744,False,350.744
+2,20,60,19,Hysteria 2,retain,,352.347,352.316,False,352.316
+2,20,0,0,REALITY,cold,,,,False,640.693
+2,20,0,1,Hysteria 2,cold,,,,False,671.303
+2,20,0,2,REALITY,cold,,,,False,688.294
+2,20,0,3,Hysteria 2,cold,,,,False,640.98
+2,20,0,4,REALITY,cold,,,,False,621.848
+2,20,0,5,Hysteria 2,cold,,,,False,640.816
+2,20,0,6,REALITY,cold,,,,False,640.649
+2,20,0,7,Hysteria 2,cold,,,,False,639.653
+2,20,0,8,REALITY,cold,,,,False,626.756
+2,20,0,9,Hysteria 2,cold,,,,False,643.505
+2,20,0,10,REALITY,cold,,,,False,617.712
+2,20,0,11,Hysteria 2,cold,,,,False,582.236
+2,20,0,12,REALITY,cold,,,,False,639.732
+2,20,0,13,Hysteria 2,cold,,,,False,671.201
+2,20,0,14,REALITY,cold,,,,False,644.403
+2,20,0,15,Hysteria 2,cold,,,,False,583.345
+2,20,0,16,REALITY,cold,,,,False,570.742
+2,20,0,17,Hysteria 2,cold,,,,False,619.638
+2,20,0,18,REALITY,cold,,,,False,688.46
+2,20,0,19,Hysteria 2,cold,,,,False,689.921
+2,20,0,0,REALITY,retain,,3009.327,,True,3693.333
+2,20,0,1,Hysteria 2,retain,,3009.327,,True,3681.203
+2,20,0,2,REALITY,retain,,3009.327,,True,3680.553
+2,20,0,3,Hysteria 2,retain,,3009.327,,True,3675.578
+2,20,0,4,REALITY,retain,,3009.327,,True,3674.192
+2,20,0,5,Hysteria 2,retain,,3009.327,,True,3631.354
+2,20,0,6,REALITY,retain,,3009.327,,True,3682.575
+2,20,0,7,Hysteria 2,retain,,3009.327,,True,3627.995
+2,20,0,8,REALITY,retain,,3009.327,,True,3627.935
+2,20,0,9,Hysteria 2,retain,,3009.327,,True,3632.084
+2,20,0,10,REALITY,retain,,3009.327,,True,3675.238
+2,20,0,11,Hysteria 2,retain,,3009.327,,True,3627.186
+2,20,0,12,REALITY,retain,,3009.327,,True,3685.922
+2,20,0,13,Hysteria 2,retain,,3009.327,,True,3677.41
+2,20,0,14,REALITY,retain,,3009.327,,True,3675.39
+2,20,0,15,Hysteria 2,retain,,3009.327,,True,3686.341
+2,20,0,16,REALITY,retain,,3009.327,,True,3674.273
+2,20,0,17,Hysteria 2,retain,,3009.327,,True,3681.087
+2,20,0,18,REALITY,retain,,3009.327,,True,3680.301
+2,20,0,19,Hysteria 2,retain,,3009.327,,True,3637.964
+3,20,5,0,Hysteria 2,retain,113.749,348.449,116.501,False,116.501
+3,20,5,1,REALITY,retain,113.855,348.449,343.681,False,343.681
+3,20,5,2,Hysteria 2,retain,113.786,348.449,116.945,False,116.945
+3,20,5,3,REALITY,retain,113.867,348.449,343.637,False,343.637
+3,20,5,4,Hysteria 2,retain,113.961,348.449,117.671,False,117.671
+3,20,5,5,REALITY,retain,114.457,348.449,344.549,False,344.549
+3,20,5,6,Hysteria 2,retain,114.361,348.449,118.66,False,118.66
+3,20,5,7,REALITY,retain,114.339,348.449,348.299,False,348.299
+3,20,5,8,Hysteria 2,retain,114.233,348.449,119.122,False,119.122
+3,20,5,9,REALITY,retain,114.437,348.449,345.185,False,345.185
+3,20,5,10,Hysteria 2,retain,114.448,348.449,119.212,False,119.212
+3,20,5,11,REALITY,retain,114.634,348.449,346.491,False,346.491
+3,20,5,12,Hysteria 2,retain,114.76,348.449,120.355,False,120.355
+3,20,5,13,REALITY,retain,114.729,348.449,347.203,False,347.203
+3,20,5,14,Hysteria 2,retain,114.888,348.449,120.154,False,120.154
+3,20,5,15,REALITY,retain,114.895,348.449,348.394,False,348.394
+3,20,5,16,Hysteria 2,retain,115.025,348.449,120.759,False,120.759
+3,20,5,17,REALITY,retain,115.052,348.449,348.42,False,348.42
+3,20,5,18,Hysteria 2,retain,115.246,348.449,120.784,False,120.784
+3,20,5,19,REALITY,retain,115.219,348.449,347.474,False,347.474
+3,20,5,0,Hysteria 2,cold,,,,False,595.281
+3,20,5,1,REALITY,cold,,,,False,551.339
+3,20,5,2,Hysteria 2,cold,,,,False,597.02
+3,20,5,3,REALITY,cold,,,,False,596.409
+3,20,5,4,Hysteria 2,cold,,,,False,598.608
+3,20,5,5,REALITY,cold,,,,False,548.088
+3,20,5,6,Hysteria 2,cold,,,,False,592.035
+3,20,5,7,REALITY,cold,,,,False,600.423
+3,20,5,8,Hysteria 2,cold,,,,False,597.25
+3,20,5,9,REALITY,cold,,,,False,582.376
+3,20,5,10,Hysteria 2,cold,,,,False,600.382
+3,20,5,11,REALITY,cold,,,,False,429.977
+3,20,5,12,Hysteria 2,cold,,,,False,599.974
+3,20,5,13,REALITY,cold,,,,False,527.601
+3,20,5,14,Hysteria 2,cold,,,,False,584.728
+3,20,5,15,REALITY,cold,,,,False,636.225
+3,20,5,16,Hysteria 2,cold,,,,False,595.203
+3,20,5,17,REALITY,cold,,,,False,599.941
+3,20,5,18,Hysteria 2,cold,,,,False,583.107
+3,20,5,19,REALITY,cold,,,,False,543.15
+3,20,15,0,Hysteria 2,retain,113.755,346.858,115.877,False,115.877
+3,20,15,1,REALITY,retain,113.478,346.858,343.805,False,343.805
+3,20,15,2,Hysteria 2,retain,113.742,346.858,116.214,False,116.214
+3,20,15,3,REALITY,retain,113.456,346.858,344.069,False,344.069
+3,20,15,4,Hysteria 2,retain,113.802,346.858,117.783,False,117.783
+3,20,15,5,REALITY,retain,113.902,346.858,343.37,False,343.37
+3,20,15,6,Hysteria 2,retain,113.955,346.858,117.599,False,117.599
+3,20,15,7,REALITY,retain,114.068,346.858,344.163,False,344.163
+3,20,15,8,Hysteria 2,retain,114.191,346.858,117.509,False,117.509
+3,20,15,9,REALITY,retain,114.08,346.858,344.643,False,344.643
+3,20,15,10,Hysteria 2,retain,114.292,346.858,118.558,False,118.558
+3,20,15,11,REALITY,retain,114.399,346.858,345.145,False,345.145
+3,20,15,12,Hysteria 2,retain,114.443,346.858,119.947,False,119.947
+3,20,15,13,REALITY,retain,114.475,346.858,345.351,False,345.351
+3,20,15,14,Hysteria 2,retain,114.612,346.858,119.916,False,119.916
+3,20,15,15,REALITY,retain,115.123,346.858,346.049,False,346.049
+3,20,15,16,Hysteria 2,retain,115.068,346.858,120.467,False,120.467
+3,20,15,17,REALITY,retain,115.527,346.858,346.622,False,346.622
+3,20,15,18,Hysteria 2,retain,115.216,346.858,120.24,False,120.24
+3,20,15,19,REALITY,retain,115.517,346.858,346.841,False,346.841
+3,20,15,0,Hysteria 2,cold,,,,False,534.488
+3,20,15,1,REALITY,cold,,,,False,539.093
+3,20,15,2,Hysteria 2,cold,,,,False,628.49
+3,20,15,3,REALITY,cold,,,,False,633.845
+3,20,15,4,Hysteria 2,cold,,,,False,590.484
+3,20,15,5,REALITY,cold,,,,False,627.949
+3,20,15,6,Hysteria 2,cold,,,,False,596.963
+3,20,15,7,REALITY,cold,,,,False,633.723
+3,20,15,8,Hysteria 2,cold,,,,False,538.402
+3,20,15,9,REALITY,cold,,,,False,592.967
+3,20,15,10,Hysteria 2,cold,,,,False,544.177
+3,20,15,11,REALITY,cold,,,,False,593.323
+3,20,15,12,Hysteria 2,cold,,,,False,637.11
+3,20,15,13,REALITY,cold,,,,False,583.284
+3,20,15,14,Hysteria 2,cold,,,,False,593.02
+3,20,15,15,REALITY,cold,,,,False,638.046
+3,20,15,16,Hysteria 2,cold,,,,False,634.915
+3,20,15,17,REALITY,cold,,,,False,534.4
+3,20,15,18,Hysteria 2,cold,,,,False,540.975
+3,20,15,19,REALITY,cold,,,,False,528.053
+3,20,60,0,Hysteria 2,retain,,348.792,345.246,False,345.246
+3,20,60,1,REALITY,retain,113.959,348.792,344.409,False,344.409
+3,20,60,2,Hysteria 2,retain,,348.792,345.045,False,345.045
+3,20,60,3,REALITY,retain,113.902,348.792,344.211,False,344.211
+3,20,60,4,Hysteria 2,retain,,348.792,345.784,False,345.784
+3,20,60,5,REALITY,retain,114.03,348.792,344.331,False,344.331
+3,20,60,6,Hysteria 2,retain,,348.792,345.757,False,345.757
+3,20,60,7,REALITY,retain,114.258,348.792,345.878,False,345.878
+3,20,60,8,Hysteria 2,retain,,348.792,346.198,False,346.198
+3,20,60,9,REALITY,retain,114.192,348.792,345.638,False,345.638
+3,20,60,10,Hysteria 2,retain,,348.792,347.756,False,347.756
+3,20,60,11,REALITY,retain,114.525,348.792,346.829,False,346.829
+3,20,60,12,Hysteria 2,retain,,348.792,346.297,False,346.297
+3,20,60,13,REALITY,retain,115.163,348.792,346.732,False,346.732
+3,20,60,14,Hysteria 2,retain,,348.792,347.519,False,347.519
+3,20,60,15,REALITY,retain,114.748,348.792,347.849,False,347.849
+3,20,60,16,Hysteria 2,retain,,348.792,348.275,False,348.275
+3,20,60,17,REALITY,retain,115.015,348.792,348.776,False,348.776
+3,20,60,18,Hysteria 2,retain,,348.792,348.37,False,348.37
+3,20,60,19,REALITY,retain,115.624,348.792,348.697,False,348.697
+3,20,60,0,Hysteria 2,cold,,,,False,607.236
+3,20,60,1,REALITY,cold,,,,False,602.332
+3,20,60,2,Hysteria 2,cold,,,,False,554.126
+3,20,60,3,REALITY,cold,,,,False,555.339
+3,20,60,4,Hysteria 2,cold,,,,False,603.455
+3,20,60,5,REALITY,cold,,,,False,569.656
+3,20,60,6,Hysteria 2,cold,,,,False,537.938
+3,20,60,7,REALITY,cold,,,,False,641.545
+3,20,60,8,Hysteria 2,cold,,,,False,600.351
+3,20,60,9,REALITY,cold,,,,False,555.982
+3,20,60,10,Hysteria 2,cold,,,,False,604.17
+3,20,60,11,REALITY,cold,,,,False,607.339
+3,20,60,12,Hysteria 2,cold,,,,False,603.377
+3,20,60,13,REALITY,cold,,,,False,585.65
+3,20,60,14,Hysteria 2,cold,,,,False,605.756
+3,20,60,15,REALITY,cold,,,,False,604.723
+3,20,60,16,Hysteria 2,cold,,,,False,537.869
+3,20,60,17,REALITY,cold,,,,False,633.899
+3,20,60,18,Hysteria 2,cold,,,,False,605.222
+3,20,60,19,REALITY,cold,,,,False,488.379
+3,20,0,0,Hysteria 2,retain,,3007.957,,True,3545.466
+3,20,0,1,REALITY,retain,,3007.957,,True,3586.965
+3,20,0,2,Hysteria 2,retain,,3007.957,,True,3591.054
+3,20,0,3,REALITY,retain,,3007.957,,True,3596.729
+3,20,0,4,Hysteria 2,retain,,3007.957,,True,3598.291
+3,20,0,5,REALITY,retain,,3007.957,,True,3541.445
+3,20,0,6,Hysteria 2,retain,,3007.957,,True,3504.292
+3,20,0,7,REALITY,retain,,3007.957,,True,3575.012
+3,20,0,8,Hysteria 2,retain,,3007.957,,True,3550.921
+3,20,0,9,REALITY,retain,,3007.957,,True,3597.865
+3,20,0,10,Hysteria 2,retain,,3007.957,,True,3471.062
+3,20,0,11,REALITY,retain,,3007.957,,True,3494.31
+3,20,0,12,Hysteria 2,retain,,3007.957,,True,3592.157
+3,20,0,13,REALITY,retain,,3007.957,,True,3597.197
+3,20,0,14,Hysteria 2,retain,,3007.957,,True,3598.386
+3,20,0,15,REALITY,retain,,3007.957,,True,3590.103
+3,20,0,16,Hysteria 2,retain,,3007.957,,True,3587.388
+3,20,0,17,REALITY,retain,,3007.957,,True,3542.222
+3,20,0,18,Hysteria 2,retain,,3007.957,,True,3596.019
+3,20,0,19,REALITY,retain,,3007.957,,True,3602.773
+3,20,0,0,Hysteria 2,cold,,,,False,578.759
+3,20,0,1,REALITY,cold,,,,False,576.324
+3,20,0,2,Hysteria 2,cold,,,,False,579.343
+3,20,0,3,REALITY,cold,,,,False,469.052
+3,20,0,4,Hysteria 2,cold,,,,False,578.89
+3,20,0,5,REALITY,cold,,,,False,618.158
+3,20,0,6,Hysteria 2,cold,,,,False,607.504
+3,20,0,7,REALITY,cold,,,,False,606.898
+3,20,0,8,Hysteria 2,cold,,,,False,529.3
+3,20,0,9,REALITY,cold,,,,False,530.477
+3,20,0,10,Hysteria 2,cold,,,,False,469.315
+3,20,0,11,REALITY,cold,,,,False,467.588
+3,20,0,12,Hysteria 2,cold,,,,False,579.439
+3,20,0,13,REALITY,cold,,,,False,568.02
+3,20,0,14,Hysteria 2,cold,,,,False,627.037
+3,20,0,15,REALITY,cold,,,,False,568.143
+3,20,0,16,Hysteria 2,cold,,,,False,529.991
+3,20,0,17,REALITY,cold,,,,False,517.558
+3,20,0,18,Hysteria 2,cold,,,,False,579.664
+3,20,0,19,REALITY,cold,,,,False,525.224
+3,2,5,0,Hysteria 2,retain,113.868,341.508,114.331,False,114.331
+3,2,5,1,REALITY,retain,113.651,341.508,341.454,False,341.454
+3,2,5,0,Hysteria 2,cold,,,,False,397.069
+3,2,5,1,REALITY,cold,,,,False,396.808
+3,2,15,0,Hysteria 2,retain,114.107,341.527,114.391,False,114.391
+3,2,15,1,REALITY,retain,113.699,341.527,341.454,False,341.454
+3,2,15,0,Hysteria 2,cold,,,,False,396.826
+3,2,15,1,REALITY,cold,,,,False,396.441
+3,2,60,0,Hysteria 2,retain,,341.795,341.761,False,341.761
+3,2,60,1,REALITY,retain,113.54,341.795,341.499,False,341.499
+3,2,60,0,Hysteria 2,cold,,,,False,397.763
+3,2,60,1,REALITY,cold,,,,False,396.881
+3,2,0,0,Hysteria 2,retain,,3004.27,,True,3397.68
+3,2,0,1,REALITY,retain,,3004.27,,True,3397.275
+3,2,0,0,Hysteria 2,cold,,,,False,393.501
+3,2,0,1,REALITY,cold,,,,False,393.561
