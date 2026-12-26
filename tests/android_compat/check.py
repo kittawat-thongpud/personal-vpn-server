@@ -199,6 +199,22 @@ if report:
         writer.writerows(report)
 (root/"errors.json").write_text(json.dumps(errors,indent=2))
 print(version,suite,len(report),"observations",len(errors),"errors")
+if suite=="iplogin":
+    # Matching the measured routing model and passing the user journey are separate outcomes.
+    outcomes=[]
+    for entry in report:
+        if entry["id"].split("-")[-1] not in ("app","site","lockedsite"):
+            continue
+        for kind in ("private","public"):
+            outcomes.append(dict(id=entry["id"],endpoint=kind,
+                                 reachable=entry[kind+"Path"]=="physical" and "200" in entry[kind]))
+    (root/"availability.json").write_text(json.dumps(outcomes,indent=2))
+    for state in ("unvalidated","portal"):
+        probes=[r for r in outcomes if "-"+state+"-" in r["id"]]
+        ok=sum(r["reachable"] for r in probes)
+        print(version,state,"HTTP Bypass login",ok,"of",len(probes),"reachable")
+        if probes and ok!=len(probes):
+            print("::warning::Bypass login unavailable with "+state+" on "+version)
 if errors:
     print(*errors[:28],sep="\n")
     raise SystemExit(1)

@@ -173,15 +173,17 @@ class CompatibilityTest {
         probe("released")
     }
     private fun cycle(ap:String) {
-        sh("svc wifi disable")
-        requireState("wifi down"){wifi==null}
-        control("set/"+ap)
-        // onLost precedes completion of radio shutdown on this emulator.
-        Thread.sleep(3500)
-        sh("svc wifi enable")
-        if (!waitFor(16){wifi!=null}) {
+        check(!current.active)
+        // Prepare only the disconnected fixture. Never retry a product observation.
+        for (setup in 1..3) {
+            sh("svc data disable")
+            sh("svc wifi disable")
+            requireState("wifi down"){wifi==null}
+            control("set/"+ap)
+            Thread.sleep(4000)
             sh("svc wifi enable")
-            sh("cmd wifi connect-network AndroidWifi open")
+            if (waitFor(17){wifi!=null && cell==null}) break
+            println("Radio setup "+setup+" "+network()+" "+sh("cmd wifi status").take(120))
         }
         requireState("new wifi",50){wifi!=null && cell==null && (if(ap=="portal") portal else !portal)}
         Thread.sleep(3800)
@@ -307,7 +309,15 @@ class CompatibilityTest {
         Repository.instrumentedDiagnostics=true
         file.writeText("")
         try {
+            // The first telephony subscription may appear after the shell boot flag.
+            Thread.sleep(7500)
+            for (setup in 1..3) {
+                sh("svc data disable")
+                sh("svc wifi enable")
+                if (waitFor(12){wifi!=null && cell==null}) break
+            }
             requireState("initial wifi",50){wifi!=null && cell==null}
+            Thread.sleep(4000)
             for(name in listOf("hy","re")){
                 proto=name
                 Repository.clearLogs()
