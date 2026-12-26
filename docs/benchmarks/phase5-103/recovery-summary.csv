@@ -1,0 +1,121 @@
+server,arm,down,users,protocol,trials,success,p50,p95
+phase4,retain,5,2,REALITY,4,4,342.01750000000004,342.565
+phase4,retain,5,2,Hysteria 2,4,4,114.577,114.74
+phase4,retain,5,20,REALITY,40,40,348.40700000000004,352.824
+phase4,retain,5,20,Hysteria 2,40,40,120.4345,124.291
+phase4,retain,15,2,REALITY,4,4,342.1895,342.519
+phase4,retain,15,2,Hysteria 2,4,4,114.569,114.802
+phase4,retain,15,20,REALITY,40,40,347.666,353.118
+phase4,retain,15,20,Hysteria 2,40,40,120.79599999999999,126.212
+phase4,retain,60,2,REALITY,4,4,341.97,342.419
+phase4,retain,60,2,Hysteria 2,4,4,342.5685,342.737
+phase4,retain,60,20,REALITY,40,40,348.921,356.894
+phase4,retain,60,20,Hysteria 2,40,40,348.2265,354.945
+phase4,retain,dead,2,REALITY,4,4,3397.973,3400.493
+phase4,retain,dead,2,Hysteria 2,4,4,3398.751,3400.1
+phase4,retain,dead,20,REALITY,40,40,3675.314,3745.322
+phase4,retain,dead,20,Hysteria 2,40,40,3640.476,3743.089
+phase4,retain,all live,2,REALITY,12,12,342.122,342.565
+phase4,retain,all live,2,Hysteria 2,12,12,114.727,342.737
+phase4,retain,all live,20,REALITY,120,120,348.40700000000004,353.513
+phase4,retain,all live,20,Hysteria 2,120,120,122.41650000000001,352.408
+phase4,cold,5,2,REALITY,4,4,397.289,397.923
+phase4,cold,5,2,Hysteria 2,4,4,397.7545,398.128
+phase4,cold,5,20,REALITY,40,40,650.9425,761.422
+phase4,cold,5,20,Hysteria 2,40,40,657.0855,762.996
+phase4,cold,15,2,REALITY,4,4,398.524,400.494
+phase4,cold,15,2,Hysteria 2,4,4,398.135,400.983
+phase4,cold,15,20,REALITY,40,40,646.6195,757.977
+phase4,cold,15,20,Hysteria 2,40,40,645.008,758.464
+phase4,cold,60,2,REALITY,4,4,397.41099999999994,400.804
+phase4,cold,60,2,Hysteria 2,4,4,397.9,401.312
+phase4,cold,60,20,REALITY,40,40,660.539,760.117
+phase4,cold,60,20,Hysteria 2,40,40,654.1859999999999,750.546
+phase4,cold,dead,2,REALITY,4,4,393.5675,393.948
+phase4,cold,dead,2,Hysteria 2,4,4,394.116,394.545
+phase4,cold,dead,20,REALITY,40,40,636.9449999999999,728.993
+phase4,cold,dead,20,Hysteria 2,40,40,638.3375000000001,733.513
+phase4,cold,all live,2,REALITY,12,12,397.494,400.804
+phase4,cold,all live,2,Hysteria 2,12,12,397.923,401.312
+phase4,cold,all live,20,REALITY,120,120,652.9515,760.117
+phase4,cold,all live,20,Hysteria 2,120,120,652.575,758.464
+stock,retain,5,2,REALITY,4,4,342.3615,342.715
+stock,retain,5,2,Hysteria 2,4,4,114.855,114.981
+stock,retain,5,20,REALITY,40,40,347.18399999999997,350.095
+stock,retain,5,20,Hysteria 2,40,40,119.201,122.494
+stock,retain,15,2,REALITY,4,4,342.6635,343.088
+stock,retain,15,2,Hysteria 2,4,4,114.83000000000001,114.99
+stock,retain,15,20,REALITY,40,40,346.2085,349.726
+stock,retain,15,20,Hysteria 2,40,40,118.8655,121.657
+stock,retain,60,2,REALITY,4,4,342.4705,343.001
+stock,retain,60,2,Hysteria 2,4,4,342.8025,342.981
+stock,retain,60,20,REALITY,40,40,347.0,353.79
+stock,retain,60,20,Hysteria 2,40,40,347.313,351.544
+stock,retain,dead,2,REALITY,4,4,3400.5985,3401.918
+stock,retain,dead,2,Hysteria 2,4,4,3400.794,3401.405
+stock,retain,dead,20,REALITY,40,40,3581.9390000000003,3677.974
+stock,retain,dead,20,Hysteria 2,40,40,3584.815,3669.765
+stock,retain,all live,2,REALITY,12,12,342.573,343.088
+stock,retain,all live,2,Hysteria 2,12,12,114.92099999999999,342.981
+stock,retain,all live,20,REALITY,120,120,346.6495,350.471
+stock,retain,all live,20,Hysteria 2,120,120,120.25,349.449
+stock,cold,5,2,REALITY,4,4,397.6575,397.917
+stock,cold,5,2,Hysteria 2,4,4,397.938,398.958
+stock,cold,5,20,REALITY,40,40,609.815,695.58
+stock,cold,5,20,Hysteria 2,40,40,603.0229999999999,675.656
+stock,cold,15,2,REALITY,4,4,399.2955,400.922
+stock,cold,15,2,Hysteria 2,4,4,400.2385,401.853
+stock,cold,15,20,REALITY,40,40,612.918,686.018
+stock,cold,15,20,Hysteria 2,40,40,614.4855,690.05
+stock,cold,60,2,REALITY,4,4,400.57550000000003,447.177
+stock,cold,60,2,Hysteria 2,4,4,400.8985,448.204
+stock,cold,60,20,REALITY,40,40,593.495,646.353
+stock,cold,60,20,Hysteria 2,40,40,593.235,693.645
+stock,cold,dead,2,REALITY,4,4,394.584,395.251
+stock,cold,dead,2,Hysteria 2,4,4,395.01149999999996,395.196
+stock,cold,dead,20,REALITY,40,40,575.6769999999999,633.958
+stock,cold,dead,20,Hysteria 2,40,40,574.6245,679.996
+stock,cold,all live,2,REALITY,12,12,397.85249999999996,447.177
+stock,cold,all live,2,Hysteria 2,12,12,398.9,448.204
+stock,cold,all live,20,REALITY,120,120,598.9515,689.997
+stock,cold,all live,20,Hysteria 2,120,120,598.3675000000001,690.237
+stock,smart,5,2,REALITY,4,4,342.589,342.924
+stock,smart,5,2,Hysteria 2,4,4,114.95349999999999,115.371
+stock,smart,5,20,REALITY,40,40,347.255,349.99
+stock,smart,5,20,Hysteria 2,40,40,119.749,123.062
+stock,smart,15,2,REALITY,4,4,342.6555,342.861
+stock,smart,15,2,Hysteria 2,4,4,114.9965,115.135
+stock,smart,15,20,REALITY,40,40,346.3025,350.528
+stock,smart,15,20,Hysteria 2,40,40,119.3075,121.851
+stock,smart,60,2,REALITY,4,4,342.3275,342.702
+stock,smart,60,2,Hysteria 2,4,4,342.913,343.126
+stock,smart,60,20,REALITY,40,40,347.64700000000005,351.761
+stock,smart,60,20,Hysteria 2,40,40,347.9915,352.262
+stock,smart,dead,2,REALITY,4,4,393.993,394.258
+stock,smart,dead,2,Hysteria 2,4,4,394.83050000000003,396.056
+stock,smart,dead,20,REALITY,40,40,585.0029999999999,675.628
+stock,smart,dead,20,Hysteria 2,40,40,587.678,636.518
+stock,smart,all live,2,REALITY,12,12,342.554,342.924
+stock,smart,all live,2,Hysteria 2,12,12,115.132,343.126
+stock,smart,all live,20,REALITY,120,120,346.759,351.531
+stock,smart,all live,20,Hysteria 2,120,120,120.3115,350.172
+forward,smart,5,2,REALITY,4,4,342.70000000000005,342.773
+forward,smart,5,2,Hysteria 2,4,4,114.9415,114.992
+forward,smart,5,20,REALITY,40,40,347.142,349.917
+forward,smart,5,20,Hysteria 2,40,40,119.7855,122.343
+forward,smart,15,2,REALITY,4,4,342.457,342.935
+forward,smart,15,2,Hysteria 2,4,4,114.8845,115.106
+forward,smart,15,20,REALITY,40,40,346.485,350.183
+forward,smart,15,20,Hysteria 2,40,40,119.3485,123.757
+forward,smart,60,2,REALITY,4,4,342.505,342.681
+forward,smart,60,2,Hysteria 2,4,4,342.8365,343.067
+forward,smart,60,20,REALITY,40,40,346.9865,352.067
+forward,smart,60,20,Hysteria 2,40,40,347.01649999999995,352.005
+forward,smart,dead,2,REALITY,4,4,394.41949999999997,444.873
+forward,smart,dead,2,Hysteria 2,4,4,395.0655,396.47
+forward,smart,dead,20,REALITY,40,40,576.408,633.218
+forward,smart,dead,20,Hysteria 2,40,40,578.3125,660.35
+forward,smart,all live,2,REALITY,12,12,342.587,342.935
+forward,smart,all live,2,Hysteria 2,12,12,114.9785,343.067
+forward,smart,all live,20,REALITY,120,120,346.804,351.41
+forward,smart,all live,20,Hysteria 2,120,120,120.508,350.507

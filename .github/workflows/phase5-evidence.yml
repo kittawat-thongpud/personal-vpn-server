@@ -1,0 +1,31 @@
+name: Phase 5 evidence and offline replay
+on:
+  push:
+    branches: [bench/phase5-103]
+    paths:
+      - tests/phase5_evidence.py
+      - tests/phase5_report.py
+      - .github/workflows/phase5-evidence.yml
+      - docs/benchmarks/phase5-103/**
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay Phase 4 controls and Phase 5 aggregation without live services
+        run: |
+          python3 tests/test_phase5_observe.py
+          python3 scripts/gen_spec.py --check
+          python3 tests/phase5_report.py docs/benchmarks/phase5-103 "$RUNNER_TEMP/replay"
+          diff -ru --exclude=README.md docs/benchmarks/phase5-103 "$RUNNER_TEMP/replay"
+      - name: Check every job, revision and original JSON against the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/phase5_evidence.py docs/benchmarks/phase5-103
