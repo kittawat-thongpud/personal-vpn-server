@@ -47,11 +47,13 @@ def seed(flow):
     return local,relay,target,header,endpoint
 
 
-def verify_budget(b,flows,up,size):
+def verify_budget(b,flows,up,size,listener_size=None):
+    if listener_size is None:
+        listener_size=size if up else BASE
     ports=sockets()
     front=ports[b.transport[1]]
     back=[ports[f[-1][1]] for f in flows]
-    check(front['rb']==2*(size if up else BASE) and front['tb']==BASE*2,'transport buffer')
+    check(front['rb']==2*listener_size and front['tb']==BASE*2,'transport buffer')
     check(len(set(f[-1][1] for f in flows))==len(flows),'forward ports')
     check(all(v['rb']==(BASE if up else size) and v['tb']==BASE for v in back),
           'forward buffer '+str([(v['rb'],v['tb']) for v in back]))
@@ -118,13 +120,13 @@ def challenge(port,tcp,start,duration):
     return times
 
 
-def sample(b,flows,port,up,size,load,duration):
+def sample(b,flows,port,up,size,load,duration,listener_size=None):
     label,rate,batch=load
     if up:
         params=['slot',str(batch)+'ms'] if batch else []
         run('tc','qdisc','replace','dev','ifb1','root','handle','10:','netem','limit','10000',
             'delay',DELAY,*params)
-    before=verify_budget(b,flows,up,size)
+    before=verify_budget(b,flows,up,size,listener_size)
     q0=counters()
     token=os.urandom(PACK-12)
     start=TICK()+.10
@@ -143,7 +145,7 @@ def sample(b,flows,port,up,size,load,duration):
         times=tx.result()
         received,copies=rx.result()
         probes=echo.result()
-    after=verify_budget(b,flows,up,size)
+    after=verify_budget(b,flows,up,size,listener_size)
     q1=counters()
     n=len(flows)
     counts=[0]*n
