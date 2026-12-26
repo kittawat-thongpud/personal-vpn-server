@@ -36,7 +36,12 @@ class PolicyTest {
             .filter{it.optString("action")=="evaluate"}
         val first=evaluations(compiled(c)).single()
         assertEquals(listOf("shop.example"),first.getJSONArray("domain_suffix").strings())
-        assertEquals(0,first.getInt("rewrite_ttl"))
+        assertEquals(1,first.getInt("rewrite_ttl"))
+        assertTrue(first.getBoolean("disable_cache"))
+        val answers=JSONObject(compiled(c)).getJSONObject("dns").getJSONArray("rules").objects()
+            .filter { it.has("rewrite_ttl") }
+        assertEquals(3,answers.size)
+        assertTrue(answers.all { it.getInt("rewrite_ttl")==1 })
         for(plan in listOf(c.copy(dnsShield=true),c.copy(apps=Policy(Action.Tunnel,listOf(
             Rule("org.example.bank",Action.TunnelOnly,"App")))))) {
             val text=compiled(plan)

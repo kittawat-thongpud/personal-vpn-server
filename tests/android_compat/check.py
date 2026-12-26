@@ -18,7 +18,7 @@ cases = {
                 + ([] if legacy else ["site-locked"]),
     "mobility": ["wifi","both","cell-event","cell","bothback","settled","wifi-event","back","back-guard"],
     "iplogin": [state+"-"+label for state in ("unvalidated","portal")
-                for label in ("off","normal","site","lockedsite","guard","app","released")],
+                for label in ("off","normal","site","lockedsite","guard","block","unmatched","app","released")],
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
@@ -120,10 +120,10 @@ for proto in ("hy","re"):
                 actual=sides("login",nonce)
                 record[kind]=status
                 record[kind+"Path"]="+".join(actual) or "no receipt"
-                if blocked and not (candidate and label in ("site","lockedsite","app")):
+                if label=="block" or (blocked and not (candidate and label in ("site","lockedsite","app"))):
                     require(not actual and "200" not in status and "403" not in status,"paused path "+status)
                 else:
-                    path="tunnel" if label in ("normal","guard") else "physical"
+                    path="tunnel" if label in ("normal","guard","unmatched") else "physical"
                     require(actual=={path} and all(v["ip"]==addr for v in events["login",nonce]) and
                             ("403" if path=="tunnel" else "200") in status,kind+" "+status)
             continue
