@@ -17,14 +17,23 @@ def digest(path: Path) -> str:
 
 
 def version_code(version: str) -> int:
-    match = re.fullmatch(r"((?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2})(?:-dev\.([1-9][0-9]?))?", version)
+    match = re.fullmatch(r"((?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2})(?:-(dev|rc)\.([1-9][0-9]?))?", version)
     if not match:
         raise ValueError("Invalid shared client version")
     major, minor, patch = map(int, match[1].split("."))
     base = (major * 10000 + minor * 100 + patch) * 100
     if not base:
         raise ValueError("Invalid zero version")
-    return base - 100 + int(match[2]) if match[2] else base
+    if not match[2]:
+        return base
+    slot = int(match[3])
+    if match[2] == "rc":
+        if base < 1000400 or slot > 9:
+            raise ValueError("Invalid release candidate")
+        slot += 90
+    elif base >= 1000400 and slot > 90:
+        raise ValueError("Slots 91..99 are reserved for Android release candidates")
+    return base - 100 + slot
 
 
 def required_assets(version: str) -> set[str]:

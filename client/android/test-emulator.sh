@@ -64,7 +64,7 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
 case "${CLIENT_VERSION:-}" in
-  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*)
+  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*|1.0.4|1.0.4-dev.*|1.0.4-rc.*)
     baseline_version=0.9.8
     baseline_sha256=3b14c0859ea637ad681ae83b57749d91c51f1abee23325cc4d9725b4b3c63bb4
     target_version_code=$(PYTHONPATH="$project/../release" python3 -c 'import publish,sys;print(publish.version_code(sys.argv[1]))' "$CLIENT_VERSION")
@@ -98,7 +98,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     fi
     grep -F INSTALL_FAILED_UPDATE_INCOMPATIBLE "$RUNNER_TEMP/denied"
   fi
-  if [[ $CLIENT_VERSION == 1.0.1* || $CLIENT_VERSION == 1.0.2* || $CLIENT_VERSION == 1.0.3* ]]; then
+  if [[ $CLIENT_VERSION == 1.0.[1-4]* ]]; then
     previous=PersonalVPN-Android-1.0.0.apk
     gh release download client-v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
     printf '%s  %s\n' fc63b9bb0f92da20bce5849df9fd99f82492f4acb783cad2a5bbbd498ecc220b "$RUNNER_TEMP/$previous" | sha256sum -c -
@@ -109,7 +109,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     adb shell am force-stop "$package"
     echo "Verified signed intermediate version 1.0.0"
   fi
-  if [[ $CLIENT_VERSION == 1.0.2* || $CLIENT_VERSION == 1.0.3* ]]; then
+  if [[ $CLIENT_VERSION == 1.0.[2-4]* ]]; then
     previous=PersonalVPN-Android-1.0.1.apk
     gh release download client-v1.0.1 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
     printf '%s  %s\n' c9bd80579240ac841e8920cb97b0059a4afd735e25652e4342a14fa9c1857552 "$RUNNER_TEMP/$previous" | sha256sum -c -
@@ -120,7 +120,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     adb shell am force-stop "$package"
     echo "Verified signed intermediate version 1.0.1"
   fi
-  if [[ $CLIENT_VERSION == 1.0.3* ]]; then
+  if [[ $CLIENT_VERSION == 1.0.[34]* ]]; then
     previous=PersonalVPN-Android-1.0.2.apk
     gh release download client-v1.0.2 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
     printf '%s  %s\n' c8466f60d482273952b1ce76f9fbaa274fc58c3a22ab68ca6bffa64f05100e7d "$RUNNER_TEMP/$previous" | sha256sum -c -
@@ -131,17 +131,50 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     adb shell am force-stop "$package"
     echo "Verified signed intermediate version 1.0.2"
   fi
-  adb install -r "$project/app/build/outputs/apk/release/app-release.apk"
-  package_after="$(adb shell dumpsys package "$package")"
-  grep -F "versionCode=$target_version_code " <<< "$package_after"
-  grep -F "versionName=$CLIENT_VERSION" <<< "$package_after"
-  grep -F "$installed_before" <<< "$package_after"
-  grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' <<< "$package_after"
-  adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
-  if [[ $baseline_version == 0.9.8 ]]; then python3 "$project/../../scripts/ci/android-upgrade.py" verify; fi
-  adb shell pidof "$package"
-  echo "Signed Android $baseline_version → $CLIENT_VERSION upgrade retained install identity and notification permission"
+  if [[ $CLIENT_VERSION == 1.0.4* ]]; then
+    previous=PersonalVPN-Android-1.0.3.apk
+    gh release download client-v1.0.3 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
+    printf '%s  %s\n' fd86863a4e20aef826a22d241705e155445c9d1d2731622f6017dadbec3ba509 "$RUNNER_TEMP/$previous" | sha256sum -c -
+    adb install -r "$RUNNER_TEMP/$previous"
+    adb shell dumpsys package "$package" | grep -F 'versionCode=1000300 '
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    python3 "$project/../../scripts/ci/android-upgrade.py" verify
+    adb shell am force-stop "$package"
+    echo "Verified signed intermediate version 1.0.3"
+  fi
+  verify_upgrade() {
+    local package_after
+    adb install -r "$project/app/build/outputs/apk/release/app-release.apk"
+    package_after="$(adb shell dumpsys package "$package")"
+    grep -F "versionCode=$target_version_code " <<< "$package_after"
+    grep -F "versionName=$CLIENT_VERSION" <<< "$package_after"
+    grep -F "$installed_before" <<< "$package_after"
+    grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' <<< "$package_after"
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    if [[ $baseline_version == 0.9.8 ]]; then python3 "$project/../../scripts/ci/android-upgrade.py" verify; fi
+    adb shell pidof "$package"
+    echo "Signed Android $1 → $CLIENT_VERSION upgrade retained install identity and notification permission"
+  }
+  verify_upgrade "$baseline_version"
   adb uninstall "$package"
+  if [[ $CLIENT_VERSION == 1.0.4 ]]; then
+    # Exercise a second upgrade path without skipping the direct stable-to-stable test.
+    previous=PersonalVPN-Android-1.0.4-rc.1.apk
+    gh release download client-v1.0.4-rc.1 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
+    printf '%s  %s\n' 747ab9d40c92e7030a6e5bcf393914310264c30b1c2d7046abb00b884706de35 "$RUNNER_TEMP/$previous" | sha256sum -c -
+    adb install "$baseline"
+    adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+    python3 "$project/../../scripts/ci/android-upgrade.py" seed
+    adb install -r "$RUNNER_TEMP/$previous"
+    adb shell dumpsys package "$package" | grep -F 'versionCode=1000391 '
+    installed_before="$(adb shell dumpsys package "$package" | awk '/firstInstallTime=/{print; exit}')"
+    test -n "$installed_before"
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    python3 "$project/../../scripts/ci/android-upgrade.py" verify
+    adb shell am force-stop "$package"
+    verify_upgrade 1.0.4-rc.1
+    adb uninstall "$package"
+  fi
 fi
 # The debug integration suite uses a separate signing identity.
 rm -f -- "$project/app/build/outputs/apk/release/app-release.apk"

@@ -48,6 +48,9 @@ internal class SplitDns(config: Config, apps: List<Rule>, linkDns: List<String>)
 
     companion object {
         val PROBE_NAMES=listOf("api.ipify.org","checkip.amazonaws.com")
+        // The reverse-mapping LRU in the pinned core treats 0 as unlimited.
+        // Use its smallest finite DNS lifetime and skip the resolver cache.
+        const val SPLIT_TTL_SECONDS=1
     }
 
     fun add(domain: String, action: Action) {
@@ -57,8 +60,24 @@ internal class SplitDns(config: Config, apps: List<Rule>, linkDns: List<String>)
             action!=Action.Bypass || !canSplit -> "remote"
             else -> server(domain)
         }
-        if (target==null) entry.put("action","predefined").put("rcode","REFUSED")
+        if (target=="direct" && domain.contains('.') &&
+            listOf("internal","home.arpa","in-addr.arpa","ip6.arpa").none { domain==it || domain.endsWith("."+it) }) {
+            // Only already-authorized public Site Bypass names can reach this
+            // branch. Recover a missing local answer via the protected resolver,
+            // never retry a protected name on the physical network.
+            val suffix = JSONArray().put(domain)
+            rules.put(JSONObject().put("domain_suffix",suffix).put("action","evaluate")
+                .put("server","direct").put("timeout","1500ms").put("rewrite_ttl",SPLIT_TTL_SECONDS).put("disable_cache",true))
+            for (code in listOf("NOERROR","REFUSED"))
+                rules.put(JSONObject().put("domain_suffix",suffix).put("match_response",true)
+                    .put("response_rcode",code).put("action","respond"))
+            entry.put("server","remote")
+        } else if (target==null) entry.put("action","predefined").put("rcode","REFUSED")
         else entry.put("server",target)
+        // A retained Android VPN netId can outlive a change of link or policy.
+        // Do not let answers from split names cross those boundaries.
+        if (action==Action.Bypass && target!=null)
+            entry.put("rewrite_ttl",SPLIT_TTL_SECONDS).put("disable_cache",true)
         rules.put(entry)
     }
 

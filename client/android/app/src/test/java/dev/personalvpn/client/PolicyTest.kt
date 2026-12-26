@@ -4,6 +4,51 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PolicyTest {
+    @Test fun privateBindingOnlyRefinesAnExistingDirectDecision() {
+        val p=profile()
+        val c=Config(listOf(p),p.id,apps=Policy(Action.Tunnel,listOf(
+            Rule("org.example.bank",Action.TunnelOnly,"App"),
+            Rule("org.example.banned",Action.Block,"App"))),
+            sites=Policy(Action.Tunnel,listOf(Rule("10.184.6.32,2.2.2.2",Action.Bypass,"IP"))))
+        val text=EngineConfig.compile(c,"192.0.2.1")
+        val amended=LoginRoutes.attach(text,"@example")
+        fun entries(body:String)=JSONObject(body).getJSONObject("route").getJSONArray("rules").objects()
+        val rules=entries(amended)
+        assertEquals(entries(text).map{it.toString()},rules.filter{it.optString("outbound")!="wifi-private"}.map{it.toString()})
+        val at=rules.indexOfFirst{it.optString("outbound")=="wifi-private"}
+        for (owner in listOf("org.example.bank","org.example.banned")) {
+            val guard=rules.indexOfFirst{owner in it.optJSONArray("package_name").strings()}
+            assertTrue(guard in 0 until at)
+        }
+        assertEquals("and",rules[at].getString("mode"))
+        val conditions=rules[at].getJSONArray("rules").objects()
+        assertEquals(listOf("10.184.6.32/32","2.2.2.2/32"),conditions.first().getJSONArray("ip_cidr").strings())
+        assertFalse("0.0.0.0/0" in conditions.last().getJSONArray("ip_cidr").strings())
+        assertEquals("direct",rules[at+1].getString("outbound"))
+        assertEquals("No lookup for IP",routeRows(c,emptySet(),amended).first{it.mode=="policy_direct"}.dns)
+    }
+    @Test fun protectedNamesNeverFallBackToLinkDns() {
+        val p=profile()
+        val c=Config(listOf(p),p.id,sites=Policy(Action.Tunnel,listOf(
+            Rule("shop.example",Action.Bypass),Rule("dev.lan",Action.Bypass))))
+        fun compiled(plan:Config)=EngineConfig.compile(plan,"192.0.2.1",linkDns=listOf("192.168.1.1"))
+        fun evaluations(text:String)=JSONObject(text).getJSONObject("dns").getJSONArray("rules").objects()
+            .filter{it.optString("action")=="evaluate"}
+        val first=evaluations(compiled(c)).single()
+        assertEquals(listOf("shop.example"),first.getJSONArray("domain_suffix").strings())
+        assertEquals(1,first.getInt("rewrite_ttl"))
+        assertTrue(first.getBoolean("disable_cache"))
+        val answers=JSONObject(compiled(c)).getJSONObject("dns").getJSONArray("rules").objects()
+            .filter { it.has("rewrite_ttl") }
+        assertEquals(3,answers.size)
+        assertTrue(answers.all { it.getInt("rewrite_ttl")==1 })
+        for(plan in listOf(c.copy(dnsShield=true),c.copy(apps=Policy(Action.Tunnel,listOf(
+            Rule("org.example.bank",Action.TunnelOnly,"App")))))) {
+            val text=compiled(plan)
+            assertTrue(evaluations(text).isEmpty())
+            assertEquals("VPN",routeRows(plan,emptySet(),text).first{it.label=="shop.example"}.dns)
+        }
+    }
     @Test fun routingPresetsRespectExplicitDeniesAndFallBackToCapture() {
         val p=profile()
         val group=Rule("10.1.1.1,10.1.1.2",Action.Block,"IP","Protected")

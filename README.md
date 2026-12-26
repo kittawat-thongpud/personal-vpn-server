@@ -1,4 +1,4 @@
-# Personal VPN · Peregrine 1.0.3
+# Personal VPN · Peregrine 1.0.4
 
 ชุดเดียวสำหรับ Windows, Android และเซิร์ฟเวอร์ Linux ใช้เลขรุ่นจาก `VERSION` และ `client/VERSION` ที่ตรงกัน ตรวจสถานะการทดสอบตาม SHA ใน [Phase Ledger](docs/reforge/PHASE_LEDGER.md) ก่อนเลือกแพ็กเกจ การผ่าน CI และการเผยแพร่เป็นคนละขั้นตอน
 

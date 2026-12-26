@@ -78,6 +78,7 @@ object Repository {
     private val settings = MutableStateFlow(Config()); val config = settings.asStateFlow()
     @Volatile internal var startDiagnosis:(()->Unit)?=null
     internal val diagnosis=MutableStateFlow("")
+    internal val routes=MutableStateFlow(RouteSnapshot())
     val state = MutableStateFlow(TunnelState())
     private val events = MutableStateFlow<List<BackendEvent>>(emptyList()); val logs = events.asStateFlow()
     private val ring = EventRing()

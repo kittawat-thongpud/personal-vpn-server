@@ -1,0 +1,158 @@
+name: Android Bypass Phase 3 comparison
+on:
+  push:
+    branches: [fix/android-bypass-phase3]
+    paths: ['.github/workflows/android-compat.yml', 'tests/android_compat/**', 'tests/android_bypass/**', 'client/android/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.9.8'
+            revision: f536226ed9264ec9c32eedd220a06a830ee56898
+          - version: '1.0.3'
+            revision: f0d791594bbeec638e3a48acc7cf62f4daea7551
+          - version: 'phase3'
+            revision: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reference client
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+          if [[ "${{ matrix.version }}" == phase3 ]]; then
+            test "$(cat client/VERSION)" = 1.0.3
+            git diff --exit-code f0d791594bbeec638e3a48acc7cf62f4daea7551 HEAD -- core spec client/android/build-native.sh
+          else
+            test "$(cat client/VERSION)" = "${{ matrix.version }}"
+          fi
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: native
+        with:
+          key: bypass-native-v1-${{ matrix.version == 'phase3' && 'f0d791594bbeec638e3a48acc7cf62f4daea7551' || matrix.revision }}
+          path: client/android/app/libs/
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build the original native library and test gateway
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.0.13004108'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bash client/android/build-native.sh
+      - name: Verify cached or rebuilt library
+        run: |
+          cd client/android/app/libs
+          echo "$(cut -d ' ' -f 1 CORE-SHA256.txt)  personalvpn.aar" | sha256sum -c -
+          cat CORE-SOURCE.txt
+          sha256sum personalvpn.aar xray-fixture test-fixture
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.gradle/caches
+          key: android-bypass-gradle-v1-${{ matrix.version == 'phase3' && 'f0d791594bbeec638e3a48acc7cf62f4daea7551' || matrix.revision }}
+          restore-keys: |
+            android-bypass-gradle-v1-
+            android-gradle-v1-
+      - name: Build isolated instrumented APKs
+        run: |
+          python3 harness/tests/android_compat/stage.py "${{ matrix.revision }}" "${{ matrix.version }}"
+          bash "$RUNNER_TEMP/paired/client/android/debug.sh"
+          git diff --exit-code HEAD -- client/android
+          mkdir proof
+          echo "${{ github.sha }} ${{ matrix.revision }} $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" > proof/revision.txt
+          sha256sum client/android/app/libs/personalvpn.aar > proof/library.txt
+          if [[ "${{ matrix.version }}" == phase3 ]]; then
+            cp -r "$RUNNER_TEMP/paired/client/android/app/build/test-results/testDebugUnitTest" proof/unit
+          fi
+          df -h .
+          cp -r proof "$RUNNER_TEMP/paired/client/android/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lab-${{ matrix.version }}-${{ github.sha }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/paired/client/android/proof/
+            ${{ runner.temp }}/paired/client/android/app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/paired/client/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            ${{ runner.temp }}/paired/client/android/probe*/build/outputs/apk/debug/*-debug.apk
+            ${{ runner.temp }}/paired/client/android/app/libs/test-fixture
+            ${{ runner.temp }}/paired/client/android/app/libs/xray-fixture
+
+  android14:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['0.9.8','1.0.3','phase3']
+        suite: [basic, regional, mobility, portal, iplogin, dual]
+    env:
+      REFVERSION: ${{ matrix.version }}
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Verify provenance and launch instrumented client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          target="$RUNNER_TEMP/paired/client/android"
+          gh run download "$GITHUB_RUN_ID" --name "lab-$REFVERSION-$GITHUB_SHA" --dir "$target"
+          cp -r "$target/proof" .
+          test "$(cut -d ' ' -f 1 proof/revision.txt)" = "$GITHUB_SHA"
+          test "$(cut -d ' ' -f 3 proof/revision.txt)" = "$GITHUB_RUN_ID"
+          if [[ "$REFVERSION" == phase3 ]]; then
+            test "$(cut -d ' ' -f 2 proof/revision.txt)" = "$GITHUB_SHA"
+          fi
+          unset GH_TOKEN
+          if [[ "$SUITE" == basic ]]; then
+            bash tests/android_bypass/device.sh
+            exit 0
+          fi
+          python3 tests/android_compat/device.py
+          bash "$RUNNER_TEMP/device.sh"
+      - name: Check both protocols and physical receipts
+        if: always() && hashFiles('proof/device.jsonl') != ''
+        run: |
+          if [[ "$SUITE" == basic ]]; then
+            python3 tests/android_bypass/check.py "$REFVERSION" proof
+          else
+            python3 tests/android_compat/check.py "$REFVERSION" "$SUITE" proof
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: compat-${{ matrix.version }}-${{ matrix.suite }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 14

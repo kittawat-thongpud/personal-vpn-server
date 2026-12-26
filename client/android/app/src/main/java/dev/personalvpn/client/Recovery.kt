@@ -52,6 +52,15 @@ internal fun chooseNetwork(values: List<NetworkChoice>, current: String?): Netwo
 
 internal data class NetworkSelection(val choice: NetworkChoice?, val reason: String)
 
+// Android may retire mobile data after bringing up a new Wi-Fi Network.
+// Only a newly usable link is a handover hint. A validation bit change on
+// a link that was already present must never restart a verified tunnel.
+internal fun preferNewWifi(current:NetworkChoice?, next:NetworkChoice?, alreadyRouted:Boolean,
+                           hasRoute:Boolean, portal:Boolean):Boolean =
+    current!=null && !current.wifi && !current.suspended && next!=null && next.wifi &&
+        !next.suspended && !alreadyRouted && hasRoute && !portal &&
+        (next.validated || !current.validated)
+
 // Called under the service's control lock. Android validation describes its own
 // probes, not whether our authenticated VPN transport works on this underlay.
 // Retain a live/pending path until VPN health rejects it or Android removes it.
