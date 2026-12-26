@@ -67,14 +67,22 @@ class CompatibilityTest {
     }
     private fun control(cmd:String) {
         require(cmd.matches(Regex("[a-z]+/[a-z]+")))
-        val r=sh("printf 'GET /"+cmd+" HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 3 127.0.0.1 19191")
+        // ADB reverse is lab control only. UiDevice does not interpret shell pipelines.
+        val r=java.net.Socket().use { s ->
+            s.soTimeout=3000
+            s.connect(java.net.InetSocketAddress("127.0.0.1",19191),3000)
+            s.getOutputStream().write(("GET /"+cmd+" HTTP/1.0\r\n\r\n").toByteArray())
+            s.getInputStream().bufferedReader().readLine().orEmpty()
+        }
         check("204" in r) { "lab control "+cmd+" "+r.take(80) }
     }
     private fun apply(scenario:String,second:Action?=null,packageName:String=solo,pending:Boolean=false) {
         val rules=mutableListOf<Rule>()
-        if(scenario !in listOf("siteonly","fallback"))rules.add(Rule(packageName,Action.Bypass,"App"))
+        val noAppBypass = scenario in listOf("siteonly","fallback","numeric","ordinary")
+        if(!noAppBypass)rules.add(Rule(packageName,Action.Bypass,"App"))
         if(second!=null)rules.add(Rule(if(packageName==solo) shared else shared+".alias",second,"App"))
         val sites=when(scenario) {
+            "numeric" -> Policy(Action.Tunnel,listOf(Rule("10.203.40.5, 198.51.100.6",Action.Bypass,"IP")))
             "site","siteonly" -> Policy(Action.Tunnel,listOf(Rule("shop.ab.test",Action.Bypass,"Domain")))
             "exclude" -> Policy(Action.Disabled)
             else -> Policy(Action.Tunnel)
@@ -94,7 +102,7 @@ class CompatibilityTest {
             (pending && !legacy && current.status=="CaptivePortal") ||
             (current.status=="Connected" && current.appliedConfig==c.fingerprint() && current.protocol==protocol)
         }
-        mode=if(scenario in listOf("siteonly","fallback")) scenario else if(legacy)"legacy_tun" else Repository.logs.value.last{it.code=="policy.bypass"&&it.sequence>seq}
+        mode=if(noAppBypass) scenario else if(legacy)"legacy_tun" else Repository.logs.value.last{it.code=="policy.bypass"&&it.sequence>seq}
             .detail.substringAfter("bypass_mode=").substringBefore(" ")
     }
     private fun disconnect(){
@@ -111,7 +119,7 @@ class CompatibilityTest {
         sh("am force-stop "+pkg)
         sh("run-as "+pkg+" rm -f files/result.json")
         val flags=" --es ca "+ca+" --es id "+key+" --es warm "+if(warm=="none")warm else proto+"-"+warm
-        sh("am start -W -n "+pkg+"/dev.personalvpn.probe."+activity+flags)
+        sh("am start -W -n "+pkg+"/dev.personalvpn.probe."+activity+flags+" --es suite "+args.getString("suite"))
         var result:JSONObject?=null
         requireState("probe "+key,52) {
             val text=sh("run-as "+pkg+" cat files/result.json")
@@ -202,6 +210,27 @@ class CompatibilityTest {
         probe("back-guard",shared)
         disconnect()
     }
+    private fun iplogin() {
+        for (state in listOf("unvalidated","portal")) {
+            cycle(state)
+            val pending=state=="portal"
+            probe(state+"-off")
+            apply("ordinary",pending=pending)
+            probe(state+"-normal")
+            disconnect()
+            apply("numeric",pending=pending)
+            probe(state+"-site")
+            disconnect()
+            apply("numeric",hard,pending=pending)
+            probe(state+"-lockedsite")
+            probe(state+"-guard",shared)
+            disconnect()
+            apply("default",hard,pending=pending)
+            probe(state+"-app")
+            disconnect()
+            probe(state+"-released")
+        }
+    }
     private fun captive() {
         cycle("portal")
         probe("portal-off")
@@ -242,6 +271,7 @@ class CompatibilityTest {
                     "regional" -> regional()
                     "mobility" -> mobility()
                     "portal" -> captive()
+                    "iplogin" -> iplogin()
                     else -> error("Unrecognized suite")
                 }
             }

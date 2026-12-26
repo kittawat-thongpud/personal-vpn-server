@@ -16,6 +16,8 @@ cases = {
                  "v6-guard","v6-exclude","exclude-guard","shared-parent","shared-mini","conflict-mini","released"]
                 + ([] if legacy else ["site-locked"]),
     "mobility": ["wifi","both","cell-event","cell","bothback","wifi-event","back","back-guard"],
+    "iplogin": [state+"-"+label for state in ("unvalidated","portal")
+                for label in ("off","normal","site","lockedsite","guard","app","released")],
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -56,8 +58,30 @@ for proto in ("hy","re"):
             record.update(elapsed=item["elapsed"],resumed=item.get("resumed",""))
             continue
         require(item["stable"],"changed network during probe")
-        require(item["process"]==item["package"]+(":mini" if case.endswith("mini") else ""),"process mismatch")
+        mini=case.endswith("mini") or case=="v6-exclude"
+        require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
         record.update(captured=item["captured"],uid=item["uid"],packages=item["members"],process=item["process"])
+        if suite=="iplogin":
+            state,label=case.split("-")
+            off=label in ("off","released")
+            blocked=not legacy and state=="portal" and not off
+            require(not net["validated"] and net["portal"]==(state=="portal") and
+                    net["wlan"]!="null" and net["mobile"]=="null","wrong network")
+            require(item["captured"]!=off,"capture")
+            require(item["status"]==("Disconnected" if off else "CaptivePortal" if blocked else "Connected"),"state")
+            for kind,addr in [("private","10.203.40.5"),("public","198.51.100.6")]:
+                nonce=key+"-"+kind
+                status=item[kind+"Ip"]
+                actual=sides("login",nonce)
+                record[kind]=status
+                record[kind+"Path"]="+".join(actual) or "no receipt"
+                if blocked:
+                    require(not actual and "200" not in status and "403" not in status,"paused path "+status)
+                else:
+                    path="tunnel" if label in ("normal","guard") else "physical"
+                    require(actual=={path} and all(v["ip"]==addr for v in events["login",nonce]) and
+                            ("403" if path=="tunnel" else "200") in status,kind+" "+status)
+            continue
         if case.startswith("portal-"):
             require(net["portal"] and not net["validated"],"no real portal")
             record.update(login=item["login"])
@@ -98,17 +122,30 @@ for proto in ("hy","re"):
             require(good and sides("AAAA",key)=={dns},"AAAA "+item["aaaa"])
         else:
             require(item["aaaa"].startswith("empty-") and not sides("AAAA",key),"unexpected AAAA")
-        require(sides("udp",key)=={direct} and item["udp"]==direct+"-"+key,"UDP "+item["udp"])
+        literal="tunnel" if case.startswith("siteonly") else direct
+        require(sides("udp",key)=={literal} and item["udp"]==literal+"-"+key,"UDP "+item["udp"])
         record.update(dns="+".join(sides("A",key)),a=item["a"],aaaa=item["aaaa"],udp=item["udp"],
                       ip=item["ip"],named=item["named"],regional=item["regional"])
         for suffix,field,edge in [("ip","ip","tunnel"),("n","named",dns),("s","regional",dns)]:
             nonce=key+"-"+suffix
             denied=field=="regional" and direct!=edge
             kind="restricted" if field=="regional" else "edge"
-            expected=f"{421 if denied else 200},{direct},{edge},{nonce}"
-            require(item[field]==expected and sides(kind,nonce)=={direct},field+" "+item[field])
+            path=literal if field=="ip" else direct
+            expected=f"{421 if denied else 200},{path},{edge},{nonce}"
+            require(item[field]==expected and sides(kind,nonce)=={path},field+" "+item[field])
             if field!="ip":
                 require(sides("A",nonce)=={dns} and not sides("AAAA",nonce)-{dns},"system resolver "+nonce)
+        if suite=="regional":
+            for suffix,missing in [("missp","physical"),("misst","tunnel")]:
+                nonce=key+"-"+suffix
+                record[suffix]=item[suffix]
+                require(sides("A",nonce)=={dns} and not sides("AAAA",nonce)-{dns},"fault resolver "+nonce)
+                if dns==missing:
+                    require(sides("negative",nonce)=={dns} and not sides("edge",nonce) and
+                            item[suffix]=="UnknownHostException","missing DNS control "+item[suffix])
+                else:
+                    require(not sides("negative",nonce) and sides("edge",nonce)=={direct} and
+                            item[suffix]==f"200,{direct},{dns},{nonce}","healthy DNS control "+item[suffix])
         if case.startswith("v6-"):
             nonce=key+"-six"
             record.update(https6=item["v6"],udp6=item["udp6"])

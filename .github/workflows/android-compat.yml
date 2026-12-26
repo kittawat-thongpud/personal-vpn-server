@@ -97,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ['0.9.8','1.0.3']
-        suite: [regional, mobility, portal]
+        suite: [regional, mobility, portal, iplogin]
     env:
       REFVERSION: ${{ matrix.version }}
       SUITE: ${{ matrix.suite }}

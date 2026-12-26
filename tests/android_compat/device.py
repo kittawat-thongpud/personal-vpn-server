@@ -13,7 +13,12 @@ def replace(needle, value):
 
 
 replace('harness=$(cd "$(dirname "$0")" && pwd)', 'harness="$PWD/tests/android_compat"')
-replace('sudo ip address add 198.18.0.1/32 dev lo', '''for n in 1 2 3 4; do sudo ip address add 198.18.0.$n/32 dev lo; done
+replace('sudo ip address add 198.18.0.1/32 dev lo', '''for n in 1 2 3 4 5; do sudo ip address add 198.18.0.$n/32 dev lo; done
+for addr in 10.203.40.5 198.51.100.6; do
+    sudo ip address add "$addr/32" dev lo
+    sudo iptables -t nat -A OUTPUT -p tcp -d "$addr" --dport 80 -m owner --uid-owner nobody -j DNAT --to-destination "$addr:20181"
+    sudo iptables -t nat -A OUTPUT -p tcp -d "$addr" --dport 80 -m owner --uid-owner "$(id -u)" -j DNAT --to-destination "$addr:20180"
+done
 for n in 1 2; do sudo ip -6 address add 2001:db8:ab::$n/128 dev lo; done
 sudo ip6tables -A OUTPUT -m owner --uid-owner nobody ! -o lo -j REJECT
 echo open > "$lab/ap"
@@ -23,7 +28,7 @@ ap_pid=$!''')
 replace('  sudo pkill', '  if [[ -n "$' + '{ap_pid:-}" ]]; then kill "$ap_pid"; fi\n  sudo pkill')
 replace(r'''        sudo iptables -t nat -A OUTPUT -p "$proto" -d 198.18.0.1 --dport "$source" \
           -m owner --uid-owner "$owner" -j DNAT --to-destination "198.18.0.1:$((target+offset))"''',
-        r'''        for n in 1 2 3 4; do
+        r'''        for n in 1 2 3 4 5; do
           sudo iptables -t nat -A OUTPUT -p "$proto" -d 198.18.0.$n --dport "$source" \
             -m owner --uid-owner "$owner" -j DNAT --to-destination "198.18.0.$n:$((target+offset))"
         done
@@ -31,7 +36,10 @@ replace(r'''        sudo iptables -t nat -A OUTPUT -p "$proto" -d 198.18.0.1 --d
           sudo ip6tables -t nat -A OUTPUT -p "$proto" -d 2001:db8:ab::$n --dport "$source" \
             -m owner --uid-owner "$owner" -j DNAT --to-destination "[2001:db8:ab::$n]:$((target+offset))"
         done''')
-replace("DNS:*.shop.ab.test", "DNS:*.shop.ab.test,IP:198.18.0.2,IP:2001:db8:ab::1,IP:2001:db8:ab::2")
+replace("DNS:*.shop.ab.test", "DNS:*.shop.ab.test,IP:198.18.0.2,IP:198.18.0.5,IP:2001:db8:ab::1,IP:2001:db8:ab::2")
+replace('sudo chown nobody "$gateway"', '''mv "$gateway/xray-fixture" "$gateway/xray-real"
+install -m 755 "$harness/extend_gateway.py" "$gateway/xray-fixture"
+sudo chown nobody "$gateway"''')
 replace('$harness/server.py', '$harness/compat_server.py')
 replace('adb shell svc wifi enable', '''adb reverse tcp:19191 tcp:18181
 adb shell settings put global mobile_data_always_on 1

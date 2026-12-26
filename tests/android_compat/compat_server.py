@@ -33,6 +33,11 @@ def reply(data, side):
     if name == "fixture":
         return result
     size = 4 if result.endswith(ipaddress.ip_address(base.ip).packed) else 16
+    # Fault controls are distinct, never applied to the normal hostname.
+    # Simulate a missing answer on just one regional resolver.
+    if name.endswith("-missp" if side=="physical" else "-misst"):
+        log("negative",side,name)
+        return result[:2] + struct.pack("!HHHHH",0x8183,1,0,0,0) + result[12:-size-12]
     if size == 4:
         address = "198.18.0.2" if side == "physical" else base.ip
         if (lab / "epoch").read_text().strip()=="away":
@@ -66,6 +71,16 @@ class Edge(base.Http):
         self.wfile.write(data)
 
 
+class Login(base.Http):
+    def do_GET(self):
+        key = self.path.removeprefix("/")
+        status = 200 if self.server.side == "physical" else 403
+        log("login",self.server.side,key,status=status,ip=self.server.server_address[0])
+        self.send_response(status)
+        self.send_header("Content-Length","0")
+        self.end_headers()
+
+
 class Web6(ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
@@ -80,7 +95,10 @@ if __name__ == "__main__":
     ctx.load_cert_chain(lab / "ca.pem", lab / "key.pem")
     base.serve(socketserver.UDPServer(("127.0.0.1", 53), base.Dns), "physical")
     for j, side in enumerate(("physical", "tunnel")):
+        for addr in ("10.203.40.5","198.51.100.6"):
+            base.serve(ThreadingHTTPServer((addr, 20180 + j),Login),side)
         for host, region in (("198.18.0.1", "tunnel"), ("198.18.0.2", "physical"),
+                             ("198.18.0.5", "tunnel"),
                              ("198.18.0.3", "physical"), ("198.18.0.4", "tunnel"),
                              ("2001:db8:ab::1", "tunnel"), ("2001:db8:ab::2", "physical")):
             v6 = ":" in host

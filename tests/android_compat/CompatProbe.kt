@@ -33,11 +33,11 @@ open class ProbeActivity : Activity() {
             return result.get(4,TimeUnit.SECONDS)
         } finally { signal.cancel() }
     }
-    private fun login()=observed {
+    private fun login(host:String="10.0.2.2",port:Int=18181,path:String="login")=observed {
         Socket().use { socket ->
             socket.soTimeout=2200
-            socket.connect(InetSocketAddress("10.0.2.2",18181),2200)
-            socket.getOutputStream().write("GET /login HTTP/1.0\r\nHost: 10.0.2.2\r\n\r\n".toByteArray())
+            socket.connect(InetSocketAddress(host,port),2200)
+            socket.getOutputStream().write(("GET /"+path+" HTTP/1.0\r\nHost: "+host+"\r\n\r\n").toByteArray())
             socket.getInputStream().bufferedReader().readLine().orEmpty()
         }
     }
@@ -86,16 +86,27 @@ open class ProbeActivity : Activity() {
                     String(packet.data,0,packet.length)
                 }
             }
-            if(id.contains("-portal-")) {
+            if(intent.getStringExtra("suite")=="iplogin") {
+                row.put("privateIp",login("10.203.40.5",80,id+"-private"))
+                row.put("publicIp",login("198.51.100.6",80,id+"-public"))
+            } else if(id.contains("-portal-")) {
                 row.put("login",login())
             } else {
                 val domain=id+".shop.ab.test"
                 row.put("a",observed {resolve(domain,DnsResolver.TYPE_A)})
                 row.put("aaaa",observed {resolve(domain,DnsResolver.TYPE_AAAA)})
-                row.put("ip",fetch("198.18.0.1",id+"-ip"))
-                row.put("udp",udp("198.18.0.1",id))
+                // Use a distinct address never returned by either resolver for the unrelated numeric control.
+                val literal=if(id.contains("-siteonly")) "198.18.0.5" else "198.18.0.1"
+                row.put("ip",fetch(literal,id+"-ip"))
+                row.put("udp",udp(literal,id))
                 row.put("named",fetch(id+"-n.shop.ab.test",id+"-n"))
                 row.put("regional",fetch(id+"-s.shop.ab.test",id+"-s",true))
+                if (intent.getStringExtra("suite")=="regional") {
+                    for (suffix in listOf("missp","misst")) {
+                        val tag=id+"-"+suffix
+                        row.put(suffix,fetch(tag+".shop.ab.test",tag))
+                    }
+                }
                 if(reuse!="none") {
                     val name="warm-"+reuse+".shop.ab.test"
                     row.put("warmHost",name)
