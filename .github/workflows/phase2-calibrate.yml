@@ -1,4 +1,4 @@
-name: Phase 2 queue calibration
+name: Phase 2 queue and IFB calibration
 on:
   push:
     branches: [bench/phase2-103]

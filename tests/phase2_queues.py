@@ -74,7 +74,7 @@ class Scheduler:
         self.n=n
         self.links=n if layout=='separate' else 1
         self.classes=20 if layout=='spare' else n
-        self.directions=[('up','src','sport'),('down','dst','dport')]
+        self.directions=[('ifbtx','src'),('ifbrx','dst')]
 
     @contextlib.contextmanager
     def __call__(self,b,rtt,jitter,loss,rate,limit):
@@ -85,7 +85,7 @@ class Scheduler:
             cleanup.callback(run,'tc','qdisc','del','dev','lo','root')
             run('tc','qdisc','add','dev','lo','clsact')
             cleanup.callback(run,'tc','qdisc','del','dev','lo','clsact')
-            for band,(dev,field,_) in enumerate(self.directions,2):
+            for band,(dev,field) in enumerate(self.directions,2):
                 run('ip','link','add',dev,'type','ifb')
                 cleanup.callback(run,'ip','link','del',dev)
                 run('ip','link','set',dev,'mtu','1500','txqueuelen','20000','up')
@@ -99,7 +99,7 @@ class Scheduler:
 
     def counters(self):
         queues=[]
-        for dev,_,_ in self.directions:
+        for dev,_ in self.directions:
             report=json.loads(run('tc','-s','-j','qdisc','show','dev',dev))
             queues.extend([[dev+r['handle'],r['packets'],r['drops']] for r in report if r['kind']=='netem'])
         allq=json.loads(run('tc','-s','-j','qdisc','show','dev','lo'))
@@ -107,7 +107,8 @@ class Scheduler:
         leaves=[q for q in allq if q['kind']==kind and q['handle']!='0:']
         count=self.classes if self.policy in ('borrow','fixed') else 1
         active=self.n if count>1 else 1
-        check(len(leaves)==2*count and sum(q['packets']>0 for q in leaves)==2*active,'scheduler not exercised')
+        check(len(leaves)==2*count and sum(q['packets']>0 for q in leaves)==2*active,
+              'scheduler not exercised '+str([(q['kind'],q['handle'],q.get('packets')) for q in allq]))
         self.leaves=[{k:q[k] for k in ('kind','handle','packets','drops','bytes')} for q in leaves]
         if self.policy in ('fixed','borrow'):
             classes=json.loads(run('tc','-s','-j','class','show','dev','lo'))
