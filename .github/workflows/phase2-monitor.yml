@@ -1,4 +1,4 @@
-name: Phase 2 authenticated service health
+name: Phase 2 service health with post-fault timing
 on:
   push:
     branches: [bench/phase2-103]

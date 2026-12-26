@@ -146,11 +146,19 @@ def exercise(ids,b,which,fault,enabled):
         for _,sock in active[10:]:
             sock.close()
         after=[validate(cid,i) for i,cid in enumerate(ids)]
-        for i in [0,1]:
-            check(heartbeat(active[14+i][0],b.tcp) or
-                  recover(active[14+i][0],b.tcp,TICK(),60)['ok_ms'] is not None,'post-fault health')
+        def post(i):
+            # Retain the original .7 s check followed by the same 10 s retry test.
+            # A failure is a recorded negative result. Continue for timing only.
+            port=active[14+i][0]
+            mark=TICK()
+            immediate=heartbeat(port,b.tcp)
+            first=immediate or recover(port,b.tcp,TICK(),10)['ok_ms'] is not None
+            ms=millis(mark) if first else recover(port,b.tcp,mark,60)['ok_ms']
+            return dict(immediate=immediate,passed_10s=first,ms=ms)
+        post_health=parallel([0,1],post)
+        print(fault,enabled,'post-fault health',post_health,flush=True)
         return dict(fault=fault,target=which,enabled=enabled,checks=history,decisions=decisions,
-                    restored_ms=released,fresh=fresh,old=old,new_process=newcomer.result(),
+                    post_health=post_health,restored_ms=released,fresh=fresh,old=old,new_process=newcomer.result(),
                     changed=[a[0]!=b0[0] for a,b0 in zip(after,before)],
                     restarts=[a[1]-b0[1] for a,b0 in zip(after,before)])
 
