@@ -136,18 +136,16 @@ jobs:
         with:
           go-version: '1.27.3'
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: binaries
-        with:
-          path: ${{ runner.temp }}/win-x64/cores
-          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
-      - name: Qualify shared single core on Windows x64
-        run: ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: steps.binaries.outcome == 'success' && steps.binaries.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/win-x64/cores
-          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      # Uplink fixtures live outside the shipping cores directory.
+      # Build on this SHA even when another job has a warm native cache.
+      - name: Qualify shared single core and both uplinks on Windows x64
+        run: |
+          ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
+          foreach ($fixture in @('uplink.test.exe', 'uplink-xray.exe')) {
+            if (!(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP $fixture) -PathType Leaf)) {
+              throw "Missing same-run test executable $fixture"
+            }
+          }
       - name: P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks
         run: ./client/windows/guard-test/guard.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
