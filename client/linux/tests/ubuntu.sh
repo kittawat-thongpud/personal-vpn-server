@@ -90,7 +90,7 @@ clean_link() {
         test -z "$(client ip "$fam" route show table all | grep -E 'pvntun0|table 17890' || :)"
     done
     test -z "$(client ip -o link show | grep pvntun0 || :)"
-    sudo test ! -e /run/personal-vpn-launch/config.json
+    sudo test ! -s /run/personal-vpn-launch/config.json
 }
 for protocol in reality hysteria2; do
     personal-vpn connect ci --protocol "$protocol" --mode proxy
@@ -101,6 +101,8 @@ for protocol in reality hysteria2; do
     personal-vpn disconnect
     echo "PASS $protocol loopback HTTP and SOCKS5"
     sudo "$lib/pvn-tun" start < "$proof/tun-$protocol"
+    sudo test ! -s /run/personal-vpn-launch/config.json
+    test "$(sudo stat -c '%a:%u' /run/personal-vpn-launch/config.json)" = 600:0
     personal-vpn status --json | grep -F '"tun": "active"'
     client ip -4 route get 1.1.1.1 | grep pvntun0
     client ip -6 route get 2606:4700:4700::1111 | grep pvntun0

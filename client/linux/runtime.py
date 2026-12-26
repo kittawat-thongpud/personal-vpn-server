@@ -26,7 +26,7 @@ def admin(action):
         return
     require(action == "start")
     # Only the credential fields are accepted. The system unit and all file
-    # names are fixed. Credentials are copied by systemd into its private mount.
+    # names are fixed. PID 1 opens the private file before dropping privileges.
     raw = sys.stdin.buffer.read(MAX_PROFILE + 1)
     require(len(raw) <= MAX_PROFILE)
     config = render(json.loads(raw), "tun")
@@ -40,7 +40,9 @@ def admin(action):
             path.write_text(json.dumps(config), encoding="ascii")
             subprocess.run(ctl + ["start", UNIT], check=True)
         finally:
-            path.unlink(missing_ok=True)
+            # PID 1 may reopen stdin for ExecStopPost. Keep an empty, root-only
+            # file for the remainder of this boot, never the launch credentials.
+            path.write_bytes(b"")
 
 
 def ip(*args, check=True):
@@ -63,15 +65,25 @@ def free_table():
             "VPN interface is already in use.")
 
 
-def setup_routes():
-    config = json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "config.json").read_bytes())
+def run_core():
+    # StandardInput=file: is a seekable descriptor. Avoid sharing credentials
+    # through environment variables, command arguments or a group-readable path.
+    config = json.load(sys.stdin.buffer)
     endpoint = ipaddress.ip_address(config["outbounds"][0]["server"])
+    (STATE / "target").write_text(str(endpoint), encoding="ascii")
+    os.lseek(0, 0, os.SEEK_SET)
+    binary = "/usr/lib/personal-vpn/sing-box"
+    os.execv(binary, [binary, "run", "-c", "stdin"])
+
+
+def setup_routes():
     for _ in range(80):
         if ip("link", "show", "dev", INTERFACE, check=False).returncode == 0:
             break
         time.sleep(.1)
     else:
         raise Problem("VPN interface did not appear.")
+    endpoint = ipaddress.ip_address((STATE / "target").read_text(encoding="ascii"))
     # The exception allows only the server address to use the normal uplink.
     family = "-4" if endpoint.version == 4 else "-6"
     ip(family, "route", "add", "throw", str(endpoint), "table", TABLE)
@@ -126,6 +138,8 @@ def probe(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
 def main(action):
     if action == "prepare":
         free_table()
+    elif action == "run":
+        run_core()
     elif action == "activate":
         setup_routes()
         probe("tun")
