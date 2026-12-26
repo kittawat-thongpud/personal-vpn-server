@@ -176,28 +176,29 @@ def main(name):
     with sandbox() as (cpu,set_rx),lab(cpu,n) as b:
         engine=Engine(b,'native' if pilot else 'singbox')
         doc=dict(**document(name),engine=engine.flavor,order=order)
-        for idx in order:
-            size=SIZES[idx]
-            allocate_window()
-            set_rx(size if up else BASE)
-            restart(b,1)
-            set_rx()
-            with path(b),contextlib.ExitStack() as stack:
-                ps=stack.enter_context(contextlib.closing(Processes(b.work)))
-                configs=[engine.config(1,i) for i in range(n)]
-                ports=parallel(configs,lambda c:engine.launch(c,ps))
-                parallel(ports,lambda p:probe(p,b.tcp))
-                endpoints=[make_flow(stack,p) for p in ports]
-                try:
-                    if not up:
-                        set_rx(size,size)
-                    flows=parallel(endpoints,seed)
-                finally:
-                    set_rx()
-                observed=verify_budget(b,flows,up,size)
-                print(role,n,size,observed,flush=True)
-                loads=LOADS[::4] if pilot else LOADS[::(-1 if rep%2 else 1)]
-                for load in loads:
+        # Each cell gets a new transport, distinct probe and ephemeral ranges,
+        # and a new netem instance. No previous pacing window or late frames.
+        for load in (LOADS[::4] if pilot else LOADS[::(-1 if rep%2 else 1)]):
+            for idx in order:
+                size=SIZES[idx]
+                allocate_window()
+                set_rx(size if up else BASE)
+                restart(b,1)
+                set_rx()
+                with path(b),contextlib.ExitStack() as stack:
+                    ps=stack.enter_context(contextlib.closing(Processes(b.work)))
+                    configs=[engine.config(1,i) for i in range(n)]
+                    ports=parallel(configs,lambda c:engine.launch(c,ps))
+                    parallel(ports,lambda p:probe(p,b.tcp))
+                    endpoints=[make_flow(stack,p) for p in ports]
+                    try:
+                        if not up:
+                            set_rx(size,size)
+                        flows=parallel(endpoints,seed)
+                    finally:
+                        set_rx()
+                    observed=verify_budget(b,flows,up,size)
+                    print(role,n,size,observed,flush=True)
                     row=sample(b,flows,ports[rep%n],up,size,load,2 if pilot else 6)
                     row.update(size=size,listener_rb=observed['listener_rb'],forward_rb=observed['forward_rb'])
                     print(idx,row['load'],row['offered'],sum(row['counts']),row['drops'],flush=True)
