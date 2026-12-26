@@ -94,7 +94,7 @@ class CompatibilityTest {
             else -> Policy(Action.Tunnel,rules)
         }
         val c=Config(listOf(profile),profile.id,protocol,apps,sites,
-            scenario=="exclude" || scenario=="dual")
+            scenario=="exclude" || scenario=="dual" || (pending && args.getString("suite")=="portal"))
         val active=current.active
         Repository.save(c)
         val seq=Repository.logs.value.lastOrNull()?.sequence ?: 0L

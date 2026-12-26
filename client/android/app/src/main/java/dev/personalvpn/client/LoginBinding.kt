@@ -5,6 +5,7 @@ import android.net.LocalSocket
 import android.net.Network
 import android.os.Process
 import android.system.Os
+import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -53,7 +54,10 @@ internal class LoginBinding(private val network: () -> Network?,private val boun
     }
     override fun close() {
         stopped = true
+        // A blocked accept can outlive a close from another thread.
+        runCatching { Os.shutdown(listener.fileDescriptor, OsConstants.SHUT_RDWR) }
         runCatching { listener.close() }
+        worker.interrupt()
     }
 }
 

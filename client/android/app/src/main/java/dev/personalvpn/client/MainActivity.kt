@@ -559,7 +559,7 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
             val peak=(timings.values.maxOrNull() ?: 1L).coerceAtLeast(1L)
             for(label in listOf("dns","dial","tls","ttfb","body")) {
                 val ms=timings[label]
-                Column(Modifier.weight(1f).padding(horizontal=2.dp)) {
+                Column(Modifier.width(56.dp).padding(horizontal=2.dp)) {
                     Text(label.uppercase(),fontSize=10.sp)
                     LinearProgressIndicator(progress={ (ms ?: 0L).toFloat()/peak },modifier=Modifier.fillMaxWidth())
                     Text(ms?.let { "$it ms" } ?: "—",fontSize=10.sp)

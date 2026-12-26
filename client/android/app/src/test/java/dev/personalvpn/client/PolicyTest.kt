@@ -16,7 +16,10 @@ class PolicyTest {
         val rules=entries(amended)
         assertEquals(entries(text).map{it.toString()},rules.filter{it.optString("outbound")!="wifi-private"}.map{it.toString()})
         val at=rules.indexOfFirst{it.optString("outbound")=="wifi-private"}
-        assertTrue(at>rules.indexOfFirst{"org.example.bank" in it.optJSONArray("package_name").strings()}.also { assertTrue(it>=0) })
+        for (owner in listOf("org.example.bank","org.example.banned")) {
+            val guard=rules.indexOfFirst{owner in it.optJSONArray("package_name").strings()}
+            assertTrue(guard in 0 until at)
+        }
         assertEquals("and",rules[at].getString("mode"))
         val conditions=rules[at].getJSONArray("rules").objects()
         assertEquals(listOf("10.184.6.32/32","2.2.2.2/32"),conditions.first().getJSONArray("ip_cidr").strings())

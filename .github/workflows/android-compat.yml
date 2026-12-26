@@ -72,8 +72,10 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/.gradle/caches
-          key: android-bypass-gradle-v1-${{ matrix.revision }}
-          restore-keys: android-gradle-v1-
+          key: android-bypass-gradle-v1-${{ matrix.version == 'phase3' && 'f0d791594bbeec638e3a48acc7cf62f4daea7551' || matrix.revision }}
+          restore-keys: |
+            android-bypass-gradle-v1-
+            android-gradle-v1-
       - name: Build isolated instrumented APKs
         run: |
           python3 harness/tests/android_compat/stage.py "${{ matrix.revision }}" "${{ matrix.version }}"
@@ -82,6 +84,9 @@ jobs:
           mkdir proof
           echo "${{ github.sha }} ${{ matrix.revision }} $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" > proof/revision.txt
           sha256sum client/android/app/libs/personalvpn.aar > proof/library.txt
+          if [[ "${{ matrix.version }}" == phase3 ]]; then
+            cp -r "$RUNNER_TEMP/paired/client/android/app/build/test-results/testDebugUnitTest" proof/unit
+          fi
           df -h .
           cp -r proof "$RUNNER_TEMP/paired/client/android/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -126,6 +131,9 @@ jobs:
           cp -r "$target/proof" .
           test "$(cut -d ' ' -f 1 proof/revision.txt)" = "$GITHUB_SHA"
           test "$(cut -d ' ' -f 3 proof/revision.txt)" = "$GITHUB_RUN_ID"
+          if [[ "$REFVERSION" == phase3 ]]; then
+            test "$(cut -d ' ' -f 2 proof/revision.txt)" = "$GITHUB_SHA"
+          fi
           unset GH_TOKEN
           if [[ "$SUITE" == basic ]]; then
             bash tests/android_bypass/device.sh

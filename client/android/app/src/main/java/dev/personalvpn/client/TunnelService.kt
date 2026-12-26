@@ -97,7 +97,12 @@ class TunnelService : VpnService() {
     }
     private fun publishPlan(config:Config,content:String) {
         if (!ownsSession || !desired) return
-        val rows=routeRows(config,previouslyExcluded.keys,content)
+        val rows=routeRows(config,previouslyExcluded.keys,content) { name ->
+            runCatching {
+                val uid=packageManager.getPackageUid(name,0)
+                packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+            }.getOrDefault(emptyList())
+        }
         Repository.routes.value=RouteSnapshot(rows,networkEpoch.physical?.links?.interfaceName ?: "—",
             loginNetwork()?.links?.interfaceName ?: "—")
         for(mode in rows.map { it.mode }.distinct().filter { it=="policy_direct" || it=="os_excluded" })
@@ -114,7 +119,9 @@ class TunnelService : VpnService() {
         // equality from the number of rules or the selected server ID.
         val endpoint = InetAddresses.parseNumericAddress(config.selectedProfile().endpoint(config.protocol)).hostAddress!!
         val candidate = compilePlan(config,endpoint,link)
-        return runningPlan.contentEquals(planDigest(candidate))
+        val same=runningPlan.contentEquals(planDigest(candidate))
+        if (same && Repository.state.value.appliedConfig!=config.fingerprint()) publishPlan(config,candidate)
+        return same
     }
     @Volatile private var tun: ParcelFileDescriptor? = null
     @Volatile private var appRulesEnabled = false
@@ -244,7 +251,10 @@ class TunnelService : VpnService() {
             catch (blocked: SessionBlocked) {
                 core?.setPaused(true)
                 Repository.log("ERROR","backend.action_required","reason="+blocked.category+" automatic_retry=false")
-                update("ActionRequired",tun!=null,false,"Check the profile and retry. "+blocked.category)
+                val message=if (blocked.category=="policy_unavailable")
+                    "Could not start Wi-Fi sign-in routing. Protection retained. Try again."
+                else "Check the profile and retry. "+blocked.category
+                update("ActionRequired",tun!=null,false,message)
                 awaitCancellation()
             } finally { withContext(NonCancellable) { finishWorker(command) } }
             }

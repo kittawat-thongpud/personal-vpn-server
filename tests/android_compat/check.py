@@ -68,6 +68,10 @@ for proto in ("hy","re"):
             if case in ("v6-exclude","v6-policy","site-locked"):
                 expected="os_excluded" if case=="v6-exclude" else "policy_direct"
                 require(any(r.startswith(expected+" ") for r in item["routes"]),"Inspector wrong bypass mode")
+            if case=="conflict-mini":
+                require(item["routes"][0].startswith("TunnelOnly (shared UID) "),"shared UID winner not reported")
+        if candidate and item["status"]=="Disconnected":
+            require(not item["routes"] and item["bound"]=="—","stale Inspector after release")
         require(item["stable"],"changed network during probe")
         mini=case.endswith("mini") or case=="v6-exclude"
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
