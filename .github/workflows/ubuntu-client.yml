@@ -1,0 +1,35 @@
+name: Ubuntu desktop and CLI
+on:
+  push:
+    branches: [feat/ubuntu-client]
+    paths: ['client/linux/**', '.github/workflows/ubuntu-client.yml', 'core/singbox/**', 'spec/contracts.json', 'client/android/test-fixture/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ubuntu-client-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: cache
+        with:
+          key: ubuntu-core-v1-${{ hashFiles('client/linux/build-core.sh','core/singbox/**','spec/contracts.json','client/android/test-fixture/**') }}
+          path: build/linux
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash client/linux/build-core.sh
+      - run: |
+          set -eu
+          test "$(cat build/linux/CORE-SOURCE)" = "$(python3 -c 'import json;print(json.load(open("spec/contracts.json"))["sing_box_revision"])')"
+          build/linux/sing-box version
+          test -x build/linux/fixture && test -x build/linux/xray
