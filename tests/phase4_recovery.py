@@ -18,6 +18,7 @@ def compare(engine,rep,n,duration,arm):
     with contextlib.closing(Processes(engine.work)) as ps:
         active=warm(engine,who,ps)
         check(all(heartbeat(p,engine.tcp) for p,_ in active[:2]),'warm authenticated path')
+        handles=[child for child,_ in ps.items]
         failed_core=not duration
         if failed_core:
             # Stopped client, server unaffected. Retained-stream policy must
@@ -40,7 +41,8 @@ def compare(engine,rep,n,duration,arm):
         old=[]
         retained=[]
         fallback=False
-        if arm=='retain':
+        running=len(handles)==n and all(p.poll() is None for p in handles)
+        if arm=='retain' or (arm=='smart' and running):
             with ThreadPoolExecutor(max_workers=2*n) as pool:
                 prev=[pool.submit(reuse,s,start) for _,s in active]
                 fresh=[pool.submit(recover,p,engine.tcp,start,3) for p,_ in active]
@@ -59,7 +61,7 @@ def compare(engine,rep,n,duration,arm):
             close_clients(active,ps)
             results=start_clients(engine,who,ps,start,0)
         engine.verify()
-        return dict(arm=arm,n=n,rep=rep,down=duration,protocols=who,blocked=sum(blocked),
+        return dict(arm=arm,n=n,rep=rep,down=duration,protocols=who,blocked=sum(blocked),running=running,
                     blackout_ms=round((start-down)*1000,2),fallback=fallback,prior=old,
                     retained=retained,trial_ms=fresh_done,results=results,
                     **usage_delta(usage,engine.usage()))

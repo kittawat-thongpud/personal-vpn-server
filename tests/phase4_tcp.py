@@ -18,8 +18,10 @@ LOSSES=[0,.55,1.1,3]
 SPAN=12
 
 
-def snapshot(port):
+def snapshot(port,observe=None):
     text=run('ss','-HntieO','state','established','sport','=',':'+str(port))
+    if observe is not None:
+        observe(text)
     data={}
     for row in text.splitlines():
         def number(pat):
@@ -82,7 +84,7 @@ def interaction(sock,start):
     return times,True
 
 
-def measure(engine,rate,loss,stale):
+def measure(engine,rate,loss,stale,observe=None):
     # Different idle RTT histories, then the same active path. No injected
     # loss during setup. The low-traffic echo reference has its own stream.
     with contextlib.closing(Processes(engine.work)) as ps:
@@ -97,7 +99,7 @@ def measure(engine,rate,loss,stale):
         for s in streams:s.settimeout(.6)
         block=os.urandom(round(rate*1e6/8/4/100))
         time.sleep(.4)
-        before=snapshot(engine.transport[0])
+        before=snapshot(engine.transport[0],observe)
         check(len(before)==20,'expected twenty established sessions')
         change(loss)
         q0=counters()
@@ -111,7 +113,7 @@ def measure(engine,rate,loss,stale):
             usage=engine.usage()
             for offset in [6,8,10,11.8]:
                 wait_until(start+offset)
-                snap=snapshot(engine.transport[0])
+                snap=snapshot(engine.transport[0],observe)
                 known=[s for k,s in snap.items() if k in before]
                 busy=[s for s in known if s['gap']<=5000]
                 quiet=[s for s in known if s['gap']>5000]
@@ -120,7 +122,7 @@ def measure(engine,rate,loss,stale):
                                     idle=summary([s['rtt'] for s in quiet])))
             wait_until(start+SPAN)
             final=engine.usage()
-            after=snapshot(engine.transport[0])
+            after=snapshot(engine.transport[0],observe)
             echoes,ok=probe.result()
             sent=[s.result() for s in sends]
             completed=[s.result() for s in reads]

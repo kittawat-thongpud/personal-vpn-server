@@ -72,9 +72,13 @@ def udp_delta(before,after):
 
 
 def tcp_snapshot(port):
+    return tcp_parse(read('-HntieO','state','established','sport','=',':'+str(port)))
+
+
+def tcp_parse(output):
     data={}
     skipped=0
-    for line in read('-HntieO','state','established','sport','=',':'+str(port)).splitlines():
+    for line in output.splitlines():
         key=identity(line)
         rtt=re.search(r'\brtt:([\d.]+)/',line)
         gaps=re.findall(r'\blast(?:snd|rcv):(\d+)',line)
