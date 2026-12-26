@@ -8,7 +8,7 @@ import socket
 import sys
 import time
 
-from phase1_lab import PROJECT, check, isolate, lab, metadata, run, save
+from phase1_lab import PROJECT, check, isolate, lab as base_lab, metadata, run, save
 from phase1_controls import Engine
 
 BASE=208*1024
@@ -129,3 +129,30 @@ def restart(b,proto):
     b.start(proto)
     time.sleep(.45)
     b.verify()
+
+
+# Emulate the deployment's cap_drop: ALL. A privileged QUIC process can
+# request a larger socket than the normal kernel ceiling on a hosted VM.
+UNPRIV=['setpriv','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--no-new-privs']
+
+
+@contextlib.contextmanager
+def lab(cpu,n,*args):
+    with base_lab(cpu,n,*args,external=True) as b:
+        original=b.procs.start
+        def start(label,cmd):
+            # Keep cgroup placement privileged, drop caps before exec.
+            pos=cmd.index('GOMAXPROCS=1')+1
+            return original(label,[*cmd[:pos],*UNPRIV,*cmd[pos:]])
+        b.procs.start=start
+        launch=b.launch
+        def client(cfg,ps=None):
+            port,cmd=cfg
+            return launch((port,[*UNPRIV,*cmd]),ps)
+        b.launch=client
+        for i in (0,1):
+            b.start(i)
+        time.sleep(.65)
+        b.verify()
+        check(sockets()[b.transport[1]]['rb']==BASE*2,'mismatched production listener')
+        yield b

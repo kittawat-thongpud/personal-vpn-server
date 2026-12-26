@@ -2,7 +2,8 @@
 import contextlib
 import sys
 from integration import Processes
-from phase1_lab import check,lab,probe,save
+from phase1_lab import check,probe,save
+from phase4_lab import lab
 from phase4_lab import BASE,SIZES,Engine,counters,document,path,restart,sandbox,sockets
 
 
@@ -22,7 +23,7 @@ def main(name):
             print(row,flush=True)
             save(name,doc)
             check(min(times)>=100 and all(c[0]>0 for c in row['queues'].values()),'link delay')
-            check(server['rb']>=2*min(size,4<<20),'actual receive ceiling')
+            check(server['rb']==2*size and server['tb']==2*BASE,'actual socket budgets')
 
 
 if __name__=='__main__':main(sys.argv[1])

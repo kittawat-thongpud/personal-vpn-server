@@ -1,4 +1,4 @@
-name: Phase 4 validate buffer and path controls
+name: Phase 4 verify unprivileged buffer and path controls
 on:
   push:
     branches: [bench/phase4-103]
