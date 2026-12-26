@@ -2,6 +2,8 @@
 import contextlib
 import hashlib
 import os
+import itertools
+import socket
 import shutil
 import sys
 from pathlib import Path
@@ -16,6 +18,9 @@ from phase4_cross import LOADS as CONTROLS
 sys.path.insert(0,str(PROJECT))
 from server.observe import udp_snapshot,udp_delta
 
+# Separate the fixture destination from 12k probes and 15k+ relay
+# ports. Different local addresses can bind the same numeric port.
+targets=itertools.count(10000)
 MIB=1<<20
 ARMS=['stock','rebuilt','forward','listener','both']
 
@@ -58,14 +63,19 @@ def window(b,set_rx,engine,arm,rep,n,up,load,seconds):
         ps=stack.enter_context(contextlib.closing(Processes(b.work)))
         ports=parallel([engine.config(1,i) for i in range(n)],lambda c:engine.launch(c,ps))
         parallel(ports,lambda p:probe(p,b.tcp))
-        endpoints=[make_flow(stack,p) for p in ports]
+        endpoints=[make_flow(stack,p,next(targets)) for p in ports]
         try:
             if arm in ('forward','listener','both'):
                 set_rx(MIB)
             flows=parallel(endpoints,seed)
             # The default for unrelated sockets remains unchanged.
             stats=sockets()
-            check(all(stats[f[2].getsockname()[1]]['rb']==BASE for f in flows),'target budget')
+            for flow in flows:
+                target=flow[2]
+                port=target.getsockname()[1]
+                actual=target.getsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF)
+                check(port<12000 and stats[port]['rb']==actual==BASE,
+                      f"target budget: kernel={actual}, ss={stats[port]['rb']}")
             v=verify_budget(b,flows,up,forward,listener,forward)
             verified={flow[-1][1] for flow in flows}
             before=udp_snapshot(b.transport[1],verified)

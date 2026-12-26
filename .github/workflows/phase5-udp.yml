@@ -1,4 +1,4 @@
-name: Phase 5 paired scoped UDP receive tests
+name: Phase 5 disjoint UDP socket comparisons
 on:
   push:
     branches: [bench/phase5-103]
@@ -52,7 +52,7 @@ jobs:
       - name: Measure in a disposable network namespace
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$RUNNER_TEMP/bench/bin/python" -u tests/phase5_udp.py "pilot-1-0"
+          sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$RUNNER_TEMP/bench/bin/python" -u tests/phase5_udp.py "pilot-20-0"
       - name: Archive the exact tested Linux executables
         run: |
           sha256sum .cache/phase5-hy .cache/phase1-core > digests

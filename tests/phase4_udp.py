@@ -20,7 +20,7 @@ LOADS=[('light',4.85,0),('short',4.85,250),('peak',56.5,0),
 PACK=1000
 
 
-def make_flow(stack,port):
+def make_flow(stack,port,target_port=0):
     control,relay=socks_request(port,0,command=3)
     stack.enter_context(control)
     if relay[0] in ('0.0.0.0','::'):
@@ -28,7 +28,7 @@ def make_flow(stack,port):
     local=stack.enter_context(socket.socket(socket.AF_INET,socket.SOCK_DGRAM))
     bind_probe(local)
     target=stack.enter_context(socket.socket(socket.AF_INET,socket.SOCK_DGRAM))
-    target.bind((HOST,0))
+    target.bind((HOST,target_port))
     header=b'\0\0\0\1'+socket.inet_aton(HOST)+struct.pack('!H',target.getsockname()[1])
     return local,relay,target,header
 
