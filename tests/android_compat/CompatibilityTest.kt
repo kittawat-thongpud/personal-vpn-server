@@ -172,8 +172,24 @@ class CompatibilityTest {
         disconnect()
         probe("released")
     }
+    private fun joinWifi() {
+        sh("svc wifi enable")
+        if (waitFor(9){wifi!=null}) return
+        val scan=sh("cmd wifi start-scan")
+        Thread.sleep(2400)
+        val join=sh("cmd wifi connect-network AndroidWifi open")
+        println("Radio setup scan="+scan.trim()+" join="+join.trim())
+    }
     private fun cycle(ap:String) {
         check(!current.active)
+        val initial=wifi
+        control("set/"+ap)
+        if (initial!=null && cell==null) {
+            // Ask Android to re-check the same link before attempting reassociation.
+            runCatching { cm.reportNetworkConnectivity(initial,!valid) }
+            Thread.sleep(4500)
+            if (wifi==initial && !valid && portal==(ap=="portal") && cell==null) return
+        }
         // Prepare only the disconnected fixture. Never retry a product observation.
         for (setup in 1..3) {
             sh("svc data disable")
@@ -181,7 +197,7 @@ class CompatibilityTest {
             requireState("wifi down"){wifi==null}
             control("set/"+ap)
             Thread.sleep(4000)
-            sh("svc wifi enable")
+            joinWifi()
             if (waitFor(17){wifi!=null && cell==null}) break
             println("Radio setup "+setup+" "+network()+" "+sh("cmd wifi status").take(120))
         }
@@ -205,7 +221,7 @@ class CompatibilityTest {
         write(JSONObject().put("id",proto+"-cell-event").put("elapsed",SystemClock.elapsedRealtime()-start))
         probe("cell",warm="move")
         control("epoch/home")
-        sh("svc wifi enable")
+        joinWifi()
         requireState("both after wifi",45){wifi!=null && cell!=null && current.status=="Connected"}
         Thread.sleep(1600)
         probe("bothback",warm="move")
@@ -243,7 +259,7 @@ class CompatibilityTest {
             requireState("cell alone",45){wifi==null && cell!=null}
             apply(scenario,hard)
             probe(scenario+"-cell")
-            sh("svc wifi enable")
+            joinWifi()
             requireState("second path",45){wifi!=null && cell!=null && current.status=="Connected"}
             Thread.sleep(4800)
             probe(scenario+"-both")
@@ -285,14 +301,14 @@ class CompatibilityTest {
         val start=SystemClock.elapsedRealtime()
         control("set/open")
         val n=wifi
-        runCatching { cm.reportNetworkConnectivity(n,false) }
+        runCatching { cm.reportNetworkConnectivity(n,!valid) }
         val resumed=waitFor(28){ !portal && wifi==n && current.status=="Connected" }
         write(JSONObject().put("id",proto+"-portal-event").put("elapsed",SystemClock.elapsedRealtime()-start)
             .put("sameLink",wifi==n).put("resumed",resumed))
         if(!resumed){
             sh("svc wifi disable");requireState("after grant wifi down"){wifi==null}
             Thread.sleep(3500)
-            sh("svc wifi enable")
+            joinWifi()
             requireState("after grant reconnect",65){wifi!=null && !portal && current.status=="Connected"}
         }
         probe("granted")

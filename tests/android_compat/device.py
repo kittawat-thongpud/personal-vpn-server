@@ -21,7 +21,11 @@ for addr in 10.203.40.5 198.51.100.6; do
 done
 for n in 1 2; do sudo ip -6 address add 2001:db8:ab::$n/128 dev lo; done
 sudo ip6tables -A OUTPUT -m owner --uid-owner nobody ! -o lo -j REJECT
-echo open > "$lab/ap"
+case "$SUITE" in
+  portal) echo portal > "$lab/ap" ;;
+  mobility|iplogin|dual) echo unvalidated > "$lab/ap" ;;
+  *) echo open > "$lab/ap" ;;
+esac
 echo home > "$lab/epoch"
 python3 "$harness/portal.py" "$lab/ap" > "$proof/ap.txt" &
 ap_pid=$!''')
@@ -44,6 +48,7 @@ replace('$harness/server.py', '$harness/compat_server.py')
 replace('adb shell svc wifi enable', '''adb reverse tcp:19191 tcp:18181
 adb shell settings put global mobile_data_always_on 1
 adb shell settings put global captive_portal_mode 1
+adb shell settings put global captive_portal_use_https 0
 adb shell settings put global captive_portal_http_url http://10.0.2.2:18181/check
 adb shell settings put global captive_portal_https_url https://10.0.2.2:18182/check
 adb shell settings put global captive_portal_fallback_url http://10.0.2.2:18181/check
@@ -67,7 +72,14 @@ replace('adb shell pm grant', '''if [[ "$SUITE" == dual ]]; then
     adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 10.203.40.5 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
 fi
 adb shell pm grant''')
-replace('  timeout 8 "$adb_binary" emu kill', '''  if [[ "$SUITE" == dual ]]; then
+replace('  timeout 8 "$adb_binary" emu kill', '''  {
+    adb shell cmd wifi status
+    adb shell cmd wifi list-networks
+    adb shell cmd wifi list-scan-results
+    adb shell dumpsys wifi | grep -E 'DISABLED_|NETWORK_SELECTION|ASSOCIATION_REJECTION' | tail -20
+    adb logcat -d -s System.out:I | grep 'Radio setup' | tail -20
+  } > "$proof/radio.txt" 2>&1
+  if [[ "$SUITE" == dual ]]; then
     adb shell iptables -nvxL OUTPUT | grep 10.203.40.5 > "$proof/wifi-only.txt"
   fi
   timeout 8 "$adb_binary" emu kill''')
