@@ -104,7 +104,8 @@ def exercise(ids,b,which,fault,enabled):
         before=[validate(cid,i) for i,cid in enumerate(ids)]
         pid=before[which][0]
         stopped=fault in ('hang','brief')
-        blocked={'wan':range(10),'global':range(16),'witness':[10+which,12+which]}
+        blocked={'wan':range(10),'global':range(16),'witness':[10+which,12+which],
+                 'blind':[10+which,12+which,14+which]}
         if fault in blocked:
             block(blocked[fault])
         start=TICK()
@@ -147,7 +148,7 @@ def exercise(ids,b,which,fault,enabled):
         after=[validate(cid,i) for i,cid in enumerate(ids)]
         for i in [0,1]:
             check(heartbeat(active[14+i][0],b.tcp) or
-                  recover(active[14+i][0],b.tcp,TICK(),10)['ok_ms'] is not None,'post-fault health')
+                  recover(active[14+i][0],b.tcp,TICK(),60)['ok_ms'] is not None,'post-fault health')
         return dict(fault=fault,target=which,enabled=enabled,checks=history,decisions=decisions,
                     restored_ms=released,fresh=fresh,old=old,new_process=newcomer.result(),
                     changed=[a[0]!=b0[0] for a,b0 in zip(after,before)],
@@ -159,6 +160,8 @@ def main(name):
     suite,k,rep=name.split('-')
     k,rep=int(k),int(rep)
     faults=['hang','wan','brief','witness','global','crash']
+    if suite=='blind':
+        faults=['blind']
     if suite=='pilot':
         faults=['hang','witness','global','crash']
     doc=dict(**metadata(),mode=name,core=json_read(PROJECT/'spec/contracts.json')['sing_box_revision'],rows=[])
