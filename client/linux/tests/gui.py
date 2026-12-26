@@ -66,6 +66,7 @@ win.open_page("Home")
 assert '"protocol": "reality"' in subprocess.check_output(["personal-vpn","status","--json"],text=True)
 from gi.repository import Gdk
 for width,height in ((360,640),(460,760)):
+    print("Checking GTK layout",width,height)
     win.resize(width,height)
     wait_for(lambda: tuple(win.get_size())==(width,height))
     GLib.timeout_add(300, Gtk.main_quit)

@@ -75,6 +75,19 @@ for protocol in reality hysteria2; do
     direct
     attempt_locked
     test "$(count_physical)" = 0
+    before=$(systemctl show personal-vpn-tun -p MainPID --value)
+    sudo kill -KILL "$before"
+    for t in {1..50}; do
+        pid=$(systemctl show personal-vpn-tun -p MainPID --value)
+        if [[ $pid -gt 0 && $pid != "$before" ]] && systemctl is-active --quiet personal-vpn-tun; then break; fi
+        sleep .15
+    done
+    test "$pid" -gt 0 && test "$pid" != "$before"
+    wait_state Paused
+    client nft list table inet pvn_pause >/dev/null
+    direct
+    attempt_locked
+    test "$(count_physical)" = 0
     sudo "$lib/pvn-tun" retry
     wait_state Connected
     for part in core supervisor; do
@@ -100,3 +113,16 @@ done
 attempt_locked
 test "$(count_physical)" -ge 12
 echo "PASS positive controls before and after TUN"
+# Delay the handshake to exercise Cancel during the actual startup probe.
+server nft 'add rule inet proof input iifname "pvn-d" udp dport 18443 drop'
+sudo "$lib/pvn-tun" start < "$proof/guard-hysteria2" &
+job=$!
+wait_state Verifying
+sudo "$lib/pvn-tun" pause
+wait_state Paused
+wait "$job"
+client nft list table inet pvn_guard >/dev/null
+direct
+sudo "$lib/pvn-tun" stop
+clean_link
+echo "PASS Cancel during verification retains the guard and direct path"

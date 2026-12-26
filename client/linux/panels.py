@@ -1,5 +1,4 @@
 """GTK views over the same operations used by personal-vpn."""
-import json
 from pathlib import Path
 import time
 

@@ -106,7 +106,7 @@ def ip(*args, check=True):
 
 def rule(family, action, marked=False):
     # Local, unmarked application traffic cannot borrow the server exception.
-    return [family, "rule", action, "pref", "17889" if marked else TABLE, "iif", "lo",
+    return [family, "rule", action, "pref", "17888" if marked else TABLE, "iif", "lo",
             *(["fwmark", f"{policy.DIRECT}/0xfffffffe", "lookup", "main"] if marked else ["lookup", TABLE])]
 
 
@@ -114,7 +114,7 @@ def free_table():
     for family in ("-4", "-6"):
         rules = json.loads(ip("-j", family, "rule", "show").stdout)
         routes = json.loads(ip("-j", family, "route", "show", "table", "all").stdout)
-        require(not any(str(r.get("priority")) in ("17889", TABLE) or str(r.get("table")) == TABLE
+        require(not any(str(r.get("priority")) in ("17888", "17889", TABLE) or str(r.get("table")) == TABLE
                         for r in rules + routes), "Reserved VPN routing table is in use.")
     require(ip("link", "show", "dev", INTERFACE, check=False).returncode != 0,
             "VPN interface is already in use.")
@@ -213,6 +213,11 @@ def cleanup():
             if marker.exists():
                 ip(*rule(family, "del", marked), check=False)
                 marker.unlink()
+        marker = STATE / (family + "-stop")
+        if marker.exists():
+            ip(family, "rule", "del", "pref", "17889", "iif", "lo", "fwmark",
+               f"{policy.DIRECT}/0xfffffffe", "prohibit", check=False)
+            marker.unlink()
     path = STATE / "excluded"
     if path.exists():
         for family, dest in json.loads(path.read_text()):
@@ -288,10 +293,15 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
         command = "pause" if sig == signal.SIGUSR1 else "retry"
     signal.signal(signal.SIGUSR1, control)
     signal.signal(signal.SIGUSR2, control)
-    ready = paused = False
+    paused_file = STATE / "hold"
+    paused = tun and restarting and paused_file.exists()
+    ready = False
     core = None
     fails = excluded = 0
     due = 0
+    last_check = 0
+    last_path = None
+    pause_reason = "Connection paused"
     events = []
     def report(phase, cause, verified="", delay=0):
         nonlocal ready
@@ -324,14 +334,17 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
                 command = None
                 paused = True
                 if tun:
+                    paused_file.touch()
                     pause_network(True)
                 else:
                     close()
-                report("Paused", "Connection paused")
+                report("Paused", pause_reason)
+                pause_reason = "Connection paused"
             if command == "retry":
                 command = None
                 paused, fails, due = False, 0, 0
                 if tun:
+                    paused_file.unlink(missing_ok=True)
                     pause_network(False)
                 report("Reconnecting", "User requested retry")
             if core is not None and core.poll() is not None:
@@ -345,7 +358,20 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
                 else:
                     due = time.monotonic() + retry_delay(fails)
                     report("Reconnecting", "Core stopped", delay=due-time.monotonic())
-            if (paused and (core is not None or not tun or fails > 5 or not session["auto"])) or time.monotonic() < due:
+            if not paused and core is not None and time.monotonic() - last_check >= 3:
+                last_check = time.monotonic()
+                server = config["outbounds"][0]["server"]
+                path = ip("-j", "route", "get", server, *(["mark", str(policy.TRANSPORT)] if tun else []),
+                          check=False)
+                route = json.loads(path.stdout)[0] if path.returncode == 0 and path.stdout.strip() else {}
+                new_path = (route.get("dev"), route.get("gateway"), route.get("prefsrc"))
+                if last_path is not None and new_path != last_path:
+                    # A changed OS route schedules an in-tunnel check. Only a
+                    # failed VPN request can demote an otherwise healthy link.
+                    due = 0
+                    events.append(dict(time=int(time.time()), phase="Network", cause="Uplink changed"))
+                last_path = new_path
+            if (paused and (core is not None or not tun or fails > 5 or (fails and not session["auto"]))) or time.monotonic() < due:
                 time.sleep(.15)
                 continue
             if core is None:
@@ -354,6 +380,9 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
                     for family in ("-4", "-6"):
                         ip(*rule(family, "add", True))
                         (STATE / (family + "-mark")).touch()
+                        ip(family, "rule", "add", "pref", "17889", "iif", "lo", "fwmark",
+                           f"{policy.DIRECT}/0xfffffffe", "prohibit")
+                        (STATE / (family + "-stop")).touch()
                     if paused:
                         pause_network(True)
                 report("Connecting", "Starting core")
@@ -388,13 +417,14 @@ def supervise(mode, url="https://1.1.1.1/cdn-cgi/trace", extra=()):
             else:
                 fails += 1
                 if not session["auto"] or fails > 5 or not ready:
+                    pause_reason = error
                     command = "pause"
                     report("Action required", error)
                 else:
                     delay = retry_delay(fails)
                     report("Degraded" if fails == 1 else "Reconnecting", error, delay=delay)
                     due = time.monotonic() + delay
-                    if fails == 3:
+                    if fails == 3 and not tun:
                         close()
     finally:
         close()

@@ -102,13 +102,13 @@ class Home(Gtk.Window, Panels):
         tabs.set_margin_end(16)
         tabs.set_margin_bottom(12)
         outer.pack_end(tabs, False, True, 0)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, margin=18)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=14)
         scroll.add(body)
         body.add(line("Home", "heading"))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.get_style_context().add_class("card")
         body.add(card)
-        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=15)
+        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, margin=12)
         card.add(controls)
         self.profiles = Gtk.ComboBoxText()
         self.profiles.set_tooltip_text("Select a saved server profile")
@@ -117,11 +117,14 @@ class Home(Gtk.Window, Panels):
         self.modes.append("proxy", "Local proxy")
         self.modes.append("tun", "TUN")
         self.modes.set_active(0)
-        self.modes.connect("changed", lambda *_: self.draw_state())
+        self.modes.connect("changed", self.mode_changed)
         self.latency = button("— ms", self.refresh_latency)
         self.latency.set_tooltip_text("TCP reachability to the server · click to refresh")
-        controls.add(group(line("Server profile", "caption", 0), self.latency))
-        controls.add(self.profiles)
+        header = Gtk.Box(spacing=8)
+        self.latency.set_hexpand(False)
+        header.pack_start(self.profiles, True, True, 0)
+        header.pack_end(self.latency, False, False, 0)
+        controls.add(header)
         for widget in (self.profiles, self.modes, self.protocols):
             widget.get_cells()[0].set_property("ellipsize", 3)
         row = Gtk.Box(spacing=8, homogeneous=True)
@@ -129,12 +132,16 @@ class Home(Gtk.Window, Panels):
         row.add(self.modes)
         controls.add(row)
         actions = Gtk.Box(spacing=8, homogeneous=True)
+        self.profile_actions = actions
+        actions.set_no_show_all(True)
         self.add_button = Gtk.Button(label="Import profile")
         self.remove = Gtk.Button(label="Remove")
         self.add_button.connect("clicked", self.pick)
         self.remove.connect("clicked", self.delete)
         actions.add(self.add_button)
         actions.add(self.remove)
+        self.add_button.show()
+        self.remove.show()
         controls.add(actions)
         self.state = line("Checking services", "heading")
         self.hint = line("", "caption")
@@ -166,8 +173,7 @@ class Home(Gtk.Window, Panels):
             item.set_no_show_all(True)
             self.actions.add(item)
         self.traffic = line("Traffic  ·  —", "traffic")
-        self.graph = Gtk.DrawingArea(height_request=100)
-        self.graph.connect("draw", self.chart)
+        self.graph = Gtk.Image(height_request=100)
         body.add(self.traffic)
         body.add(self.graph)
         self.live = None
@@ -175,12 +181,25 @@ class Home(Gtk.Window, Panels):
         self.busy = self.polling = False
         self.operation = 0
         self.refresh_id = 0
+        self.live = None
+        if policy.locks(client.settings()) or client.settings()["kill_switch"]:
+            self.modes.set_active_id("tun")
         self.tray()
         self.refresh_profiles()
         self.poll()
         GLib.timeout_add_seconds(1, self.poll)
         GLib.timeout_add_seconds(300, self.refresh_latency)
         self.connect("show", lambda *_: self.open_page("Home"))
+
+    def mode_changed(self, *_):
+        if not self.live:
+            try:
+                policy.check_mode(client.settings(), self.modes.get_active_id())
+            except Problem as e:
+                self.note.set_text(str(e))
+                if self.modes.get_active_id() == "proxy":
+                    self.modes.set_active_id("tun")
+        self.draw_state()
 
     def theme(self):
         style = self.get_style_context()
@@ -213,12 +232,16 @@ class Home(Gtk.Window, Panels):
                 _, x, y = self.samples[-1]
                 self.traffic.set_text(f"↑ {x:.1f}   ↓ {y:.1f} KiB/s  ·  {(up+down)/1048576:.1f} MiB")
             self.previous = (now, up, down)
-        self.graph.queue_draw()
+        self.chart()
 
-    def chart(self, area, cr):
-        w, h = area.get_allocated_width()-66, 68
+    def chart(self):
+        import cairo
+        width = max(245, self.get_allocated_width()-48)
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, 100)
+        cr = cairo.Context(surface)
+        w, h = width-66, 68
         top = max([1]+[max(x,y) for _,x,y in self.samples])
-        cr.set_source_rgb(*((.22,.35,.47) if client.settings()["light"] else (.65,.75,.85)))
+        cr.set_source_rgb(*((.22,.35,.47) if self.get_style_context().has_class("light") else (.65,.75,.85)))
         cr.set_font_size(10)
         for i in range(3):
             cr.move_to(1, 12+i*h/2)
@@ -243,6 +266,7 @@ class Home(Gtk.Window, Panels):
                 if age <= 60:
                     cr.line_to(54+w*(1-age/60), 8+h*(1-sample[j]/top))
             cr.stroke()
+        self.graph.set_from_pixbuf(Gdk.pixbuf_get_from_surface(surface, 0, 0, width, 100))
 
     def refresh_profiles(self, selected=None):
         self.profiles.remove_all()
@@ -349,6 +373,7 @@ class Home(Gtk.Window, Panels):
         for widget in (self.profiles, self.protocols, self.modes, self.add_button):
             widget.set_sensitive(editing)
         self.remove.set_sensitive(editing and bool(self.profiles.get_active_id()))
+        self.profile_actions.set_visible(not self.live)
         self.power.set_sensitive(starting or (not self.busy and state != "deactivating" and
                                  (bool(self.live) or bool(self.protocols.get_active_id()))))
         self.state.set_text("Connected" if connected else "Disconnecting" if state == "deactivating"

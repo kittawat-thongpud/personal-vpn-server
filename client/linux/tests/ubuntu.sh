@@ -88,10 +88,11 @@ sample() {
 }
 clean_link() {
     for fam in -4 -6; do
-        test -z "$(client ip "$fam" rule show | grep 17890 || :)"
+        test -z "$(client ip "$fam" rule show | grep -E '17888:|17889:|17890' || :)"
         test -z "$(client ip "$fam" route show table all | grep -E 'pvntun0|table 17890' || :)"
     done
     test -z "$(client ip -o link show | grep pvntun0 || :)"
+    test -z "$(client nft list tables | grep -E 'pvn_pause|pvn_guard' || :)"
     sudo test ! -s /run/personal-vpn-launch/config.json
 }
 for protocol in reality hysteria2; do
@@ -199,7 +200,7 @@ assert group["mode"]=="none" and http["port"]==old and http["host"]=="changed-by
 PY
 echo "PASS site import/export, live Block, Proxy lock rejection, custom ports, pause, retry, logs and GNOME lease"
 source client/linux/tests/protected.sh
-xvfb-run -a /usr/bin/python3 client/linux/tests/gui.py
+xvfb-run -a /usr/bin/python3 -X faulthandler -u client/linux/tests/gui.py
 personal-vpn remove ci
 test -z "$(personal-vpn list)"
 mkdir -p screenshots
