@@ -164,7 +164,7 @@ for proto in ("hy","re"):
         address={"physical":"198.18.0.2","tunnel":"198.18.0.1"}[dns]
         if case=="cell":address="198.18.0.4"
         require(item["a"]==address and sides("A",key)=={dns},"A "+item["a"])
-        dual=case.startswith("v6-") or case.startswith("shared-") or case in ("released","conflict-mini","exclude-guard")
+        dual=case.startswith(("v6-","shared-","granted")) or case in ("released","conflict-mini","exclude-guard")
         if dual:
             try:
                 good=ipaddress.ip_address(item["aaaa"])==ipaddress.ip_address("2001:db8:ab::"+("1" if dns=="tunnel" else "2"))
@@ -202,7 +202,7 @@ for proto in ("hy","re"):
                 else:
                     require(not sides("negative",nonce) and sides("edge",nonce)=={direct} and
                             item[suffix]==f"200,{direct},{dns},{nonce}","healthy DNS control "+item[suffix])
-        if case.startswith("v6-"):
+        if case.startswith(("v6-","granted")):
             nonce=key+"-six"
             record.update(https6=item["v6"],udp6=item["udp6"])
             require(item["v6"]==f"200,{direct},tunnel,{nonce}" and sides("edge",nonce)=={direct},"HTTPS6 "+item["v6"])
@@ -211,7 +211,7 @@ for proto in ("hy","re"):
             nonce=key+"-w"
             require(item["warm"] in {"198.18.0."+str(i) for i in range(1,5)},"bad warm answer")
             if candidate:
-                require(item["warm"]==item["a"],"stale DNS after switch "+item["warm"])
+                require(item["warm"]==address,"stale DNS after switch "+item["warm"])
             require(sides("edge",nonce)=={direct} and item["cached"].startswith("200,"+direct+","),"warm transport")
             record.update(warm=item["warm"],stale=item["warm"]!=item["a"],cached=item["cached"],handle=item["handle"])
     if suite=="regional":

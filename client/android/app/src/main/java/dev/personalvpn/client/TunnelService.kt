@@ -718,13 +718,27 @@ class TunnelService : VpnService() {
     private fun selectUnderlay(values: List<PhysicalNetwork>? = null, failedEpoch: NetworkEpoch? = null) {
         synchronized(control) {
             if (destroyed) return
+            val lastNetworks=physicalNetworks
             if (values != null) physicalNetworks = values
             val before = networkEpoch
             if (failedEpoch != null && before.generation != failedEpoch.generation) return
             val previous = before.physical?.choice
             val now = SystemClock.elapsedRealtime()
             if (failedEpoch != null) previous?.let { underlaySelector.failed(it, now) }
-            val selection = underlaySelector.select(physicalNetworks.map { it.choice }, previous, now, retainCurrent = desired)
+            val newlyReady=if(values!=null && desired && activeConfig?.hasBypass()==true &&
+                before.physical?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)==true) {
+                values.singleOrNull { new ->
+                    preferNewWifi(previous,new.choice,
+                        lastNetworks.any { it.network==new.network && it.links.hasDefaultRoute && !it.choice.suspended },
+                        new.links.hasDefaultRoute && new.links.addresses.isNotEmpty(),
+                        new.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))
+                }
+            } else null
+            val switching=newlyReady!=null && physicalNetworks.all {
+                it.network==newlyReady.network || it.choice.id==previous?.id
+            }
+            val selection = underlaySelector.select(physicalNetworks.map { it.choice }, previous, now,
+                retainCurrent = desired && !switching)
             val choice = selection.choice
             val selected = physicalNetworks.firstOrNull { it.choice == choice }
             val candidates = physicalNetworks.count { !it.choice.suspended }

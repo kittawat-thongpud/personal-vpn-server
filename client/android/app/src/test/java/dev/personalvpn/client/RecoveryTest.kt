@@ -50,6 +50,22 @@ class RecoveryTest {
         val failures = HealthFailures()
         assertFalse(failures.failed()); failures.success(); assertFalse(failures.failed()); assertTrue(failures.failed())
     }
+    @Test fun prepareOnlyNewRoutedWifiAndHonorCooldown() {
+        val mobile=NetworkChoice("m","m/data",false,false,false,true)
+        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
+        assertTrue(preferNewWifi(mobile,wifi,false,true,false))
+        assertFalse(preferNewWifi(mobile.copy(validated=true),wifi,false,true,false))
+        assertFalse(preferNewWifi(mobile,wifi,true,true,false))
+        assertFalse(preferNewWifi(mobile,wifi,false,false,false))
+        assertFalse(preferNewWifi(mobile,wifi,false,true,true))
+        assertFalse(preferNewWifi(mobile,wifi.copy(suspended=true),false,true,false))
+        assertFalse(preferNewWifi(wifi,mobile,false,true,false))
+        val selector=UnderlaySelector()
+        selector.verified(mobile)
+        assertEquals(wifi,selector.select(listOf(mobile,wifi),mobile,3,retainCurrent=false).choice)
+        selector.failed(wifi,4)
+        assertEquals(mobile,selector.select(listOf(mobile,wifi),mobile,5,retainCurrent=false).choice)
+    }
     @Test fun healthyAndPendingPathsSurviveValidationOscillation() {
         val wifi = NetworkChoice("wifi", "wifi/path", true, false, true, false)
         val mobile = NetworkChoice("mobile", "mobile/path", true, false, false, true)

@@ -125,7 +125,7 @@ open class CompatProbe : Activity() {
                         .first().hostAddress.orEmpty() })
                     row.put("cached",fetch(name,id+"-w"))
                 }
-                if(id.contains("-v6-")) {
+                if(id.contains("-v6-") || id.contains("-granted")) {
                     row.put("v6",fetch("[2001:db8:ab::1]",id+"-six"))
                     row.put("udp6",udp("2001:db8:ab::1",id+"-six"))
                 }
