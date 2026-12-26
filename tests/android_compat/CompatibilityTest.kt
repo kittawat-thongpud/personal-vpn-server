@@ -58,7 +58,8 @@ class CompatibilityTest {
         .put("active",cm.activeNetwork.toString())
     private fun write(row:JSONObject) {
         val reported=Repository.logs.value.lastOrNull{it.code=="network.changed" || it.code=="network.selection"}
-        row.put("version",BuildConfig.VERSION_NAME).put("protocol",proto).put("status",current.status)
+        // INSPECTOR
+        row.put("version",args.getString("refversion")).put("protocol",proto).put("status",current.status)
             .put("mode",mode).put("reported",reported?.detail.orEmpty())
             .put("ownerMiss",Repository.logs.value.count{it.code=="policy.owner_unresolved"})
             .put("snapshot",network()).put("time",SystemClock.elapsedRealtime())
@@ -115,7 +116,7 @@ class CompatibilityTest {
     private fun probe(label:String,pkg:String=solo,mini:Boolean=false,warm:String="none") {
         val key=proto+"-"+label
         val ca=Base64.getEncoder().encodeToString(checkNotNull(Repository.instrumentedCertificate).toByteArray())
-        val activity=if(mini)"MiniActivity" else "ProbeActivity"
+        val activity=if(mini)"MiniActivity" else "CompatProbe"
         sh("am force-stop "+pkg)
         sh("run-as "+pkg+" rm -f files/result.json")
         val flags=" --es ca "+ca+" --es id "+key+" --es warm "+if(warm=="none")warm else proto+"-"+warm
@@ -180,6 +181,15 @@ class CompatibilityTest {
         val join=sh("cmd wifi connect-network AndroidWifi open")
         println("Radio setup scan="+scan.trim()+" join="+join.trim())
     }
+    private fun labReady():Boolean {
+        check(!current.active)
+        val n=wifi ?: return false
+        val target=java.net.InetSocketAddress("198.18.0.1",18445)
+        return runCatching {
+            n.socketFactory.createSocket().use { it.connect(target,1250) }
+            java.net.Socket(java.net.Proxy.NO_PROXY).use { it.connect(target,1250) }
+        }.isSuccess
+    }
     private fun cycle(ap:String) {
         check(!current.active)
         val initial=wifi
@@ -188,7 +198,7 @@ class CompatibilityTest {
             // Ask Android to re-check the same link before attempting reassociation.
             runCatching { cm.reportNetworkConnectivity(initial,!valid) }
             Thread.sleep(4500)
-            if (wifi==initial && !valid && portal==(ap=="portal") && cell==null) return
+            if (wifi==initial && !valid && portal==(ap=="portal") && cell==null && labReady()) return
         }
         // Prepare only the disconnected fixture. Never retry a product observation.
         for (setup in 1..3) {
@@ -198,7 +208,7 @@ class CompatibilityTest {
             control("set/"+ap)
             Thread.sleep(4000)
             joinWifi()
-            if (waitFor(17){wifi!=null && cell==null}) break
+            if (waitFor(17){wifi!=null && cell==null && labReady()}) break
             println("Radio setup "+setup+" "+network()+" "+sh("cmd wifi status").take(120))
         }
         requireState("new wifi",50){wifi!=null && cell==null && (if(ap=="portal") portal else !portal)}
@@ -319,7 +329,7 @@ class CompatibilityTest {
         val f=JSONObject(String(Base64.getDecoder().decode(args.getString("fixture")!!)))
         profile=Profile(name="lab",reality=f.getJSONObject("reality").toString(),
             hysteria=f.getJSONObject("hysteria").toString())
-        check(BuildConfig.DEBUG && BuildConfig.VERSION_NAME==args.getString("refversion"))
+        check(BuildConfig.DEBUG && BuildConfig.VERSION_NAME==args.getString("refversion")!!.replace("phase3","1.0.3"))
         check(VpnService.prepare(context)==null)
         Repository.instrumentedCertificate=f.getString("ca")
         Repository.instrumentedDiagnostics=true
@@ -330,9 +340,12 @@ class CompatibilityTest {
             for (setup in 1..3) {
                 sh("svc data disable")
                 sh("svc wifi enable")
-                if (waitFor(12){wifi!=null && cell==null}) break
+                if (waitFor(12){wifi!=null && cell==null && labReady()}) break
+                sh("svc wifi disable")
+                Thread.sleep(3500)
+                joinWifi()
             }
-            requireState("initial wifi",50){wifi!=null && cell==null}
+            requireState("initial wifi",50){wifi!=null && cell==null && labReady()}
             Thread.sleep(4000)
             for(name in listOf("hy","re")){
                 proto=name

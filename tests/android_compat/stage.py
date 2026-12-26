@@ -6,13 +6,24 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 scope = runpy.run_path(str(here.parent / "android_bypass/stage.py"))
 client = scope["client"]
-shutil.copy2(here / "CompatibilityTest.kt", scope["spec"])
-shutil.copy2(here / "CompatProbe.kt", client / "probe/src/main/java/dev/personalvpn/probe/ProbeActivity.kt")
+test = scope["spec"] / "CompatibilityTest.kt"
+source = (here / "CompatibilityTest.kt").read_text()
+if scope["version"] == "phase3":
+    source = source.replace("// INSPECTOR", """
+        val routes=Repository.routes.value
+        row.put("underlay",routes.link).put("privateLink",routes.privateLink)
+            .put("bound",routes.lastBinding).put("routes",org.json.JSONArray(routes.rows.map { it.mode+" "+it.dns }))
+""")
+test.write_text(source)
+probe = client / "probe/src/main/java/dev/personalvpn/probe"
+shutil.copy2(here / "CompatProbe.kt", probe / "CompatProbe.kt")
 for name in ["probe", "probeSolo"]:
     path = client / name / "src/main/AndroidManifest.xml"
     content = path.read_text()
     assert content.count("</application>") == 1
     path.write_text(content.replace("</application>",
+        '<activity android:name="dev.personalvpn.probe.CompatProbe" android:exported="true"/>'
         '<activity android:name="dev.personalvpn.probe.MiniActivity" android:process=":mini" android:exported="true"/></application>'))
 script = client / "debug.sh"
-script.write_text(script.read_text().rstrip() + " :probeAlias:assembleDebug\n")
+unit = " :app:testDebugUnitTest" if scope["version"] == "phase3" else ""
+script.write_text(script.read_text().rstrip() + " :probeAlias:assembleDebug" + unit + "\n")

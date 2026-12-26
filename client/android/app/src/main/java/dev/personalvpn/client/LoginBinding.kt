@@ -1,0 +1,88 @@
+package dev.personalvpn.client
+
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.Network
+import android.os.Process
+import android.system.Os
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Closeable
+import java.io.IOException
+import java.util.UUID
+import kotlin.concurrent.thread
+
+internal fun Config.hasBypass():Boolean = listOf(apps,sites).any { policy ->
+    policy.mode==Action.Bypass || (policy.mode!=Action.Disabled && policy.rules.any { it.action==Action.Bypass })
+}
+
+/**
+ * The core's ordinary protect() hook binds all sockets (including the VPS) to
+ * the selected underlay. For a private Direct destination only, the Android
+ * protect_path hook can rebind the still-unconnected socket to Wi-Fi. No
+ * listening IP port, no request payload, no DNS lookup and no UID exemption.
+ */
+internal class LoginBinding(private val network: () -> Network?,private val bound:(Network)->Unit) : Closeable {
+    private val name = "pvn-" + UUID.randomUUID()
+    val path = "@"+name
+    private val listener = LocalServerSocket(name)
+    @Volatile private var stopped = false
+    private val worker = thread(isDaemon=true, name="vpn-login-bind") {
+        while (!stopped) {
+            val peer = try { listener.accept() } catch (_: IOException) { break }
+            try { peer.use { bind(it) } } catch (_: Exception) {
+                // EOF instead of ACK makes the core abort this socket.
+            }
+        }
+    }
+    private fun bind(peer: LocalSocket) {
+        val credentials = peer.peerCredentials
+        if (credentials.uid != Process.myUid() || credentials.pid != Process.myPid()) return
+        peer.soTimeout = 1000
+        val marker = peer.inputStream.read()
+        val fds = peer.ancillaryFileDescriptors ?: return
+        try {
+            if (stopped || marker != 1 || fds.size != 1) return
+            val target = network() ?: return
+            target.bindSocket(fds.single())
+            bound(target)
+            peer.outputStream.write(1)
+        } finally {
+            fds.forEach { runCatching { Os.close(it) } }
+        }
+    }
+    override fun close() {
+        stopped = true
+        runCatching { listener.close() }
+    }
+}
+
+internal object LoginRoutes {
+    private val privateRanges = listOf("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7")
+
+    // Narrow the original Direct rule in place. Its stricter predecessors,
+    // including unresolved owners, Block and TunnelOnly, always run first.
+    fun attach(content:String, path:String):String {
+        val doc = JSONObject(content)
+        val route = doc.getJSONObject("route")
+        val rules = JSONArray()
+        val privateIp = JSONObject().put("ip_cidr",JSONArray(privateRanges))
+        for (r in route.getJSONArray("rules").objects()) {
+            if (r.optString("outbound")=="direct") {
+                val condition = JSONObject(r.toString())
+                condition.remove("outbound")
+                condition.remove("action")
+                rules.put(JSONObject().put("type","logical").put("mode","and")
+                    .put("rules",JSONArray().put(condition).put(privateIp))
+                    .put("action","route").put("outbound","wifi-private"))
+            }
+            rules.put(r)
+        }
+        if (route.optString("final")=="direct")
+            rules.put(JSONObject(privateIp.toString()).put("action","route").put("outbound","wifi-private"))
+        route.put("rules",rules)
+        doc.getJSONArray("outbounds").put(JSONObject().put("type","direct")
+            .put("tag","wifi-private").put("protect_path",path))
+        return doc.toString()
+    }
+}

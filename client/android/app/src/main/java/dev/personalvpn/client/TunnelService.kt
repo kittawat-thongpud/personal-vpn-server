@@ -78,17 +78,42 @@ class TunnelService : VpnService() {
     private fun planDigest(config: String): ByteArray =
         java.security.MessageDigest.getInstance("SHA-256").digest(config.toByteArray(Charsets.UTF_8))
 
-    private fun canRetain(config: Config): Boolean {
+    private var loginBinding: LoginBinding? = null
+    private fun loginNetwork(): PhysicalNetwork? {
+        val primary = networkEpoch.physical
+        if (primary?.choice?.wifi==true && !primary.choice.suspended) return primary
+        val wifi = physicalNetworks.filter { it.choice.wifi && !it.choice.suspended && it.links.hasDefaultRoute }
+        return wifi.singleOrNull() ?: primary?.takeUnless { it.choice.suspended }
+    }
+    private fun compilePlan(config:Config, endpoint:String, link:PhysicalNetwork?):String {
+        val content = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,
+            link?.links?.dns.orEmpty(),link?.links?.localPrefixes.orEmpty())
+        if (!config.hasBypass()) return content
+        val binding=loginBinding ?: LoginBinding({ loginNetwork()?.network }) { used ->
+            val name=physicalNetworks.firstOrNull { it.network==used }?.links?.interfaceName ?: "—"
+            if (ownsSession && desired) Repository.routes.update { it.copy(lastBinding=name) }
+        }.also { loginBinding=it }
+        return LoginRoutes.attach(content,binding.path)
+    }
+    private fun publishPlan(config:Config,content:String) {
+        if (!ownsSession || !desired) return
+        val rows=routeRows(config,previouslyExcluded.keys,content)
+        Repository.routes.value=RouteSnapshot(rows,networkEpoch.physical?.links?.interfaceName ?: "—",
+            loginNetwork()?.links?.interfaceName ?: "—")
+        for(mode in rows.map { it.mode }.distinct().filter { it=="policy_direct" || it=="os_excluded" })
+            Repository.log("INFO","inspector.routing","bypass_mode=$mode generation=$captureRevision")
+    }
+    private fun canRetain(config: Config, allowRebind:Boolean=false): Boolean {
         val link = networkEpoch.physical ?: return false
         val runningPlan = corePlan ?: return false
-        if (core == null || corePath != link.choice.path) return false
+        if (core == null || (!allowRebind && corePath != link.choice.path)) return false
         val outside = choices(config).filter { it.mode==BypassMode.os_excluded }.associate { it.target to it.uid }
         if (outside != previouslyExcluded) return false
         // Compare the actual ordered rules, DNS, outbound and credentials.
         // Equivalent edits may have different UI fingerprints. Never infer
         // equality from the number of rules or the selected server ID.
         val endpoint = InetAddresses.parseNumericAddress(config.selectedProfile().endpoint(config.protocol)).hostAddress!!
-        val candidate = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,link.links.dns,link.links.localPrefixes)
+        val candidate = compilePlan(config,endpoint,link)
         return runningPlan.contentEquals(planDigest(candidate))
     }
     @Volatile private var tun: ParcelFileDescriptor? = null
@@ -106,7 +131,7 @@ class TunnelService : VpnService() {
     private var networkRecoveryStarted = 0L
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val monitor = PhysicalNetworks(::networksChanged)
+    private val monitor = PhysicalNetworks(::networksChanged,::retiring)
     @Volatile private var baseUp = 0L
     @Volatile private var baseDown = 0L
     @Volatile private var trafficEpoch = 0L
@@ -204,7 +229,7 @@ class TunnelService : VpnService() {
                     awaitCancellation()
                 }
                 currentCoroutineContext().ensureActive()
-                if (core != null) {
+                if (core != null && networkEpoch.signal()!=Underlay.Portal) {
                     if (core?.setPaused(false) != true) closeCore()
                     else {
                         mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount(), appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
@@ -232,6 +257,16 @@ class TunnelService : VpnService() {
         // mutex. Disconnect and destroy release everything under that mutex.
         if (!desired || destroyed || !ownsSession || commandGeneration.get()==command) closeCore()
     }
+    private fun startProtected(config:Config, link:PhysicalNetwork?) {
+        val host=InetAddresses.parseNumericAddress(config.selectedProfile().endpoint(config.protocol)).hostAddress!!
+        val content=compilePlan(config,host,link)
+        core=Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
+        publishPlan(config,content)
+        corePath=link?.choice?.path
+        corePlan=planDigest(content)
+        mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,
+            protocol=config.protocol,locks=config.lockCount(),appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
+    }
     private fun pauseTunnel() {
         val config = activeConfig ?: return
         val command = commandGeneration.incrementAndGet()
@@ -249,13 +284,7 @@ class TunnelService : VpnService() {
                     EngineConfig.validate(config)
                     appRulesEnabled = config.apps.mode != Action.Disabled
                     prepareCapture(config)
-                    val host = config.selectedProfile().endpoint(config.protocol)
-                    val link = networkEpoch.physical
-                    val content = EngineConfig.compile(config,host,Repository.instrumentedCertificate != null,link?.links?.dns.orEmpty(),link?.links?.localPrefixes.orEmpty())
-                    core = Personalvpn.startMode(noBackupFilesDir.absolutePath,content,platform,true)
-                    corePath = link?.choice?.path
-                    corePlan = planDigest(content)
-                    mutateState { it.copy(appliedConfig=config.fingerprint(),profileName=config.selectedProfile().name,protocol=config.protocol, locks=config.lockCount(), appliedEndpoint=config.selectedProfile().latencyTarget(config.protocol)) }
+                    startProtected(config,networkEpoch.physical)
                 }
                 check(tun != null && core?.setPaused(true)==true)
                 currentCoroutineContext().ensureActive()
@@ -318,7 +347,10 @@ class TunnelService : VpnService() {
     private fun backoff(attempt:Int)=minOf(PeregrineSpec.BACKOFF_MAX_MS.toLong(),
         (PeregrineSpec.BACKOFF_BASE_MS.toLong() shl (attempt-1).coerceIn(0,PeregrineSpec.RETRY_CAP))*(100+jitter())/100)
     private suspend fun awaitPath(epoch:NetworkEpoch,reason:VpnState) {
-        core?.setPaused(true)
+        if (core?.setPaused(true)==false) {
+            closeCore()
+            throw SessionBlocked("capture_unavailable")
+        }
         update(when(reason) {
             VpnState.WaitingForNetwork -> "Waiting for network"
             else -> reason.name
@@ -330,7 +362,7 @@ class TunnelService : VpnService() {
         while(networkEpoch.generation==epoch.generation &&
             (reason==VpnState.Paused || networkEpoch.signal(true)==epoch.signal(true))) wake.receive()
         currentCoroutineContext().ensureActive()
-        if(networkEpoch.physical?.choice?.path==corePath && core?.setPaused(false)==false)
+        if(networkEpoch.signal()!=Underlay.Portal && networkEpoch.physical?.choice?.path==corePath && core?.setPaused(false)==false)
             throw SessionBlocked("capture_unavailable")
     }
     private fun checkEpoch(expected: NetworkEpoch) {
@@ -376,14 +408,40 @@ class TunnelService : VpnService() {
                     awaitPath(epoch,VpnState.WaitingForNetwork); continue
                 }
                 if(epoch.signal()==Underlay.Portal) {
+                    // TUN already owns the packets. A missing core would also
+                    // blackhole explicit Bypass, including the sign-in page.
+                    if (core!=null && !canRetain(config)) closeCore()
+                    if (core==null && config.hasBypass()) {
+                        try {
+                            startProtected(config,physical)
+                            appliedPath=physical.choice.path
+                            Repository.log("INFO","capture.portal","policy active, tunnel blocked")
+                        } catch (failure: Exception) {
+                            closeCore()
+                            throw SessionBlocked("policy_unavailable")
+                        }
+                    }
                     awaitPath(epoch,VpnState.CaptivePortal)
                     continue
                 }
-                // A real path change uses one controlled transport replacement.
-                // Do not notify the interface monitor AND reset the core again.
-                if (appliedPath != physical.choice.path || (core!=null && !canRetain(config))) {
-                    if(core!=null) Repository.log("INFO","network.rebind","Changed network binding or compiled policy")
-                    closeCore(); appliedPath = null
+                if (core!=null && !canRetain(config,allowRebind=true)) {
+                    Repository.log("INFO","network.rebind","Compiled policy changed")
+                    closeCore()
+                    appliedPath=null
+                } else if (core!=null && appliedPath!=physical.choice.path) {
+                    // Keep capture and the rule matcher. Notify sing-box once,
+                    // after the platform callbacks expose the new network.
+                    val running=checkNotNull(core)
+                    try {
+                        running.networkChanged()
+                        check(running.setPaused(false))
+                        corePath=physical.choice.path
+                        appliedPath=corePath
+                        Repository.log("INFO","network.rebind","generation=${epoch.generation} capture=retained")
+                    } catch (_:Exception) {
+                        closeCore()
+                        appliedPath=null
+                    }
                 }
                 var phase = "core_start"
                 try {
@@ -395,12 +453,13 @@ class TunnelService : VpnService() {
                                 Repository.log("INFO","backend.endpoint","generation="+epoch.generation+" endpoint_dns=skipped")
                                 val resolved=resolveEndpoint(physical.network,config.selectedProfile().endpoint(config.protocol))
                                 checkEpoch(epoch)
-                                val content = EngineConfig.compile(config, resolved.hostAddress!!, Repository.instrumentedCertificate != null,physical.links.dns,physical.links.localPrefixes)
+                                val content = compilePlan(config,resolved.hostAddress!!,physical)
                                 phase = "core_start"
                                 measurePhase(epoch, attempt, "transport_start") {
                                     Personalvpn.check(content)
                                     checkEpoch(epoch)
                                     core = Personalvpn.start(noBackupFilesDir.absolutePath, content, platform)
+                                    publishPlan(config,content)
                                     corePath = physical.choice.path
                                     corePlan = planDigest(content)
                                 }
@@ -639,6 +698,13 @@ class TunnelService : VpnService() {
         wake.trySend(Unit)
     }
     private fun networksChanged(values: List<PhysicalNetwork>) = selectUnderlay(values)
+    private fun retiring(network:Network) {
+        val previous=networkEpoch
+        if (previous.physical?.network==network && desired && physicalNetworks.any {
+            it.network!=network && !it.choice.suspended && it.links.hasDefaultRoute &&
+                !it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        }) selectUnderlay(failedEpoch=previous)
+    }
     private fun selectUnderlay(values: List<PhysicalNetwork>? = null, failedEpoch: NetworkEpoch? = null) {
         synchronized(control) {
             if (destroyed) return
@@ -660,6 +726,9 @@ class TunnelService : VpnService() {
             val changed = previous?.generationKey != choice?.generationKey || dnsChanged || addressing
             val epoch = NetworkEpoch(before.generation + if (changed) 1 else 0, selected)
             networkEpoch = epoch
+            if (desired && ownsSession) Repository.routes.update {
+                it.copy(link=selected?.links?.interfaceName ?: "—",privateLink=loginNetwork()?.links?.interfaceName ?: "—")
+            }
             if (changed && desired && networkRecoveryStarted == 0L) networkRecoveryStarted = now
             val logKey = "${choice?.generationKey}/${selection.reason}"
             val reportSelection = logKey != selectionLogKey
@@ -698,6 +767,7 @@ class TunnelService : VpnService() {
         }
     }
     private fun closeCore() {
+        if (ownsSession) Repository.routes.value=RouteSnapshot()
         val previous = core; core = null; corePath = null; corePlan = null
         if (previous != null) {
             var closed = false
@@ -711,6 +781,8 @@ class TunnelService : VpnService() {
         }
     }
     @Synchronized private fun closeCapture() {
+        loginBinding?.close()
+        loginBinding=null
         val previous = tun; tun = null; previouslyExcluded = emptyMap(); bypassHistory = emptyMap()
         val started = SystemClock.elapsedRealtime()
         val released = runCatching { previous?.close() }.onFailure { Repository.log("WARN", "capture.close_failed", it.javaClass.simpleName) }

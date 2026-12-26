@@ -59,7 +59,7 @@ class BypassTest {
             val sample = samples.getJSONObject(i)
             check(sample.getString("key")==prefix+"-"+i)
             sample.put("case", id).put("role", role).put("mode", mode)
-                .put("version",BuildConfig.VERSION_NAME).put("status",Repository.state.value.status)
+                .put("version",args.getString("refversion")).put("status",Repository.state.value.status)
             file.appendText(sample.toString()+"\n")
         }
         println("Measured " + prefix + " " + mode + " " + samples.getJSONObject(0))
@@ -70,7 +70,7 @@ class BypassTest {
         val f = JSONObject(String(Base64.getDecoder().decode(args.getString("fixture")!!)))
         val p = Profile(name="lab",reality=f.getJSONObject("reality").toString(),
             hysteria=f.getJSONObject("hysteria").toString())
-        check(BuildConfig.DEBUG && BuildConfig.VERSION_NAME == args.getString("refversion"))
+        check(BuildConfig.DEBUG && BuildConfig.VERSION_NAME == args.getString("refversion")!!.replace("phase3","1.0.3"))
         check(VpnService.prepare(context)==null)
         Repository.instrumentedCertificate=f.getString("ca")
         Repository.instrumentedDiagnostics=true

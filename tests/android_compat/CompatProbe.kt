@@ -14,9 +14,9 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.*
 import org.json.JSONObject
 
-class MiniActivity : ProbeActivity()
+class MiniActivity : CompatProbe()
 
-open class ProbeActivity : Activity() {
+open class CompatProbe : Activity() {
     private fun observed(block:()->String) = try { block() } catch (e:Exception) { e.javaClass.simpleName }
     private fun resolve(host:String,type:Int):String {
         val signal=CancellationSignal()
@@ -94,6 +94,14 @@ open class ProbeActivity : Activity() {
                 }
             } else if(id.contains("-portal-")) {
                 row.put("login",login())
+                if(id.endsWith("-guard")) {
+                    row.put("a",observed { resolve(id+".shop.ab.test",DnsResolver.TYPE_A) })
+                    row.put("aaaa",observed { resolve(id+".shop.ab.test",DnsResolver.TYPE_AAAA) })
+                    row.put("ip",fetch("198.18.0.1",id+"-ip"))
+                    row.put("udp",udp("198.18.0.1",id))
+                    row.put("v6",fetch("[2001:db8:ab::1]",id+"-six"))
+                    row.put("udp6",udp("2001:db8:ab::1",id+"-six"))
+                }
             } else {
                 val domain=id+".shop.ab.test"
                 row.put("a",observed {resolve(domain,DnsResolver.TYPE_A)})

@@ -13,7 +13,7 @@ work.mkdir()
 with subprocess.Popen(["git", "archive", revision, "client/android", "client/VERSION"], stdout=subprocess.PIPE) as archive:
     subprocess.run(["tar", "-xf", "-", "-C", work], stdin=archive.stdout, check=True)
     assert archive.wait() == 0
-assert (work / "client/VERSION").read_text().strip() == version
+assert (work / "client/VERSION").read_text().strip() == ("1.0.3" if version=="phase3" else version)
 client = work / "client/android"
 src = client / "app/src/main/java/dev/personalvpn/client"
 spec = client / "app/src/androidTest/java/dev/personalvpn/client"
@@ -32,7 +32,7 @@ manifest.write_text(manifest.read_text().replace("<application ", '<uses-permiss
 service = src / "TunnelService.kt"
 original = service.read_text()
 legacy = version == "0.9.8"
-assert original.count("EngineConfig.compile(") == (1 if legacy else 3)
+assert original.count("EngineConfig.compile(") == (1 if legacy or version=="phase3" else 3)
 service.write_text(original.replace("EngineConfig.compile(", "LabDns.compile("))
 extra = "" if legacy else ", linkDns, localPrefixes"
 (src / "LabDns.kt").write_text('''package dev.personalvpn.client

@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -524,6 +525,22 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
 
 @Composable private fun Logs(export: () -> Unit) {
     val history by Repository.logs.collectAsStateWithLifecycle()
+    var showRoutes by remember { mutableStateOf(false) }
+    if (showRoutes) VpnSheet("Active routes",{showRoutes=false}) {
+        val snapshot by Repository.routes.collectAsStateWithLifecycle()
+        if (snapshot.rows.isEmpty()) Text("No active routing plan.")
+        else {
+            Text("VPN link · ${snapshot.link}\nPrivate Bypass · ${snapshot.privateLink}\nLast private socket · ${snapshot.lastBinding}")
+            Text("Applied rules. Block and TunnelOnly take priority. Android chooses the network for excluded apps.",
+                style=MaterialTheme.typography.bodySmall)
+            for (rule in snapshot.rows) {
+                HorizontalDivider()
+                Text(rule.label,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text("${rule.mode} · DNS · ${rule.dns}",color=MaterialTheme.colorScheme.primary,
+                    style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
     var problems by remember { mutableStateOf(false) }
     val logs=if(problems) history.filter { it.level!="INFO" } else history
     val list = rememberLazyListState(initialFirstVisibleItemIndex = logs.lastIndex.coerceAtLeast(0))
@@ -534,8 +551,9 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
             OutlinedButton(onClick = export) { Text("Safe export") }
             Diagnose()
         }
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             FilterChip(problems,{problems=!problems},label={ Text("Issues") })
+            TextButton(onClick={showRoutes=true}) { Text("Routes") }
             Spacer(Modifier.width(8.dp))
             val timings=stageTimes(history.lastOrNull { it.code=="health.trace" }?.detail.orEmpty())
             val peak=(timings.values.maxOrNull() ?: 1L).coerceAtLeast(1L)

@@ -9,7 +9,8 @@ import sys
 version, suite, root = sys.argv[1:]
 root = Path(root)
 legacy = version == "0.9.8"
-assert version in ("0.9.8","1.0.3")
+candidate = version == "phase3"
+assert version in ("0.9.8","1.0.3","phase3")
 cases = {
     "regional": ["v6-off","default-parent","default-mini","siteonly","siteonlyguarded","fallback",
                  "fallbackguarded","site-start","site-ordinary","site-guard","site-restored","v6-policy",
@@ -58,7 +59,15 @@ for proto in ("hy","re"):
         report.append(record)
         if case.endswith("-event"):
             record.update(elapsed=item["elapsed"],resumed=item.get("resumed",""))
+            if candidate and case=="portal-event":
+                require(item["resumed"] and item["sameLink"],"no automatic recovery on original link")
             continue
+        if candidate and item["status"]=="Connected":
+            require(bool(item["routes"]) and item["underlay"] not in ("","—"),"Inspector missing active routes")
+            record.update(link=item["underlay"],lastBinding=item["bound"],modes="|".join(item["routes"]))
+            if case in ("v6-exclude","v6-policy","site-locked"):
+                expected="os_excluded" if case=="v6-exclude" else "policy_direct"
+                require(any(r.startswith(expected+" ") for r in item["routes"]),"Inspector wrong bypass mode")
         require(item["stable"],"changed network during probe")
         mini=case.endswith("mini") or case=="v6-exclude"
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
@@ -83,8 +92,10 @@ for proto in ("hy","re"):
                 record[kind+"Path"]="+".join(actual) or "no receipt"
                 if label=="guard":
                     require(actual=={"tunnel"} and "403" in status,"guard "+status)
-                elif kind=="public" or label=="wifi":
+                elif kind=="public" or label=="wifi" or (candidate and label=="both"):
                     require(actual=={"physical"} and "200" in status,"direct "+status)
+                    if candidate and kind=="private":
+                        require(item["bound"]==item["privateLink"]=="wlan0","missing Wi-Fi socket binding")
                 elif label=="cell":
                     require(not actual and "200" not in status,"negative control "+status)
                 else:
@@ -105,7 +116,7 @@ for proto in ("hy","re"):
                 actual=sides("login",nonce)
                 record[kind]=status
                 record[kind+"Path"]="+".join(actual) or "no receipt"
-                if blocked:
+                if blocked and not (candidate and label in ("site","lockedsite","app")):
                     require(not actual and "200" not in status and "403" not in status,"paused path "+status)
                 else:
                     path="tunnel" if label in ("normal","guard") else "physical"
@@ -121,6 +132,12 @@ for proto in ("hy","re"):
                 require(item["captured"],"portal capture")
                 if case=="portal-guard":
                     require("200" not in item["login"],"portal guard escaped")
+                    for kind,nonce in [("A",key),("AAAA",key),("edge",key+"-ip"),
+                                       ("udp",key),("edge",key+"-six"),("udp",key+"-six")]:
+                        seen=sides(kind,nonce)
+                        require("physical" not in seen and (not candidate or not seen),"guard "+kind+" "+nonce)
+                elif candidate:
+                    require(item["status"]=="CaptivePortal" and "200" in item["login"],"no portal access")
             continue
         off=case in ("v6-off","released")
         guard=case.endswith("-guard") or case=="conflict-mini"
@@ -169,6 +186,11 @@ for proto in ("hy","re"):
             for suffix,missing in [("missp","physical"),("misst","tunnel")]:
                 nonce=key+"-"+suffix
                 record[suffix]=item[suffix]
+                if candidate and case in ("siteonly","site-start","site-restored") and suffix=="missp":
+                    require(sides("A",nonce)=={"physical","tunnel"} and sides("negative",nonce)=={"physical"}
+                            and sides("edge",nonce)=={"physical"} and item[suffix]==f"200,physical,tunnel,{nonce}",
+                            "local miss recovery "+item[suffix])
+                    continue
                 require(sides("A",nonce)=={dns} and not sides("AAAA",nonce)-{dns},"fault resolver "+nonce)
                 if dns==missing:
                     require(sides("negative",nonce)=={dns} and not sides("edge",nonce) and
@@ -184,6 +206,8 @@ for proto in ("hy","re"):
         if "warm" in item:
             nonce=key+"-w"
             require(item["warm"] in {"198.18.0."+str(i) for i in range(1,5)},"bad warm answer")
+            if candidate:
+                require(item["warm"]==item["a"],"stale DNS after switch "+item["warm"])
             require(sides("edge",nonce)=={direct} and item["cached"].startswith("200,"+direct+","),"warm transport")
             record.update(warm=item["warm"],stale=item["warm"]!=item["a"],cached=item["cached"],handle=item["handle"])
     if suite=="regional":

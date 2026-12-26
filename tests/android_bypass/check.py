@@ -29,7 +29,7 @@ def matrix(version):
 
 
 def validate(version, folder):
-    assert version in ("0.9.8", "1.0.3")
+    assert version in ("0.9.8", "1.0.3","phase3")
     errors, table = [], []
     raw = [json.loads(x) for x in (folder/"device.jsonl").read_text().splitlines()]
     by_key = {r["key"]: r for r in raw}
