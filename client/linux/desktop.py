@@ -70,6 +70,15 @@ def async_call(task, done):
     threading.Thread(target=work, daemon=True).start()
 
 
+class GraphImage(Gtk.Image):
+    # The last rendered bitmap must not become the next window's minimum width.
+    def do_get_preferred_width(self):
+        return 240, 260
+
+    def do_get_preferred_width_for_height(self, height):
+        return self.do_get_preferred_width()
+
+
 class Home(Gtk.Window, Panels):
     def __init__(self):
         super().__init__(title="Personal VPN · Peregrine", icon_name="personal-vpn")
@@ -173,7 +182,8 @@ class Home(Gtk.Window, Panels):
             item.set_no_show_all(True)
             self.actions.add(item)
         self.traffic = line("Traffic  ·  —", "traffic")
-        self.graph = Gtk.Image(height_request=100)
+        self.graph = GraphImage(height_request=100)
+        self.graph.connect("size-allocate", self.resize_plot)
         body.add(self.traffic)
         body.add(self.graph)
         self.live = None
@@ -234,9 +244,14 @@ class Home(Gtk.Window, Panels):
             self.previous = (now, up, down)
         self.chart()
 
+    def resize_plot(self, widget, allocation):
+        if allocation.width != getattr(self, "last_width", None):
+            self.last_width = allocation.width
+            GLib.idle_add(self.chart)
+
     def chart(self):
         import cairo
-        width = max(245, self.get_allocated_width()-48)
+        width = max(240, self.graph.get_allocated_width()-8)
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, 100)
         cr = cairo.Context(surface)
         w, h = width-66, 68

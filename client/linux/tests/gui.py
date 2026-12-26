@@ -20,7 +20,8 @@ def wait_for(check):
         if check():
             return
         time.sleep(.1)
-    raise RuntimeError((win.state.get_text(),win.note.get_text()))
+    raise RuntimeError((win.state.get_text(),win.note.get_text(),tuple(win.get_size()),
+                        tuple(win.get_preferred_width()),tuple(win.graph.get_preferred_width())))
 
 wait_for(lambda: not win.polling)
 win.settings_tab.clicked()

@@ -66,3 +66,28 @@ class PolicyTests(unittest.TestCase):
         p = policy.validate({"dns_shield": True, "lan": True})
         self.assertEqual(policy.validate(p), p)
         self.assertIn("reject", json.dumps(render(PROFILE, "tun", p)))
+
+    def test_configuration(self):
+        settings = {"chain_reality": True, "ports": {"http": 27890, "socks": 27891}}
+        real = dict(protocol="reality", uuid="10000000-0000-4000-8000-000000000001", key="a"*43,
+                    server="192.0.2.1", port=443, sni="fixture.local", fingerprint="firefox")
+        proxy = render(real, "proxy", settings)
+        self.assertEqual(proxy["inbounds"][0]["listen_port"], 27890)
+        self.assertEqual(proxy["outbounds"][0]["detour"], "upstream")
+        self.assertEqual(proxy["outbounds"][0]["tls"]["utls"]["fingerprint"], "firefox")
+        for s in (settings, {"ports":{"http": 17891}}, {"ports":{"http": 53}}):
+            with self.assertRaises(Problem):
+                render(real, "tun", s)
+        self.assertEqual(render(real,"tun",{"ipv6_dns":True})["dns"]["strategy"], "prefer_ipv4")
+
+    def test_specificity_and_stale_lock(self):
+        s = dict(site=dict(mode="Tunnel",rules=[
+            dict(kind="Domain",target="example.org",action="Bypass"),
+            dict(kind="Domain",target="account.example.org",action="Tunnel")]))
+        c = render(PROFILE, "tun", s)
+        self.assertEqual(c["route"]["rules"][2]["domain_suffix"], ["account.example.org"])
+        with self.assertRaises(Problem):
+            policy.check_mode(policy.validate(dict(app=dict(mode="Tunnel",rules=[
+                dict(target="/missing/file",action="TunnelOnly")]))),"tun",files=True)
+        policy.check_mode(policy.validate(dict(app=dict(mode="Tunnel",rules=[
+            dict(target="/missing/file",action="Bypass")]))),"tun",files=True)

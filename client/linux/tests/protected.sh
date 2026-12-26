@@ -82,7 +82,8 @@ for protocol in reality hysteria2; do
         if [[ $pid -gt 0 && $pid != "$before" ]] && systemctl is-active --quiet personal-vpn-tun; then break; fi
         sleep .15
     done
-    test "$pid" -gt 0 && test "$pid" != "$before"
+    test "$pid" -gt 0
+    test "$pid" != "$before"
     wait_state Paused
     client nft list table inet pvn_pause >/dev/null
     direct
@@ -113,6 +114,35 @@ done
 attempt_locked
 test "$(count_physical)" -ge 12
 echo "PASS positive controls before and after TUN"
+client ip address add 192.168.74.1/24 dev pvn-c
+for kind in lan kill_switch; do
+    /usr/bin/python3 - "$kind" <<'PY'
+import sys,json
+from pathlib import Path
+root = Path("/run/pvn-proof")
+cfg = json.loads((root/"tun-reality").read_text())
+cfg["settings"] = {"lan": True, "kill_switch": sys.argv[1]=="kill_switch"}
+(root/"local").write_text(json.dumps(cfg))
+PY
+    sudo "$lib/pvn-tun" start < "$proof/local"
+    wait_state Connected
+    if [[ $kind = lan ]]; then
+        client ip route get 192.168.74.2 | grep pvn-c
+        personal-vpn status --json | grep -q '"bypass_mode": "os_excluded"'
+    else
+        client ip route get 192.168.74.2 | grep pvntun0
+        personal-vpn status --json | grep -q '"bypass_mode": "policy_direct"'
+        client nft list table inet pvn_guard >/dev/null
+        old=$(count_physical)
+        sudo kill -KILL "$(pgrep -P "$(systemctl show personal-vpn-tun -p MainPID --value)" -x sing-box)"
+        attempt_locked
+        test "$(count_physical)" = "$old"
+    fi
+    sudo "$lib/pvn-tun" stop
+    clean_link
+done
+client ip address del 192.168.74.1/24 dev pvn-c
+echo "PASS LAN OS exclusions and standalone Kill Switch suppression of exclusions"
 # Delay the handshake to exercise Cancel during the actual startup probe.
 server nft 'add rule inet proof input iifname "pvn-d" udp dport 18443 drop'
 sudo "$lib/pvn-tun" start < "$proof/guard-hysteria2" &
