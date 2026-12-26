@@ -6,9 +6,9 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
+  paired:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +32,6 @@ jobs:
           key: bypass-native-v1-${{ matrix.revision }}
           path: client/android/app/libs/
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
-        if: steps.native.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '17'
@@ -53,3 +52,40 @@ jobs:
           echo "$(cut -d ' ' -f 1 CORE-SHA256.txt)  personalvpn.aar" | sha256sum -c -
           cat CORE-SOURCE.txt
           sha256sum personalvpn.aar xray-fixture test-fixture
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.gradle/caches
+          key: android-bypass-gradle-v1-${{ matrix.revision }}
+          restore-keys: android-gradle-v1-
+      - name: Build isolated instrumented APKs
+        run: |
+          python3 harness/tests/android_bypass/stage.py "${{ matrix.revision }}" "${{ matrix.version }}"
+          bash "$RUNNER_TEMP/paired/client/android/debug.sh"
+          git diff --exit-code HEAD -- client/android
+          mkdir proof
+          echo "${{ github.sha }} ${{ matrix.revision }} $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" > proof/revision.txt
+          sha256sum client/android/app/libs/personalvpn.aar > proof/library.txt
+          df -h .
+      - name: Android 14 Wi-Fi • dual gateway • separate UIDs
+        env:
+          REFVERSION: ${{ matrix.version }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash harness/tests/android_bypass/device.sh
+      - name: Correlate DNS, HTTPS and UDP with independent listeners
+        if: always() && hashFiles('proof/device.jsonl') != ''
+        run: python3 harness/tests/android_bypass/check.py "${{ matrix.version }}" proof
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: bypass-${{ matrix.version }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 14
