@@ -1,3 +1,14 @@
+## Client 1.0.4-rc.1 · Peregrine
+
+Android release candidate for testing on Wi-Fi networks that require sign-in. Install the signed APK over 1.0.3 to keep your profiles.
+
+- App and Site Bypass rules can now reach the sign-in page while the VPN waits for Wi-Fi login. Tunnel Only and Block remain enforced.
+- Private IPs covered by Bypass use Wi-Fi when available, even with mobile data enabled.
+- Switching networks or editing rules refreshes DNS answers for bypassed sites sooner. Eligible public domains can retry through VPN DNS when the local resolver cannot find the name.
+- Open **Settings → Inspector → Routes** to check the active Bypass mode, DNS policy and network interface.
+
+Some services may still reject requests when their DNS and web traffic use different regions. This preview contains the Android APK only.
+
 ## Client 1.0.3 · Peregrine
 
 - Android Home shows server latency before you connect and while settings are pending. Tap a saved profile's latency to check that server.

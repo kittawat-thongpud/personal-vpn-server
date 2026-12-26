@@ -6,14 +6,23 @@ plugins {
 val clientVersion = rootProject.file("../VERSION").readText().trim()
 val versionParts = clientVersion.substringBefore('-').split('.').map(String::toInt)
 require(versionParts.size == 3 && versionParts.all { it in 0..99 })
-val development = clientVersion.substringAfter('-', "")
-val developmentBuild = if (development.isEmpty()) null else
-    requireNotNull(Regex("""dev\.([1-9][0-9]?)""").matchEntire(development)) {
-        "Invalid client development build"
-    }.groupValues[1].toInt()
-require(clientVersion.matches(Regex("""(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}(?:-dev\.[1-9][0-9]?)?""")))
+require(clientVersion.matches(Regex("""(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}(?:-(?:dev|rc)\.[1-9][0-9]?)?""")))
 val stableVersionCode = versionParts[0] * 1000000 + versionParts[1] * 10000 + versionParts[2] * 100
 require(stableVersionCode > 0)
+// Starting with 1.0.4 reserve slots 91..99 for release candidates.
+// Preserve all published dev codes and keep the stable upgrade path open.
+val suffix = clientVersion.substringAfter('-', "")
+val buildCode = if (suffix.isEmpty()) stableVersionCode else {
+    val number = suffix.substringAfter('.').toInt()
+    val slot = if (suffix.startsWith("rc.")) {
+        require(stableVersionCode >= 1000400 && number <= 9)
+        90 + number
+    } else {
+        require(stableVersionCode < 1000400 || number <= 90)
+        number
+    }
+    stableVersionCode - 100 + slot
+}
 android {
     namespace = "dev.personalvpn.client"
     compileSdk = 35
@@ -22,7 +31,7 @@ android {
         applicationId = "dev.personalvpn.client"
         minSdk = 29
         targetSdk = 35
-        versionCode = if (developmentBuild == null) stableVersionCode else stableVersionCode - 100 + developmentBuild
+        versionCode = buildCode
         versionName = clientVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
