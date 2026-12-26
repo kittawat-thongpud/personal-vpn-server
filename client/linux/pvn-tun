@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "/usr/lib/personal-vpn")
+from runtime import admin
+try:
+    admin(sys.argv[1])
+except Exception:
+    sys.exit("TUN operation failed. Check authorization and service status.")

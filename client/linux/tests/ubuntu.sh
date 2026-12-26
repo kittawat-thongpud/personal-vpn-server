@@ -1,0 +1,128 @@
+#!/bin/bash
+# Only disposable GitHub-hosted Ubuntu runners. TUN rules stay in pvn-client.
+set -euo pipefail
+[[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_ACTIONS:-} == true ]]
+. /etc/os-release
+test "$VERSION_ID" = "$1"
+test "$(dpkg --print-architecture)" = amd64
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get -o Acquire::Retries=3 update -qq
+(cd dist && sha256sum -c SHA256SUMS.txt)
+sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 xvfb xauth dbus-x11 desktop-file-utils
+desktop-file-validate /usr/share/applications/personal-vpn.desktop
+systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
+/usr/bin/python3 -B -m unittest discover -s client/linux/tests -v
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+sudo loginctl enable-linger "$(whoami)"
+sudo systemctl start "user@$(id -u).service"
+systemctl --user daemon-reload
+personal-vpn --version
+personal-vpn status --json
+lib=/usr/lib/personal-vpn
+proof=/run/pvn-proof
+sudo install -d -m755 -o "$(whoami)" "$proof"
+sudo ip netns add pvn-client
+sudo ip netns add pvn-server
+server() { sudo ip netns exec pvn-server "$@"; }
+client() { sudo ip netns exec pvn-client "$@"; }
+cleanup() {
+    set +e
+    systemctl --user stop personal-vpn-proxy
+    sudo systemctl stop personal-vpn-tun
+    sudo ip netns pids pvn-server | xargs -r sudo kill
+    sudo ip netns delete pvn-client
+    sudo ip netns delete pvn-server
+}
+trap cleanup EXIT
+trap 'sudo journalctl -u personal-vpn-tun.service --no-pager -n 15; journalctl --user -u personal-vpn-proxy.service --no-pager -n 15' ERR
+server ip link set lo up
+client ip link set lo up
+server ip addr add 198.18.0.1/32 dev lo
+sudo ip link add pvn-a type veth peer name pvn-b netns pvn-server
+sudo ip addr add 198.19.8.1/30 dev pvn-a
+sudo ip link set pvn-a up
+server ip addr add 198.19.8.2/30 dev pvn-b
+server ip link set pvn-b up
+sudo ip link add pvn-c netns pvn-client type veth peer name pvn-d netns pvn-server
+client ip addr add 198.19.9.1/30 dev pvn-c
+client ip link set pvn-c up
+server ip addr add 198.19.9.2/30 dev pvn-d
+server ip link set pvn-d up
+client ip route add default via 198.19.9.2
+# Only the test servers can see the private TLS target. No forwarding or real VPS.
+server sysctl -q -w net.ipv4.ip_forward=0
+sudo ip netns exec pvn-server runuser -u "$(whoami)" -- "$PWD/build/linux/fixture" "$proof/fixture.json" "$PWD/build/linux/xray" >"$RUNNER_TEMP/gateway.log" 2>&1 &
+for t in {1..60}; do [[ -s "$proof/fixture.json" ]] && break; sleep .2; done
+test -s "$proof/fixture.json"
+/usr/bin/python3 client/linux/tests/fixture.py
+for config in "$proof"/{proxy,tun}-*.json; do "$lib/sing-box" check -c "$config"; done
+sudo install -d /run/systemd/system/personal-vpn-tun.service.d
+mkdir -p "$XDG_RUNTIME_DIR/systemd/user/personal-vpn-proxy.service.d"
+sudo install -m644 client/linux/tests/health.py /run/pvn-health.py
+sudo tee /run/systemd/system/personal-vpn-tun.service.d/fixture.conf >/dev/null <<'EOF'
+[Service]
+NetworkNamespacePath=/run/netns/pvn-client
+ExecStartPost=
+ExecStartPost=/usr/bin/python3 -I /run/pvn-health.py tun
+EOF
+cat > "$XDG_RUNTIME_DIR/systemd/user/personal-vpn-proxy.service.d/fixture.conf" <<'EOF'
+[Service]
+ExecStartPost=
+ExecStartPost=/usr/bin/python3 -I /run/pvn-health.py proxy
+EOF
+sudo systemctl daemon-reload
+systemctl --user daemon-reload
+personal-vpn import ci "$proof/proxy.txt"
+personal-vpn list | grep -F 'ci reality, hysteria2'
+sample() {
+    "$@" -q --silent --show-error --fail --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+}
+clean_link() {
+    for fam in -4 -6; do
+        test -z "$(client ip "$fam" rule show | grep 17890 || :)"
+        test -z "$(client ip "$fam" route show table all | grep -E 'pvntun0|table 17890' || :)"
+    done
+    test -z "$(client ip -o link show | grep pvntun0 || :)"
+    test ! -e /run/personal-vpn-launch/config.json
+}
+for protocol in reality hysteria2; do
+    personal-vpn connect ci --protocol "$protocol" --mode proxy
+    personal-vpn status --json | grep -F '"proxy": "active"'
+    curl -q --proxy http://127.0.0.1:17890 --noproxy "" -fsS --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+    curl -q --proxy socks5h://127.0.0.1:17891 --noproxy "" -fsS --max-time 8 --connect-to fixture.local:18445:198.18.0.1:18445 --cacert "$proof/ca.crt" -D - https://fixture.local:18445/sample | grep -i '^X-Pvn-Path: tunnel'
+    personal-vpn disconnect
+    echo "PASS $protocol loopback HTTP and SOCKS5"
+    sudo "$lib/pvn-tun" start < "$proof/tun-$protocol"
+    personal-vpn status --json | grep -F '"tun": "active"'
+    client ip -4 route get 1.1.1.1 | grep pvntun0
+    client ip -6 route get 2606:4700:4700::1111 | grep pvntun0
+    client ip -4 route get 198.19.9.2 | grep pvn-c
+    sample client curl
+    sudo "$lib/pvn-tun" stop
+    clean_link
+    echo "PASS $protocol TUN and route cleanup"
+done
+sudo "$lib/pvn-tun" start < "$proof/tun-hysteria2"
+sudo systemctl kill -s SIGKILL --kill-who=main personal-vpn-tun
+for t in {1..60}; do [[ $(systemctl show personal-vpn-tun -p ActiveState --value) == failed ]] && break; sleep .2; done
+systemctl is-failed personal-vpn-tun
+clean_link
+sudo systemctl reset-failed personal-vpn-tun
+echo "PASS hard-kill cleanup"
+personal-vpn import invalid "$proof/bad.txt"
+if personal-vpn connect invalid --protocol hysteria2; then echo "Incorrect certificate accepted"; exit 1; fi
+systemctl --user is-failed personal-vpn-proxy
+systemctl --user reset-failed personal-vpn-proxy
+personal-vpn remove invalid
+echo "PASS invalid certificate rejected"
+xvfb-run -a /usr/bin/python3 client/linux/tests/gui.py
+personal-vpn remove ci
+test -z "$(personal-vpn list)"
+mkdir -p screenshots
+cp "$HOME"/ubuntu-*.png screenshots/
+cleanup
+trap - ERR EXIT
+sudo apt-get remove -y personal-vpn
+test ! -e /usr/bin/personal-vpn
+test ! -e /usr/lib/personal-vpn/sing-box
+echo "PASS Ubuntu $VERSION_ID"

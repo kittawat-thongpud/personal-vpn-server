@@ -1,0 +1,198 @@
+"""Shared user-side operations for GTK and the CLI."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from profiles import MAX_PROFILE, PROTOCOLS, HTTP, SOCKS, Problem, parse, render, require, validate
+
+LIB = Path("/usr/lib/personal-vpn")
+UNITS = {"proxy": "personal-vpn-proxy.service", "tun": "personal-vpn-tun.service"}
+LIVE = ("activating", "active", "deactivating", "reloading")
+PROXY_INFO = f"HTTP 127.0.0.1:{HTTP}   ·   SOCKS5 127.0.0.1:{SOCKS}"
+
+
+def private(folder):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not folder.is_symlink() and folder.stat().st_uid == os.getuid(), "Invalid profile directory.")
+    folder.chmod(0o700)
+    return folder
+
+
+def profile_path(name):
+    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}", name),
+            "Use up to 48 letters, digits, dots, underscores or dashes. Start with a letter or digit.")
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return private(base / "personal-vpn" / "profiles") / (name + ".json")
+
+
+def save(path, obj):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(obj, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def names():
+    return sorted(p.stem for p in profile_path("default").parent.glob("*.json") if p.is_file())
+
+
+def read(name):
+    path = profile_path(name)
+    require(path.is_file() and not path.is_symlink(), "Profile not found.")
+    require(path.stat().st_size <= MAX_PROFILE and not path.stat().st_mode & 0o077,
+            "Profile must be private (chmod 600).")
+    data = json.loads(path.read_bytes())
+    require(isinstance(data, dict) and data and set(data) <= set(PROTOCOLS))
+    entries = {key: validate(p) for key, p in data.items()}
+    require(all(k == p["protocol"] for k, p in entries.items()))
+    return entries
+
+
+def add(name, files, replace=False):
+    path = profile_path(name)
+    require(not path.exists() or replace, "Name already exists. Choose another name or use --replace.")
+    entries = {}
+    for filename in files:
+        with Path(filename).open("rb") as f:
+            incoming = parse(f.read(MAX_PROFILE + 1))
+        require(not entries.keys() & incoming.keys(), "Duplicate protocol. Select one export per protocol.")
+        entries.update(incoming)
+    require(entries and len({p["server"] for p in entries.values()}) == 1, "Use one server per profile.")
+    save(path, entries)
+    return entries
+
+
+def ctl(mode, *args, timeout=6):
+    user = ["--user"] if mode == "proxy" else []
+    return subprocess.run(["/usr/bin/systemctl", *user, *args, UNITS[mode]], timeout=timeout,
+                          capture_output=True, text=True)
+
+
+def status():
+    result = {}
+    for mode in UNITS:
+        r = ctl(mode, "show", "--property=ActiveState", "--value")
+        result[mode] = r.stdout.strip() if r.returncode == 0 else "unavailable"
+    return result
+
+
+def tunnel(command, profile=None):
+    request = json.dumps(profile).encode() if profile else b""
+    p = subprocess.run(["/usr/bin/pkexec", str(LIB / "pvn-tun"), command], input=request)
+    require(p.returncode not in (126, 127), "Administrator authorization was denied or cancelled.")
+    require(p.returncode == 0, "TUN failed. Check the profile, network and system service.")
+
+
+def connect(name, mode, protocol=None):
+    require(mode in UNITS)
+    options = read(name)
+    if protocol is None:
+        protocol = next(iter(options))
+    require(protocol in options, "This profile does not have that protocol.")
+    profile = options[protocol]
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    require(Path(runtime).is_dir(), "Start a normal Ubuntu login session first.")
+    folder = private(Path(runtime) / "personal-vpn")
+    with (folder / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem("A connection is already starting.") from None
+        current = status()
+        require(not any(s in LIVE for s in current.values()), "Disconnect the active session first.")
+        if mode == "tun":
+            tunnel("start", profile)
+        else:
+            require(current["proxy"] != "unavailable", "Your systemd user session is unavailable.")
+            path = folder / "proxy.json"
+            save(path, render(profile, mode))
+            try:
+                require(ctl("proxy", "start", timeout=48).returncode == 0,
+                        "Proxy failed. Check the profile, network and local ports.")
+            finally:
+                # The core has read its configuration. It does not hot-reload.
+                path.unlink(missing_ok=True)
+        require(status()[mode] == "active", "Connection stopped before verification.")
+        return f"{name} · {PROTOCOLS[protocol]} · HTTPS verified"
+
+
+def disconnect(mode=None):
+    current = status()
+    for key in ([mode] if mode else UNITS):
+        if current[key] not in LIVE:
+            continue
+        if key == "proxy":
+            require(ctl(key, "stop", timeout=20).returncode == 0, "Could not stop the proxy.")
+        else:
+            tunnel("stop")
+        require(status()[key] not in LIVE, "The service is still active.")
+
+
+def cli():
+    parser = argparse.ArgumentParser(prog="personal-vpn", description="Personal VPN · Peregrine")
+    parser.add_argument("--version", action="version", version=(LIB / "VERSION").read_text().strip())
+    commands = parser.add_subparsers(required=True, dest="action")
+    imp = commands.add_parser("import", help="Save links.txt or one or both device JSON files")
+    imp.add_argument("name")
+    imp.add_argument("files", nargs="+")
+    imp.add_argument("--replace", action="store_true")
+    commands.add_parser("list")
+    commands.add_parser("remove").add_argument("name")
+    start = commands.add_parser("connect")
+    start.add_argument("name")
+    start.add_argument("--protocol", choices=PROTOCOLS)
+    start.add_argument("--mode", choices=UNITS, default="proxy",
+                       help="proxy exposes local ports only. tun changes routing on this machine.")
+    commands.add_parser("disconnect").add_argument("--mode", choices=UNITS)
+    commands.add_parser("status").add_argument("--json", action="store_true")
+    commands.add_parser("gui")
+    args = parser.parse_args()
+    require(os.geteuid() != 0, "Run as your normal user. TUN requests its own authorization.")
+    os.umask(0o077)
+    if args.action == "gui":
+        try:
+            import desktop
+        except (ImportError, ValueError):
+            raise Problem("Install python3-gi and gir1.2-gtk-3.0 for the desktop app.") from None
+        desktop.run()
+    elif args.action == "import":
+        print("Imported", args.name, ", ".join(add(args.name, args.files, args.replace)))
+    elif args.action == "remove":
+        read(args.name)
+        profile_path(args.name).unlink()
+        print("Removed saved profile. Active sessions are unaffected.")
+    elif args.action == "list":
+        for name in names():
+            print(name, ", ".join(read(name)))
+    elif args.action == "connect":
+        print(connect(args.name, args.mode, args.protocol))
+        if args.mode == "proxy":
+            print(PROXY_INFO)
+    elif args.action == "status":
+        info = status()
+        print(json.dumps(info) if args.json else "\n".join(f"{k}  {v}" for k, v in info.items()))
+        if not args.json and info["proxy"] == "active":
+            print(PROXY_INFO)
+    else:
+        disconnect(args.mode)
+        print("Disconnect complete.")
+
+
+if __name__ == "__main__":
+    try:
+        cli()
+    except Problem as exc:
+        sys.exit(str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        sys.exit("Operation failed. Check profile files, permissions and the systemd session.")

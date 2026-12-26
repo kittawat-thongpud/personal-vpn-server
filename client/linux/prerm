@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if [ -d /run/systemd/system ]; then
+    if systemctl is-active --quiet personal-vpn-tun.service; then
+        echo 'Disconnect the active Personal VPN tunnel before upgrading or removing.' >&2
+        exit 1
+    fi
+    for exe in /proc/[0-9]*/exe; do
+        if [ "$(readlink "$exe" || true)" = /usr/lib/personal-vpn/sing-box ]; then
+            echo 'Disconnect Personal VPN proxy sessions before upgrading or removing.' >&2
+            exit 1
+        fi
+    done
+fi

@@ -33,3 +33,43 @@ jobs:
           test "$(cat build/linux/CORE-SOURCE)" = "$(python3 -c 'import json;print(json.load(open("spec/contracts.json"))["sing_box_revision"])')"
           build/linux/sing-box version
           test -x build/linux/fixture && test -x build/linux/xray
+      - name: Assemble the development deb once
+        run: bash client/linux/package.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ubuntu-candidate-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+  ubuntu:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        lts: ['22.04', '24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.lts }}
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          key: ubuntu-core-v1-${{ hashFiles('client/linux/build-core.sh','core/singbox/**','spec/contracts.json','client/android/test-fixture/**') }}
+          path: build/linux
+          fail-on-cache-miss: true
+      - name: Get exact candidate for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "ubuntu-candidate-$GITHUB_SHA" --dir dist
+      - name: Install, exercise GTK, CLI and both protocols in isolated networks, remove
+        run: bash client/linux/tests/ubuntu.sh "${{ matrix.lts }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ubuntu-${{ matrix.lts }}-screens
+          path: screenshots/
+          if-no-files-found: error
+          retention-days: 7

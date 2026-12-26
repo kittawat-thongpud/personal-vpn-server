@@ -1,0 +1,14 @@
+[Unit]
+Description=Personal VPN loopback proxy (Peregrine)
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/personal-vpn/sing-box run -c %t/personal-vpn/proxy.json
+ExecStartPost=/usr/lib/personal-vpn/pvn-runtime verify-proxy
+ExecStopPost=/usr/bin/rm -f %t/personal-vpn/proxy.json
+NoNewPrivileges=yes
+TimeoutStartSec=30
+TimeoutStopSec=12
+UMask=0077
+LimitCORE=0
+StandardOutput=null

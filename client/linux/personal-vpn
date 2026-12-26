@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+import runpy
+import sys
+sys.path.insert(0, "/usr/lib/personal-vpn")
+runpy.run_module("client", run_name="__main__")

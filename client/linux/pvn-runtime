@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "/usr/lib/personal-vpn")
+from runtime import main, Problem
+try:
+    main(sys.argv[1])
+except Problem as err:
+    sys.exit(str(err))
+except Exception:
+    sys.exit("VPN service operation failed.")

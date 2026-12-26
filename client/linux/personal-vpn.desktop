@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Personal VPN
+Comment=Connect to a Peregrine VPN profile
+Exec=/usr/bin/personal-vpn gui
+TryExec=/usr/bin/personal-vpn
+Icon=personal-vpn
+Terminal=false
+Categories=Network;GTK;
+StartupNotify=true
