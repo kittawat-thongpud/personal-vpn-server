@@ -139,6 +139,10 @@ UNPRIV=['setpriv','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
 @contextlib.contextmanager
 def lab(cpu,n,*args):
     with base_lab(cpu,n,*args,external=True) as b:
+        # The runner owns the release downloads (mode 0700). Give the
+        # unprivileged fixture private executable copies under its own uid.
+        import shutil
+        b.tools=[shutil.copy(tool,b.work/('binary-'+str(i))) for i,tool in enumerate(b.tools)]
         original=b.procs.start
         def start(label,cmd):
             # Keep cgroup placement privileged, drop caps before exec.
@@ -148,7 +152,13 @@ def lab(cpu,n,*args):
         launch=b.launch
         def client(cfg,ps=None):
             port,cmd=cfg
-            return launch((port,[*UNPRIV,*cmd]),ps)
+            try:
+                return launch((port,[*cmd[:2],*UNPRIV,*cmd[2:]]),ps)
+            except RuntimeError:
+                log=(b.work/('client'+str(port)+'.log')).read_text(errors='replace').lower()
+                print('client failure indicators',[s for s in ('permission denied','not permitted',
+                      'not found','setpriv','already in use','invalid','timeout','panic') if s in log])
+                raise
         b.launch=client
         for i in (0,1):
             b.start(i)

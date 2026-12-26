@@ -1,4 +1,4 @@
-name: Phase 4 verify unprivileged buffer and path controls
+name: Phase 4 calibrate unprivileged private executables
 on:
   push:
     branches: [bench/phase4-103]
