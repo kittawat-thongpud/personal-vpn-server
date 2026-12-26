@@ -110,6 +110,13 @@ for protocol in reality hysteria2; do
     clean_link
     echo "PASS $protocol TUN and route cleanup"
 done
+client ip -4 rule add pref 17890 lookup 12345
+if sudo "$lib/pvn-tun" start < "$proof/tun-reality"; then echo "Routing conflict accepted"; exit 1; fi
+client ip -4 rule show | grep '^17890:.*lookup 12345'
+client ip -4 rule del pref 17890 lookup 12345
+sudo systemctl reset-failed personal-vpn-tun
+clean_link
+echo "PASS pre-existing rule preserved"
 sudo "$lib/pvn-tun" start < "$proof/tun-hysteria2"
 sudo systemctl kill -s SIGKILL --kill-who=main personal-vpn-tun
 for t in {1..60}; do [[ $(systemctl show personal-vpn-tun -p ActiveState --value) == failed ]] && break; sleep .2; done
@@ -117,6 +124,11 @@ systemctl is-failed personal-vpn-tun
 clean_link
 sudo systemctl reset-failed personal-vpn-tun
 echo "PASS hard-kill cleanup"
+if sudo "$lib/pvn-tun" start < "$proof/bad-tun"; then echo "Invalid TUN certificate accepted"; exit 1; fi
+sudo systemctl is-failed personal-vpn-tun
+clean_link
+sudo systemctl reset-failed personal-vpn-tun
+echo "PASS failed TUN verification cleanup"
 personal-vpn import invalid "$proof/bad.txt"
 if personal-vpn connect invalid --protocol hysteria2; then echo "Incorrect certificate accepted"; exit 1; fi
 systemctl --user is-failed personal-vpn-proxy

@@ -18,3 +18,4 @@ for mode,ip in (("proxy","198.19.8.2"), ("tun","198.19.9.2")):
         (base/(mode+"-"+key)).write_text(json.dumps(p))
         (base/(mode+"-"+key+".json")).write_text(json.dumps(render(p,mode)))
 (base/"bad.txt").write_text((base/"proxy.txt").read_text().replace(h["pin"],"11"*32))
+(base/"bad-tun").write_text((base/"tun-hysteria2").read_text().replace(h["pin"],"11"*32))

@@ -18,9 +18,13 @@ go build "${flags[@]}" -o "$out/sing-box" ./cmd/sing-box
 cp LICENSE "$out/LICENSE-sing-box"
 echo "$revision" > "$out/CORE-SOURCE"
 mkdir -p cmd/pvn-fixture
-# Issue the synthetic origin certificate for the actual test destination.
-# Jammy's curl resolves --connect-to differently across SOCKS and CONNECT.
-sed 's/net.ParseIP("10.0.2.2"),net.ParseIP("127.0.0.1")/net.ParseIP("198.18.0.1"),net.ParseIP("127.0.0.1")/' "$repo/client/android/test-fixture/main.go" > cmd/pvn-fixture/main.go
+# Keep Android's fixture unchanged. Use the Linux test address and a nonempty
+# subject/issuer for curl with OpenSSL 3.0. No TLS verification is disabled.
+sed -e '/^ "crypto\/x509"$/a\ "crypto/x509/pkix"' \
+    -e 's/x509.Certificate{SerialNumber:/x509.Certificate{Subject:pkix.Name{CommonName:"fixture.local"},SerialNumber:/' \
+    -e 's/net.ParseIP("10.0.2.2"),net.ParseIP("127.0.0.1")/net.ParseIP("198.18.0.1"),net.ParseIP("127.0.0.1")/' \
+    "$repo/client/android/test-fixture/main.go" > cmd/pvn-fixture/main.go
+grep -F 'Subject:pkix.Name{CommonName:"fixture.local"}' cmd/pvn-fixture/main.go >/dev/null
 grep -F 'IPAddresses:[]net.IP{net.ParseIP("198.18.0.1")' cmd/pvn-fixture/main.go >/dev/null
 go build "${flags[@]}" -o "$out/fixture" ./cmd/pvn-fixture
 cd "$out"

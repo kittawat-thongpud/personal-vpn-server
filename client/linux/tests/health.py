@@ -1,7 +1,6 @@
 """CI-only service override. The server and test CA exist only for this run."""
 import sys
 import subprocess
-import time
 sys.path.insert(0, "/usr/lib/personal-vpn")
 from runtime import setup_routes, probe
 if sys.argv[1] == "tun":
