@@ -1,4 +1,4 @@
-name: Phase 2 queue and IFB calibration
+name: Phase 2 HTB counter calibration
 on:
   push:
     branches: [bench/phase2-103]

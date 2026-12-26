@@ -2,6 +2,7 @@
 import contextlib
 import itertools
 import json
+import re
 import sys
 
 from phase1_lab import PROJECT, check, isolate, json_read, lab, metadata, run, save, shape
@@ -111,8 +112,10 @@ class Scheduler:
               'scheduler not exercised '+str([(q['kind'],q['handle'],q.get('packets')) for q in allq]))
         self.leaves=[{k:q[k] for k in ('kind','handle','packets','drops','bytes')} for q in leaves]
         if self.policy in ('fixed','borrow'):
-            classes=json.loads(run('tc','-s','-j','class','show','dev','lo'))
-            self.borrowed=sum(q.get('borrowed',0) for q in classes if q['kind']=='htb' and q.get('leaf'))
+            classes=run('tc','-s','class','show','dev','lo')
+            borrowed=re.findall(r'borrowed:\s*(\d+)',classes)
+            check(len(borrowed)>=2*count,'missing HTB class counters')
+            self.borrowed=sum(map(int,borrowed))
         return queues,2*self.links
 
 
