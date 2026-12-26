@@ -35,7 +35,7 @@ cleanup() {
     sudo ip route del unreachable 198.18.0.1/32
 }
 trap cleanup EXIT
-trap 'sudo journalctl -u personal-vpn-tun.service --no-pager -n 15; journalctl --user -u personal-vpn-proxy.service --no-pager -n 15' ERR
+trap 'sudo journalctl -u personal-vpn-tun.service --no-pager -n 24; journalctl --user -u personal-vpn-proxy.service --no-pager -n 24; grep -E "fixture HTTP|failed to|panic:" "$RUNNER_TEMP/gateway.log" | tail -n 8 || true' ERR
 server ip link set lo up
 client ip link set lo up
 server ip addr add 198.18.0.1/32 dev lo
@@ -75,6 +75,10 @@ ExecStartPost=/usr/bin/python3 -I /run/pvn-health.py proxy
 EOF
 sudo systemctl daemon-reload
 systemctl --user daemon-reload
+/usr/bin/curl --version
+systemctl --user show personal-vpn-proxy.service --property=ExecStartPost | grep pvn-health.py
+sudo systemctl show personal-vpn-tun.service --property=ExecStartPost | grep pvn-health.py
+server /usr/bin/curl -q --noproxy '*' --max-time 5 -fsS --cacert "$proof/ca.crt" https://198.18.0.1:18445/ip | grep -Fx 198.18.0.1
 personal-vpn import ci "$proof/proxy.txt"
 personal-vpn list | grep -F 'ci reality, hysteria2'
 sample() {
@@ -86,11 +90,12 @@ clean_link() {
         test -z "$(client ip "$fam" route show table all | grep -E 'pvntun0|table 17890' || :)"
     done
     test -z "$(client ip -o link show | grep pvntun0 || :)"
-    test ! -e /run/personal-vpn-launch/config.json
+    sudo test ! -e /run/personal-vpn-launch/config.json
 }
 for protocol in reality hysteria2; do
     personal-vpn connect ci --protocol "$protocol" --mode proxy
     personal-vpn status --json | grep -F '"proxy": "active"'
+    personal-vpn status --json | grep -F "\"protocol\": \"$protocol\""
     curl -q --proxy http://127.0.0.1:17890 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
     curl -q --proxy socks5h://127.0.0.1:17891 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
     personal-vpn disconnect

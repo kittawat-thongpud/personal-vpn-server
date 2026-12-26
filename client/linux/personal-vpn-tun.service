@@ -29,3 +29,4 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0077
 LimitCORE=0
 StandardOutput=null
+StandardError=journal

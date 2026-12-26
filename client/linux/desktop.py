@@ -72,6 +72,7 @@ class Home(Gtk.Window):
         controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=15)
         card.add(controls)
         self.profiles = Gtk.ComboBoxText()
+        self.profiles.set_tooltip_text("Select a saved server profile")
         self.profiles.connect("changed", self.profile_changed)
         self.modes, self.protocols = Gtk.ComboBoxText(), Gtk.ComboBoxText()
         self.modes.append("proxy", "Local proxy")
@@ -116,6 +117,7 @@ class Home(Gtk.Window):
         self.live = None
         self.running = {}
         self.busy = self.polling = False
+        self.operation = 0
         self.refresh_profiles()
         self.poll()
         GLib.timeout_add_seconds(3, self.poll)
@@ -187,7 +189,19 @@ class Home(Gtk.Window):
             self.polling = True
             def update(info, error):
                 self.polling = False
+                was_active = self.live
                 self.running = info or {}
+                if self.running.get("mode") and self.running.get("profile"):
+                    name = info["profile"]
+                    if self.profiles.get_active_id() != name and not self.profiles.set_active_id(name):
+                        self.refresh_profiles(name)
+                        if self.profiles.get_active_id() != name:
+                            self.profiles.set_active(-1)
+                    self.protocols.set_active_id(info["protocol"])
+                elif "active" in self.running.values() and not self.busy:
+                    self.profiles.set_active(-1)
+                elif was_active and self.profiles.get_active_id() is None and not self.busy:
+                    self.refresh_profiles()
                 if error:
                     self.note.set_text(error)
                 self.draw_state()
@@ -210,7 +224,8 @@ class Home(Gtk.Window):
                                  (connected or bool(self.protocols.get_active_id()))))
         self.state.set_text("Connected" if connected else "Disconnecting" if state == "deactivating"
                             else "Connecting" if starting or self.busy else "Disconnected")
-        self.label.set_text("Disconnect" if connected else "Cancel" if starting else "Connect")
+        self.label.set_text("Disconnect" if connected else "Cancel" if starting else
+                            "Stopping" if state == "deactivating" else "Starting" if self.busy else "Connect")
         style = self.power.get_style_context()
         for key, on in (("live", connected), ("pending", starting)):
             (style.add_class if on else style.remove_class)(key)
@@ -221,10 +236,14 @@ class Home(Gtk.Window):
     def toggle(self, *_):
         mode, name, proto = self.modes.get_active_id(), self.profiles.get_active_id(), self.protocols.get_active_id()
         stopping = self.live is not None
+        self.operation += 1
+        request = self.operation
         self.busy = True
         self.note.set_text("")
         self.draw_state()
         def complete(_, error):
+            if request != self.operation:
+                return
             self.busy = False
             self.note.set_text(error or "")
             self.poll()

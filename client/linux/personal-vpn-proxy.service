@@ -12,3 +12,4 @@ TimeoutStopSec=12
 UMask=0077
 LimitCORE=0
 StandardOutput=null
+StandardError=journal

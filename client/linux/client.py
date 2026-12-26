@@ -79,11 +79,30 @@ def ctl(mode, *args, timeout=6):
                           capture_output=True, text=True)
 
 
+def session_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    return Path(runtime) / "personal-vpn" / "session.json"
+
+
+def invocation(mode):
+    return ctl(mode, "show", "--property=InvocationID", "--value").stdout.strip()
+
+
 def status():
     result = {}
     for mode in UNITS:
         r = ctl(mode, "show", "--property=ActiveState", "--value")
         result[mode] = r.stdout.strip() if r.returncode == 0 else "unavailable"
+    if "active" in result.values():
+        try:
+            info = json.loads(session_path().read_bytes())
+            mode = info["mode"]
+            if (mode in UNITS and result[mode] == "active" and info["id"]
+                    and info["id"] == invocation(mode) and info["protocol"] in PROTOCOLS
+                    and isinstance(info["profile"], str)):
+                result.update(profile=info["profile"], protocol=info["protocol"], mode=mode)
+        except (OSError, KeyError, ValueError, TypeError):
+            pass  # A system tunnel can be owned by a different login.
     return result
 
 
@@ -101,16 +120,16 @@ def connect(name, mode, protocol=None):
         protocol = next(iter(options))
     require(protocol in options, "This profile does not have that protocol.")
     profile = options[protocol]
-    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    require(Path(runtime).is_dir(), "Start a normal Ubuntu login session first.")
-    folder = private(Path(runtime) / "personal-vpn")
+    folder = session_path().parent
+    require(folder.parent.is_dir(), "Start a normal Ubuntu login session first.")
+    private(folder)
     with (folder / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Problem("A connection is already starting.") from None
         current = status()
-        require(not any(s in LIVE for s in current.values()), "Disconnect the active session first.")
+        require(not any(current[m] in LIVE for m in UNITS), "Disconnect the active session first.")
         if mode == "tun":
             tunnel("start", profile)
         else:
@@ -124,6 +143,10 @@ def connect(name, mode, protocol=None):
                 # The core has read its configuration. It does not hot-reload.
                 path.unlink(missing_ok=True)
         require(status()[mode] == "active", "Connection stopped before verification.")
+        try:
+            save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=invocation(mode)))
+        except (OSError, subprocess.SubprocessError):
+            pass  # The live unit remains authoritative.
         return f"{name} · {PROTOCOLS[protocol]} · HTTPS verified"
 
 
@@ -192,6 +215,8 @@ def cli():
 if __name__ == "__main__":
     try:
         cli()
+    except KeyboardInterrupt:
+        sys.exit("Interrupted. Use personal-vpn status to check the service and personal-vpn disconnect to stop it.")
     except Problem as exc:
         sys.exit(str(exc))
     except (OSError, ValueError, subprocess.SubprocessError):
