@@ -8,7 +8,7 @@ test "$(dpkg --print-architecture)" = amd64
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get -o Acquire::Retries=3 update -qq
 (cd dist && sha256sum -c SHA256SUMS.txt)
-sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 xvfb xauth dbus-x11 desktop-file-utils
+sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ./dist/*.deb python3-gi gir1.2-gtk-3.0 python3-gi-cairo xvfb xauth dbus-x11 desktop-file-utils
 desktop-file-validate /usr/share/applications/personal-vpn.desktop
 sudo systemd-analyze verify /usr/lib/systemd/system/personal-vpn-tun.service
 /usr/bin/python3 -B -m unittest discover -s client/linux/tests -v
@@ -28,7 +28,7 @@ client() { sudo ip netns exec pvn-client "$@"; }
 cleanup() {
     set +e
     systemctl --user stop personal-vpn-proxy
-    sudo systemctl stop personal-vpn-tun
+    sudo systemctl stop personal-vpn-tun personal-vpn-guard
     sudo ip netns pids pvn-server | xargs -r sudo kill
     sudo ip netns delete pvn-client
     sudo ip netns delete pvn-server
@@ -60,24 +60,26 @@ test -s "$proof/fixture.json"
 /usr/bin/python3 client/linux/tests/fixture.py
 for config in "$proof"/{proxy,tun}-*.json; do "$lib/sing-box" check -c "$config"; done
 sudo install -d /run/systemd/system/personal-vpn-tun.service.d
+sudo install -d /run/systemd/system/personal-vpn-guard.service.d
+printf '[Service]\nNetworkNamespacePath=/run/netns/pvn-client\n' | sudo tee /run/systemd/system/personal-vpn-guard.service.d/fixture.conf >/dev/null
 mkdir -p "$XDG_RUNTIME_DIR/systemd/user/personal-vpn-proxy.service.d"
 sudo install -m644 client/linux/tests/health.py /run/pvn-health.py
 sudo tee /run/systemd/system/personal-vpn-tun.service.d/fixture.conf >/dev/null <<'EOF'
 [Service]
 NetworkNamespacePath=/run/netns/pvn-client
-ExecStartPost=
-ExecStartPost=/usr/bin/python3 -I /run/pvn-health.py tun
+ExecStart=
+ExecStart=/usr/bin/python3 -I /run/pvn-health.py tun
 EOF
 cat > "$XDG_RUNTIME_DIR/systemd/user/personal-vpn-proxy.service.d/fixture.conf" <<'EOF'
 [Service]
-ExecStartPost=
-ExecStartPost=/usr/bin/python3 -I /run/pvn-health.py proxy
+ExecStart=
+ExecStart=/usr/bin/python3 -I /run/pvn-health.py proxy
 EOF
 sudo systemctl daemon-reload
 systemctl --user daemon-reload
 /usr/bin/curl --version
-systemctl --user show personal-vpn-proxy.service --property=ExecStartPost | grep pvn-health.py
-sudo systemctl show personal-vpn-tun.service --property=ExecStartPost | grep pvn-health.py
+systemctl --user show personal-vpn-proxy.service --property=ExecStart | grep pvn-health.py
+sudo systemctl show personal-vpn-tun.service --property=ExecStart | grep pvn-health.py
 server /usr/bin/curl -q --noproxy '*' --max-time 5 -fsS --cacert "$proof/ca.crt" https://198.18.0.1:18445/ip | grep -Fx 198.18.0.1
 personal-vpn import ci "$proof/proxy.txt"
 personal-vpn list | grep -F 'ci reality, hysteria2'
@@ -106,7 +108,8 @@ for protocol in reality hysteria2; do
     personal-vpn status --json | grep -F '"tun": "active"'
     client ip -4 route get 1.1.1.1 | grep pvntun0
     client ip -6 route get 2606:4700:4700::1111 | grep pvntun0
-    client ip -4 route get 198.19.9.2 | grep pvn-c
+    client ip -4 route get 198.19.9.2 mark 17891 | grep pvn-c
+    client ip -4 route get 198.19.9.2 | grep pvntun0
     sample client curl
     sudo "$lib/pvn-tun" stop
     clean_link

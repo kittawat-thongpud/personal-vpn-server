@@ -122,7 +122,8 @@ def parse(data):
         raise Problem("Invalid export. Use links.txt, xray.json or hysteria.json.") from None
 
 
-def render(profile, mode):
+def render(profile, mode, settings=None):
+    from policy import compile_policy
     p = validate(profile)
     require(mode in ("proxy", "tun"))
     tls = {"enabled": True, "server_name": p["sni"]}
@@ -151,4 +152,4 @@ def render(profile, mode):
                                             tls=dict(enabled=True, server_name="cloudflare-dns.com"))],
                              final="remote")
         config["route"]["rules"] = [dict(port=53, action="hijack-dns")]
-    return config
+    return compile_policy(config, settings if settings is not None else {}, mode)

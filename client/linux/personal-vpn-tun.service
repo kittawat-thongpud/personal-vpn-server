@@ -1,23 +1,27 @@
 [Unit]
 Description=Personal VPN system tunnel (Peregrine)
-After=network.target
+After=network.target personal-vpn-guard.service
 
 [Service]
-Type=exec
+Type=notify
+User=pvncore
 DynamicUser=yes
+Restart=on-abnormal
+RestartSec=1
+RuntimeDirectoryPreserve=restart
 RuntimeDirectory=personal-vpn-link
 RuntimeDirectoryMode=0700
 StandardInput=file:/run/personal-vpn-launch/config.json
 ExecStartPre=/usr/lib/personal-vpn/pvn-runtime prepare
 ExecStart=/usr/lib/personal-vpn/pvn-runtime run
-ExecStartPost=/usr/lib/personal-vpn/pvn-runtime activate
 ExecStopPost=/usr/lib/personal-vpn/pvn-runtime cleanup
 TimeoutStartSec=40
 TimeoutStopSec=12
 KillSignal=SIGTERM
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+SystemCallFilter=~@debug process_vm_readv process_vm_writev
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

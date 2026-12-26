@@ -1,0 +1,18 @@
+[Unit]
+Description=Personal VPN protected TUN egress guard
+Before=personal-vpn-tun.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+DynamicUser=yes
+User=pvncore
+ExecStart=/usr/lib/personal-vpn/pvn-runtime lock
+ExecStop=/usr/lib/personal-vpn/pvn-runtime unlock
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6

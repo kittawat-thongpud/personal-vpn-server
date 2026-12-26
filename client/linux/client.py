@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import policy
+from runtime import prepare, GUARD
 
 from profiles import MAX_PROFILE, PROTOCOLS, HTTP, SOCKS, Problem, parse, render, require, validate
 
@@ -88,11 +90,31 @@ def invocation(mode):
     return ctl(mode, "show", "--property=InvocationID", "--value").stdout.strip()
 
 
+def settings_path():
+    return private(profile_path("default").parent.parent) / "settings.json"
+
+
+def settings():
+    path = settings_path()
+    return policy.validate(json.loads(path.read_bytes()) if path.exists() else {})
+
+
 def status():
     result = {}
-    for mode in UNITS:
-        r = ctl(mode, "show", "--property=ActiveState", "--value")
-        result[mode] = r.stdout.strip() if r.returncode == 0 else "unavailable"
+    for mode, unit in dict(UNITS, guard=GUARD).items():
+        r = subprocess.run(["/usr/bin/systemctl", *(["--user"] if mode == "proxy" else []),
+                            "show", "--property=ActiveState,StatusText", unit],
+                           timeout=6, capture_output=True, text=True)
+        fields = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
+        result[mode] = fields.get("ActiveState", "unavailable")
+        if result[mode] in LIVE and fields.get("StatusText") and mode != "guard":
+            try:
+                data = json.loads(fields["StatusText"])
+                result.update(data)
+            except ValueError:
+                pass
+    if result["guard"] in LIVE and result["tun"] not in LIVE:
+        result.update(phase="Paused", protected=True, cause="Guard retained · disconnect to release")
     if "active" in result.values():
         try:
             info = json.loads(session_path().read_bytes())
@@ -120,6 +142,9 @@ def connect(name, mode, protocol=None):
         protocol = next(iter(options))
     require(protocol in options, "This profile does not have that protocol.")
     profile = options[protocol]
+    prefs = settings()
+    policy.check_mode(prefs, mode, files=True)
+    profile = dict(profile, settings=prefs)
     folder = session_path().parent
     require(folder.parent.is_dir(), "Start a normal Ubuntu login session first.")
     private(folder)
@@ -129,31 +154,32 @@ def connect(name, mode, protocol=None):
         except BlockingIOError:
             raise Problem("A connection is already starting.") from None
         current = status()
-        require(not any(current[m] in LIVE for m in UNITS), "Disconnect the active session first.")
+        require(not any(current[m] in LIVE for m in (*UNITS, "guard")), "Disconnect the active session first.")
         if mode == "tun":
             tunnel("start", profile)
         else:
             require(current["proxy"] != "unavailable", "Your systemd user session is unavailable.")
             path = folder / "proxy.json"
-            save(path, render(profile, mode))
+            save(path, prepare(profile, mode))
             try:
                 require(ctl("proxy", "start", timeout=48).returncode == 0,
                         "Proxy failed. Check the profile, network and local ports.")
             finally:
                 # The core has read its configuration. It does not hot-reload.
                 path.unlink(missing_ok=True)
-        require(status()[mode] == "active", "Connection stopped before verification.")
+        now = status()
+        require(now[mode] == "active", "Connection stopped before verification.")
         try:
             save(session_path(), dict(mode=mode, profile=name, protocol=protocol, id=invocation(mode)))
         except (OSError, subprocess.SubprocessError):
             pass  # The live unit remains authoritative.
-        return f"{name} · {PROTOCOLS[protocol]} · HTTPS verified"
+        return f"{name} · {PROTOCOLS[protocol]} · {now.get('cause', 'Check status')}"
 
 
 def disconnect(mode=None):
     current = status()
     for key in ([mode] if mode else UNITS):
-        if current[key] not in LIVE:
+        if current[key] not in LIVE and not (key == "tun" and current["guard"] in LIVE):
             continue
         if key == "proxy":
             require(ctl(key, "stop", timeout=20).returncode == 0, "Could not stop the proxy.")
