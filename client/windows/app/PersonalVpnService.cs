@@ -108,7 +108,8 @@ internal sealed class PersonalVpnService
             active.Dispose();
         });
     }
-    private long decisionEpoch, round, checkpointRx;
+    private long decisionEpoch, round, checkpointRx, checkpointAt;
+    private string verifiedExit="";
     private bool pendingProbe;
     private CancellationTokenSource? scheduled;
     private void Unschedule()
@@ -424,7 +425,8 @@ internal sealed class PersonalVpnService
 
     private void Verify()
     {
-        if(!ready || paused || pendingProbe || state=="Disconnecting") return;
+        // Supervise owns an exited process. Never spend a probe timeout on it.
+        if(!ready || paused || pendingProbe || state=="Disconnecting" || child is not {HasExited:false}) return;
         Unschedule();
         if(state!="Connected" && state!="Degraded") state="Verifying";
 #if !PEREGRINE_LAB
@@ -463,9 +465,16 @@ internal sealed class PersonalVpnService
             lock(gate)
             {
                 if(token.IsCancellationRequested || seq!=round || !ready || paused || state=="Disconnecting") return;
-                if(checkPayload) Send("sample");
+                if(child is not {HasExited:false}) return;
+                if(checkPayload || (state=="Degraded" && checkpointAt!=0)) Send("sample");
+                else if(state=="Reconnecting" && recovery.KeepForRetry(decisionEpoch,true))
+                {
+                    AdapterService.Trace("Recovery: fresh stream on verified core");
+                    Verify();
+                }
                 else if(state=="Reconnecting")
                 {
+                    recovery.DiscardTransport();
                     // Cycle the protected transport only. The direct outbound,
                     // Wintun and the WFP transaction remain in service.
                     Send("cancel"); Send("resume");
@@ -484,6 +493,13 @@ internal sealed class PersonalVpnService
             attempts=0; checkpointRx=received;
             Schedule(PeregrineSpec.PASSIVE_VETO_WINDOW_MS,true);
             return;
+        }
+        if(d.State==VpnState.Degraded)
+        {
+            // Measure between probes. The capture request can itself increase
+            // the tunnel counters, so anchor only after it has completed.
+            checkpointAt=0;
+            Send("sample");
         }
         exit="";
         if(d.State is VpnState.Paused or VpnState.ActionRequired)
@@ -581,6 +597,7 @@ internal sealed class PersonalVpnService
                     stop.ThrowIfCancellationRequested();
                     if (leaseFault) return;
                     generation++; ticket=0; ready = false; bypass = null;
+                    verifiedExit=""; checkpointAt=checkpointRx=0;
                     Checkpoint();
                     state = paused ? "Preparing" : attempts == 0 ? "Connecting" : "Reconnecting";
                     reason = paused ? "UserCancelled" : "";
@@ -671,9 +688,27 @@ internal sealed class PersonalVpnService
                                     var valid=data.GetProperty("ok").GetBoolean();
                                     trace=data.GetRawText();
                                     exit=valid ? data.GetProperty("exit").GetString()??"" : "";
+                                    if(valid) verifiedExit=exit;
                                     var fault=Enum.TryParse<ReasonCode>(data.GetProperty("reason").GetString(),out var known) ? known : ReasonCode.ConnectivityUnknown;
                                     received=data.GetProperty("rx").GetInt64();
                                     Result(recovery.Probe(decisionEpoch,uplink.Link,valid ? null : fault));
+                                    break;
+                                case "sample" when !paused && !pendingProbe && state=="Degraded":
+                                    var latest=data.GetProperty("rx").GetInt64();
+                                    long now=Environment.TickCount64;
+                                    if(checkpointAt==0)
+                                    {
+                                        checkpointAt=now;
+                                        checkpointRx=latest;
+                                    }
+                                    else if(recovery.ResumeFromTraffic(decisionEpoch,uplink.Link,now-checkpointAt,latest-checkpointRx))
+                                    {
+                                        received=latest;
+                                        exit=verifiedExit;
+                                        Result(recovery.Current);
+                                        reason="Tunnel traffic active · last check failed";
+                                    }
+                                    else Verify();
                                     break;
                                 case "sample" when !paused && !pendingProbe && state=="Connected":
                                     var measured=data.GetProperty("rx").GetInt64();

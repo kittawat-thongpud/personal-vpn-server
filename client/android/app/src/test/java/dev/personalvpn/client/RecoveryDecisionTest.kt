@@ -10,6 +10,33 @@ class RecoveryDecisionTest {
         assertEquals(null,BackendFailures.stage("capture","endpoint_dns",0))
         assertEquals(null,BackendFailures.stage("outbound","untrusted",0))
     }
+    @Test fun freshStreamAndObserverScope() {
+        var now=0L
+        val m=RecoveryDecision({now},{0})
+        val good=Underlay.Validated
+        fun fail()=m.probe(1,good,ReasonCode.ProbeUnavailable)
+        m.start(1,good,true)
+        fail()
+        check(!m.resumeFromTraffic(1,good,10,1))
+        m.probe(1,good,null)
+        fail()
+        check(!m.resumeFromTraffic(2,good,100,8))
+        check(!m.resumeFromTraffic(1,good,100,0))
+        check(!m.resumeFromTraffic(1,good,20000,8))
+        check(!m.resumeFromTraffic(1,Underlay.NoLink,100,8))
+        check(m.resumeFromTraffic(1,Underlay.Offline,100,8))
+        now+=20000L
+        fail()
+        fail()
+        check(m.keepForRetry(1,true) && !m.keepForRetry(1,false) && !m.keepForRetry(2,true))
+        fail()
+        check(!m.keepForRetry(1,true))
+        m.probe(1,good,null)
+        m.probe(1,good,ReasonCode.CaptureMismatch)
+        check(!m.resumeFromTraffic(1,good,200,8))
+        m.cancel()
+        check(!m.resumeFromTraffic(1,good,200,8) && !m.keepForRetry(1,true))
+    }
     @Test fun sharedScenarios() {
         val cases=mutableSetOf<String>()
         var now=0L

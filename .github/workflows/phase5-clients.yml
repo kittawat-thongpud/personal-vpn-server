@@ -1,0 +1,201 @@
+name: Phase 5 client recovery and regression
+on:
+  push:
+    branches: [bench/phase5-103]
+    paths:
+      - .github/workflows/phase5-clients.yml
+      - client/**
+      - core/singbox/**
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: native-cache
+        with:
+          path: client/android/app/libs/
+          key: android-aar-v1-${{ hashFiles('core/singbox/**', 'spec/generated/go/**', 'client/android/native/**', 'client/android/test-fixture/**', 'client/android/build-native.sh') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: android-go-${{ runner.os }}-${{ hashFiles('core/singbox/**', 'spec/generated/go/**', 'client/android/native/**', 'client/android/build-native.sh') }}
+          restore-keys: android-go-${{ runner.os }}-
+      - name: Install pinned NDK
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.0.13004108'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+      - name: Build and test pinned Android native library
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: bash client/android/build-native.sh
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.gradle/caches
+          key: android-gradle-v1-${{ hashFiles('client/android/*.gradle.kts', 'client/android/app/build.gradle.kts', 'client/android/probe/build.gradle.kts', 'client/android/probeAlias/build.gradle.kts', 'client/android/gradle.properties') }}
+          restore-keys: android-gradle-v1-
+      - name: JVM golden suite and debug APK
+        run: PEREGRINE_VERIFY=1 bash client/android/build-app.sh
+      - name: Verify each ELF
+        run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Stage isolated Android test inputs for this run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: emulator-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/outputs/apk/debug/app-debug.apk
+            client/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            client/android/probe/build/outputs/apk/debug/probe-debug.apk
+            client/android/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk
+            client/android/probeSolo/build/outputs/apk/debug/probeSolo-debug.apk
+            client/android/app/libs/test-fixture
+            client/android/app/libs/xray-fixture
+          if-no-files-found: error
+          retention-days: 1
+      - name: Collect only synthetic test results
+        run: echo "$GITHUB_SHA" > client/android/app/build/test-results/testDebugUnitTest/source.sha
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jvm-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+            client/android/app/build/test-results/testDebugUnitTest/source.sha
+          retention-days: 7
+          if-no-files-found: error
+
+
+  emulator:
+    needs: android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify matching Android JVM evidence from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "jvm-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir junit
+          python3 scripts/ci/junit.py junit RecoveryDecisionTest#freshStreamAndObserverScope RecoveryTest#captureIsReleasedWhenNativeTeardownThrows RecoveryTest#nativeCloseStillRunsAfterCancellationAndCounterErrors RecoveryTest#destructionWaitsForWorkerCleanupBeforeReleasingCaptureAndCancellingScope
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Fetch the matching APKs and loopback test servers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "emulator-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir client/android
+      - name: P2 Android service, TUN ownership and cancellation
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash client/android/test-emulator.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            client/android/app/build/emulator/result.txt
+            client/android/app/build/emulator/*.png
+          if-no-files-found: error
+          retention-days: 7
+  windows-x64:
+    env:
+      PVN_TEST_UPLINK: 'true'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Existing Windows regression · NetworkRecoveryPolicy
+        run: dotnet run --project client/windows/baseline -- NetworkRecoveryPolicy ProxySafety RecoveryVectors RecoveryNetworkPolicy HealthDiagnosticsPolicy
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: binaries
+        with:
+          path: ${{ runner.temp }}/win-x64/cores
+          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Qualify shared single core on Windows x64
+        run: ./client/windows/package.ps1 -Architecture x64 -Output "$env:RUNNER_TEMP/win-x64"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.binaries.outcome == 'success' && steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/win-x64/cores
+          key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: P2-11 and P2-15 · isolated Windows DNS Client with per-app WFP locks
+        run: ./client/windows/guard-test/guard.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: click-windows-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/click-windows
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-x86:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build Windows desktop for both architectures
+        run: |
+          dotnet build client/windows/app -r win-x86
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build client/windows/app -r win-x64
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: binaries
+        with:
+          path: ${{ runner.temp }}/win-x86/cores
+          key: peregrine-native-x86-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Qualify shared single core on Windows x86
+        run: ./client/windows/package.ps1 -Architecture x86 -Output "$env:RUNNER_TEMP/win-x86"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.binaries.outcome == 'success' && steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/win-x86/cores
+          key: peregrine-native-x86-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+
+  loopback:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Real loopback cores with bad credentials, pins, UDP and revocation
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+          sudo "$RUNNER_TEMP/env/bin/python" tests/integration.py --download

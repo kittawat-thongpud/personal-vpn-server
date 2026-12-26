@@ -695,12 +695,25 @@ class TunnelInstrumentedTest {
                 Repository.instrumentedHealthFailure = 0
                 if (protocol == "Hysteria 2") {
                     Repository.instrumentedHealthFailure = 2
+                    waitFor("P5 observer interrupted",40) { Repository.state.value.status=="Degraded" }
+                    val marker=Repository.logs.value.last().sequence
+                    assertTrue("P5 external app can use the retained tunnel",probe())
+                    waitFor("P5 user traffic restores the same session",10) {
+                        Repository.state.value.status=="Connected" &&
+                            Repository.logs.value.any { it.sequence>marker && it.code=="health.passive" }
+                    }
+                    assertEquals(stopped,Repository.logs.value.count { it.code=="core.stopped" })
+                    assertEquals(firstName,captureName())
+                    println("P5 protected RX resumed after failed monitors on the same TUN")
                     waitFor("Repeated failure enters degraded before restarting", 40) { Repository.state.value.status == "Degraded" }
                     println("Recovery sequence "+Repository.logs.value.takeLast(36).filter {
                         it.code.startsWith("network.") || it.code.startsWith("core.") || it.code.startsWith("health.") || it.code=="backend.retry"
                     }.joinToString { it.code+" "+it.detail })
                     assertEquals("First complete health failure retains core", stopped, Repository.logs.value.count { it.code == "core.stopped" })
                     waitFor("Consecutive failure restarts transport", 30) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
+                    assertTrue("P5 bounded fresh stream first",Repository.logs.value.any {
+                        it.sequence>marker && it.code=="recovery.fresh_stream"
+                    })
                     Repository.instrumentedHealthFailure = 0
                     waitFor("Automatic recovery without a user command") { Repository.state.value.status == "Connected" }
                     assertEquals(firstName, captureName())

@@ -177,6 +177,24 @@ internal static class RecoveryLive
             await Command("disconnect");
             await Until("Disconnected");
             await ui.EndLabSession();
+            id=Guid.NewGuid();
+            Volatile.Write(ref response,1);
+            await Command("connect");
+            await Until("Verifying");
+            await Command("lab-up");
+            var current=await Until("Connected");
+            Volatile.Write(ref response,0);
+            await Until("Degraded",35);
+            int afterFailure=checks;
+            await Task.Delay(250);
+            await Payload();
+            var restored=await Until("Connected",8);
+            if(checks!=afterFailure || current.CorePid!=restored.CorePid || restored.Locks!=1 ||
+               restored.Generation!=current.Generation || restored.Retries!=0)
+                throw new InvalidOperationException("P5 live traffic must recover on the same core under WFP");
+            Console.WriteLine("P5 real RX restored after monitor failure, same core, no extra probe");
+            await Command("disconnect");
+            await Until("Disconnected");
             foreach(var (code,reason) in new[]{(3,"AuthRejected"),(4,"PinRejected"),(5,"Revoked")})
             {
                 id=Guid.NewGuid();
