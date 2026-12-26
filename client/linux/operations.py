@@ -124,7 +124,7 @@ def log_path():
     return client.private(client.session_path().parent) / "inspector.json"
 
 
-def logs(clear=False, event=None):
+def logs(clear=False, event=None, info=None):
     path = log_path()
     history = json.loads(path.read_bytes()) if path.exists() else {"after": 0, "extra": []}
     if clear:
@@ -134,7 +134,7 @@ def logs(clear=False, event=None):
         history["extra"] = (history["extra"] + [dict(time=int(time.time()), cause=event,
                                                    phase="Diagnose")])[-100:]
         client.save(path, history)
-    events = client.status().get("events", []) + history["extra"]
+    events = (info if info is not None else client.status()).get("events", []) + history["extra"]
     return sorted((x for x in events if x["time"] > history["after"]), key=lambda y: y["time"])
 
 

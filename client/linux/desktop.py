@@ -1,5 +1,7 @@
 """GTK 3 frontend. Service operations never block the GTK event loop."""
 import threading
+import time
+from collections import deque
 from pathlib import Path
 
 import gi
@@ -7,6 +9,9 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 import client
+import operations as ops
+import policy
+from panels import Panels, button, group
 from profiles import Problem, PROTOCOLS
 
 STYLE = b"""
@@ -26,6 +31,20 @@ window.pvn { background: #0d1729; color: #f5f8ff; }
 .pvn .orb.pending { background: #235e8c; }
 .pvn .orb.pending label { color: #f5f8ff; }
 .pvn .warning { color: #ffba59; }
+.pvn .error { color: #ff9098; }
+.pvn button.selected { border-color: #80b4fa; background: #214c68; }
+.pvn button.selected label { font-weight: bold; }
+.pvn .traffic { color: #32d4b2; }
+.pvn textview text { color: #f5f8ff; background: #172940; }
+.pvn button.orb.attention { background: #f6b040; }
+.pvn.light { background: #edf4ff; }
+.pvn.light .card { background: #ffffff; }
+.pvn.light label { color: #152d46; }
+.pvn.light button { background: #d8e8fa; }
+.pvn.light button.selected { background: #b4d8f8; }
+.pvn.light .warning { color: #8b4800; }
+.pvn.light .error { color: #ad2432; }
+.pvn.light .traffic { color: #00674d; }
 """
 
 
@@ -51,18 +70,38 @@ def async_call(task, done):
     threading.Thread(target=work, daemon=True).start()
 
 
-class Home(Gtk.Window):
+class Home(Gtk.Window, Panels):
     def __init__(self):
         super().__init__(title="Personal VPN · Peregrine", icon_name="personal-vpn")
-        self.set_default_size(440, 710)
+        self.set_default_size(440, 795)
         self.set_size_request(330, 400)
         self.get_style_context().add_class("pvn")
         css = Gtk.CssProvider()
         css.load_from_data(STYLE)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 600)
+        self.theme()
+        self.page = "Home"
+        self.samples = deque(maxlen=90)
+        self.previous = None
+        self.stack = Gtk.Stack(homogeneous=False)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(outer)
+        outer.pack_start(self.stack, True, True, 0)
+        self.settings_scroll = Gtk.ScrolledWindow()
+        self.settings_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.settings_scroll.add(self.panel)
+        self.stack.add_named(self.settings_scroll, "settings")
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.add(scroll)
+        self.stack.add_named(scroll, "home")
+        self.home_tab = button("Home", lambda: self.open_page("Home"))
+        self.settings_tab = button("Settings", lambda: self.open_page("Settings"))
+        tabs = group(self.home_tab, self.settings_tab)
+        tabs.set_margin_start(16)
+        tabs.set_margin_end(16)
+        tabs.set_margin_bottom(12)
+        outer.pack_end(tabs, False, True, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, margin=18)
         scroll.add(body)
         body.add(line("Home", "heading"))
@@ -79,7 +118,9 @@ class Home(Gtk.Window):
         self.modes.append("tun", "TUN")
         self.modes.set_active(0)
         self.modes.connect("changed", lambda *_: self.draw_state())
-        controls.add(line("Server profile", "caption", 0))
+        self.latency = button("— ms", self.refresh_latency)
+        self.latency.set_tooltip_text("TCP reachability to the server · click to refresh")
+        controls.add(group(line("Server profile", "caption", 0), self.latency))
         controls.add(self.profiles)
         for widget in (self.profiles, self.modes, self.protocols):
             widget.get_cells()[0].set_property("ellipsize", 3)
@@ -112,15 +153,96 @@ class Home(Gtk.Window):
         self.note = line("", "warning")
         self.note.set_no_show_all(True)
         self.note.connect("notify::label", lambda label, *_: label.set_visible(bool(label.get_text())))
-        body.add(self.note)
-        body.add(line("Closing this window keeps the VPN running.\nUse Disconnect to stop it.", "caption"))
+        outer.pack_start(self.note, False, True, 5)
+        self.exit_label = line("", "caption")
+        body.add(self.exit_label)
+        self.actions = Gtk.Box(homogeneous=True, spacing=6)
+        body.add(self.actions)
+        self.pause = button("Pause", lambda: self.task(lambda: ops.control("pause")))
+        self.retry = button("Retry now", lambda: self.task(lambda: ops.control("retry")))
+        self.diagnose = button("Diagnose", self.diagnosis)
+        self.apply = button("Apply changes", self.apply_changes)
+        for item in (self.pause, self.retry, self.diagnose, self.apply):
+            item.set_no_show_all(True)
+            self.actions.add(item)
+        self.traffic = line("Traffic  ·  —", "traffic")
+        self.graph = Gtk.DrawingArea(height_request=100)
+        self.graph.connect("draw", self.chart)
+        body.add(self.traffic)
+        body.add(self.graph)
         self.live = None
         self.running = {}
         self.busy = self.polling = False
         self.operation = 0
+        self.refresh_id = 0
+        self.tray()
         self.refresh_profiles()
         self.poll()
-        GLib.timeout_add_seconds(3, self.poll)
+        GLib.timeout_add_seconds(1, self.poll)
+        GLib.timeout_add_seconds(300, self.refresh_latency)
+        self.connect("show", lambda *_: self.open_page("Home"))
+
+    def theme(self):
+        style = self.get_style_context()
+        (style.add_class if client.settings()["light"] else style.remove_class)("light")
+
+    def refresh_latency(self):
+        self.refresh_id += 1
+        requested = self.refresh_id
+        name = self.profiles.get_active_id()
+        self.latency.set_label("— ms")
+        def finish(ms, error):
+            if requested == self.refresh_id and ms:
+                self.latency.set_label(str(ms)+" ms  ↻")
+        if name:
+            async_call(lambda: ops.latency(name), finish)
+        return True
+
+    def measure(self):
+        s = self.running
+        if s.get("phase") != "Connected" or "sent" not in s:
+            self.previous = None
+            self.samples.clear()
+            self.traffic.set_text("Traffic  ·  —")
+        else:
+            now, up, down = time.monotonic(), s["sent"], s["received"]
+            if self.previous:
+                t, a, b = self.previous
+                dt = max(now-t, .01)*1024
+                self.samples.append((now, max(0, up-a)/dt, max(0, down-b)/dt))
+                _, x, y = self.samples[-1]
+                self.traffic.set_text(f"↑ {x:.1f}   ↓ {y:.1f} KiB/s  ·  {(up+down)/1048576:.1f} MiB")
+            self.previous = (now, up, down)
+        self.graph.queue_draw()
+
+    def chart(self, area, cr):
+        w, h = area.get_allocated_width()-66, 68
+        top = max([1]+[max(x,y) for _,x,y in self.samples])
+        cr.set_source_rgb(*((.22,.35,.47) if client.settings()["light"] else (.65,.75,.85)))
+        cr.set_font_size(10)
+        for i in range(3):
+            cr.move_to(1, 12+i*h/2)
+            cr.show_text(f"{top*(2-i)/2:.1f}")
+        for i in range(5):
+            cr.move_to(45+i*w/4, 94)
+            cr.show_text(str(-60+15*i)+"s")
+        cr.set_line_width(.55)
+        cr.set_source_rgba(.45,.60,.78,.50)
+        for i in range(3):
+            cr.move_to(54, 8+i*h/2)
+            cr.line_to(54+w, 8+i*h/2)
+        for i in range(5):
+            cr.move_to(54+i*w/4, 8)
+            cr.line_to(54+i*w/4, 8+h)
+        cr.stroke()
+        for j, color in ((1,(.1,.77,.65)),(2,(.25,.6,.99))):
+            cr.set_source_rgb(*color)
+            cr.set_line_width(1.8)
+            for sample in self.samples:
+                age = self.samples[-1][0]-sample[0]
+                if age <= 60:
+                    cr.line_to(54+w*(1-age/60), 8+h*(1-sample[j]/top))
+            cr.stroke()
 
     def refresh_profiles(self, selected=None):
         self.profiles.remove_all()
@@ -131,6 +253,7 @@ class Home(Gtk.Window):
         self.draw_state()
 
     def profile_changed(self, *_):
+        self.refresh_latency()
         self.protocols.remove_all()
         name = self.profiles.get_active_id()
         if name:
@@ -205,37 +328,65 @@ class Home(Gtk.Window):
                 if error:
                     self.note.set_text(error)
                 self.draw_state()
+                self.measure()
+                if self.page == "Inspector":
+                    self.refresh_log()
             async_call(client.status, update)
         return True
 
     def draw_state(self):
         self.live = next((m for m in ("tun", "proxy") if self.running.get(m) in client.LIVE), None)
+        if self.running.get("guard") in client.LIVE:
+            self.live = "tun"
         mode = self.live or self.modes.get_active_id()
         if self.live and self.modes.get_active_id() != mode:
             self.modes.set_active_id(mode)
         state = self.running.get(mode)
-        connected = state == "active"
-        starting = state == "activating"
+        phase = self.running.get("phase", "")
+        connected = state == "active" and phase == "Connected"
+        starting = state == "activating" or phase in ("Connecting", "Verifying", "Reconnecting")
         editing = not self.live and not self.busy
         for widget in (self.profiles, self.protocols, self.modes, self.add_button):
             widget.set_sensitive(editing)
         self.remove.set_sensitive(editing and bool(self.profiles.get_active_id()))
         self.power.set_sensitive(starting or (not self.busy and state != "deactivating" and
-                                 (connected or bool(self.protocols.get_active_id()))))
+                                 (bool(self.live) or bool(self.protocols.get_active_id()))))
         self.state.set_text("Connected" if connected else "Disconnecting" if state == "deactivating"
                             else "Connecting" if starting or self.busy else "Disconnected")
-        self.label.set_text("Disconnect" if connected else "Cancel" if starting else
+        if phase and self.live:
+            self.state.set_text(phase)
+        self.label.set_text("Cancel" if starting else "Disconnect" if self.live else
                             "Stopping" if state == "deactivating" else "Starting" if self.busy else "Connect")
         style = self.power.get_style_context()
-        for key, on in (("live", connected), ("pending", starting)):
+        problem = phase in ("Paused", "Degraded", "Action required")
+        for key, on in (("live", connected), ("pending", starting), ("attention", problem)):
             (style.add_class if on else style.remove_class)(key)
         self.hint.set_text(("TUN · System-wide routing" if connected else "TUN changes routes for this computer.")
                            if mode == "tun" else client.proxy_info(self.running).replace("   ·   ", "\n") if connected
                            else "Local proxy · Configure each app to use the proxy.")
+        if self.live and self.running.get("cause"):
+            self.hint.set_text(self.running["cause"])
+        self.exit_label.set_text(("Exit IP  " + self.running.get("exit_ip", "—") + "\n" +
+            (f"TUN  ·  {self.running.get('locks', 0)} locked" if mode == "tun" else
+            client.proxy_info(self.running).replace("   ·   ", "\n"))) if connected else "")
+        self.pause.set_visible(connected)
+        self.retry.set_visible(problem and state == "active")
+        self.diagnose.set_visible(problem)
+        self.apply.set_visible(bool(self.running.get("pending")))
+        self.actions.set_sensitive(not self.busy)
 
     def toggle(self, *_):
+        if self.label.get_text() == "Cancel":
+            self.task(lambda: ops.control("pause"))
+            return
         mode, name, proto = self.modes.get_active_id(), self.profiles.get_active_id(), self.protocols.get_active_id()
         stopping = self.live is not None
+        if not stopping:
+            try:
+                policy.check_mode(client.settings(), mode, files=True)
+            except Problem as e:
+                self.note.set_text(str(e))
+                return
         self.operation += 1
         request = self.operation
         self.busy = True

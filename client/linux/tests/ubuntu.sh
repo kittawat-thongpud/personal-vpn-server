@@ -168,7 +168,12 @@ personal-vpn pause
 sleep 1
 personal-vpn status --json | grep '"phase": "Paused"'
 personal-vpn retry
-for t in {1..30}; do personal-vpn status --json | grep -q '"phase": "Connected"' && break; sleep .2; done
+for t in {1..30}; do
+    phase=$(personal-vpn status --json | /usr/bin/python3 -c 'import json,sys;print(json.load(sys.stdin).get("phase"))')
+    if [[ $phase = Connected ]]; then break; fi
+    sleep .2
+done
+test "$phase" = Connected
 curl -q --proxy http://127.0.0.1:17990 --noproxy "" -fsS --max-time 8 --cacert "$proof/ca.crt" -D - https://198.18.0.1:18445/sample | grep -i '^X-Pvn-Path: tunnel'
 personal-vpn logs --export "$proof/events.json"
 grep -q Paused "$proof/events.json"
