@@ -239,8 +239,11 @@ def trial(b, participants, rtt, jitter, loss, rate, duration, queue_limit=10000,
         b.verify()
         sizes = [x[0] for x in received]
         denom = len(auth)*sum(v*v for v in sizes)
-        queues = re.findall(r'netem (\d+):.*?Sent \d+ bytes (\d+) pkt \(dropped (\d+)',run('tc','-s','qdisc','show','dev','lo'),re.S)
-        expected_queues=2 if shaper is shape else 2*len(participants)
+        if hasattr(shaper,'counters'):
+            queues,expected_queues=shaper.counters()
+        else:
+            queues = re.findall(r'netem (\d+):.*?Sent \d+ bytes (\d+) pkt \(dropped (\d+)',run('tc','-s','qdisc','show','dev','lo'),re.S)
+            expected_queues=2 if shaper is shape else 2*len(participants)
         check(len(queues)==expected_queues, 'missing netem counters')
         if shaper is not shape:
             check(all(int(sent)>0 for _,sent,_ in queues),'inactive account link')
