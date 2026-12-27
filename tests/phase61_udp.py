@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 
+from integration import Processes
 from phase1_lab import HOST, PROJECT, check, isolate, lab, metadata, parallel, save
 from phase4_lab import BASE, lab as calibrated_lab, sandbox
 from phase4_udp import make_flow, seed
@@ -100,7 +101,19 @@ def fill(sender, dest, inode):
     raise RuntimeError('local receive queue did not overflow')
 
 
-def qualify(b, flows, stack, observer, initial, profile):
+@contextlib.contextmanager
+def frozen(processes):
+    # Only Popen handles created by this fixture. Resume in reverse order
+    # (server before clients) even when a counter assertion fails.
+    with contextlib.ExitStack() as cleanup:
+        for process in processes:
+            process.send_signal(signal.SIGSTOP)
+            cleanup.callback(process.send_signal, signal.SIGCONT)
+            check(os.WIFSTOPPED(os.waitpid(process.pid, os.WUNTRACED)[1]), 'fixture did not pause')
+        yield
+
+
+def qualify(b, clients, flows, stack, observer, initial, profile):
     proc, port = b.servers[1], b.transport[1]
     # Same port on a different address, a wildcard high port, an established
     # UDP socket and unrelated IPv6 traffic must never be assigned to Hysteria.
@@ -129,6 +142,7 @@ def qualify(b, flows, stack, observer, initial, profile):
     by_port = {p:ino for ino, (_,p,_) in kernel().items() if expected[ino] == 'forward'}
     listener = next(ino for ino in expected if expected[ino] == 'listener')
     windows = {}
+
     def window(scenario, groups):
         before = observed(observer, expected)
         first, start = kernel(), obs.receive_errors()
@@ -155,7 +169,8 @@ def qualify(b, flows, stack, observer, initial, profile):
             truth[role] = sum(last[i][2]-first[i][2] for i in inodes)
             check((truth[role] > 0) == (role in groups), 'wrong queue overflowed in '+scenario)
             check(metrics[role]['matched'] == len(inodes), 'identity mismatch in '+scenario)
-            check(metrics[role]['drops'] == truth[role], 'counter mismatch in '+scenario)
+            check(metrics[role]['drops'] == truth[role],
+                  f"{scenario} {role} ss={metrics[role]['drops']} proc={truth[role]}")
         # Only assert equality in these controlled queue overflows.
         values = metrics['rcvbuf_errors']
         check(metrics['rcvbuf_comparison'] == 'equal' and None not in values.values()
@@ -166,18 +181,16 @@ def qualify(b, flows, stack, observer, initial, profile):
         print(scenario, truth, 'matched')
 
     window('active', ())
-    # Stop only the throwaway server, never the observer or any live service.
-    # Leave the listener until last so its queue stays quiet in the controls.
-    proc.send_signal(signal.SIGSTOP)
-    try:
-        check(os.WIFSTOPPED(os.waitpid(proc.pid, os.WUNTRACED)[1]), 'fixture did not pause')
+    # Quiesce authenticated clients after the live echo. Otherwise a delayed
+    # QUIC ACK may land between the ss and proc reads of a full listener.
+    peers = [client for client, _ in clients.items]
+    check(len(peers) == len(flows), 'unexpected client pool')
+    with frozen([*peers, proc]):
         window('quiet', ())
         window('unrelated', ('other',))
         window('forward', ('forward',))
         window('listener', ('listener',))
         window('mixed', ('listener','forward','other'))
-    finally:
-        proc.send_signal(signal.SIGCONT)
     b.verify()
     return dict(cli=quiet, opening=opening, windows=windows)
 
@@ -201,9 +214,12 @@ def main(n, profile):
     with environment(n, profile) as b, contextlib.ExitStack() as stack:
         observer = obs.HysteriaObserver(b.servers[1].pid, b.transport[1], True)
         initial = observer.snapshot()
-        ports = [b.launch(b.config(1, i)) for i in range(n)]
+        # The calibrated lab instruments b.procs.start for servers and
+        # b.launch for clients. Keep their capability drops independent.
+        clients = stack.enter_context(contextlib.closing(Processes(b.work)))
+        ports = [b.launch(b.config(1, i), clients) for i in range(n)]
         flows = parallel([make_flow(stack, p, 10000+i) for i,p in enumerate(ports)], seed)
-        result = qualify(b, flows, stack, observer, initial, profile)
+        result = qualify(b, clients, flows, stack, observer, initial, profile)
     save(f'udp-{profile}-{n}', dict(sha=metadata()['sha'], users=n, profile=profile, **result))
 
 
