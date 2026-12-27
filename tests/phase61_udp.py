@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from phase1_lab import HOST, PROJECT, check, isolate, lab, metadata, parallel, save
+from phase4_lab import BASE, lab as calibrated_lab, sandbox
 from phase4_udp import make_flow, seed
 
 sys.path.insert(0, str(PROJECT))
@@ -99,7 +100,7 @@ def fill(sender, dest, inode):
     raise RuntimeError('local receive queue did not overflow')
 
 
-def qualify(b, flows, stack):
+def qualify(b, flows, stack, observer, initial, profile):
     proc, port = b.servers[1], b.transport[1]
     # Same port on a different address, a wildcard high port, an established
     # UDP socket and unrelated IPv6 traffic must never be assigned to Hysteria.
@@ -113,24 +114,28 @@ def qualify(b, flows, stack):
     expected = expected_roles(port, flows)
     for sock in (collision, foreign, ipv6, connected):
         check(expected[str(os.fstat(sock.fileno()).st_ino)] == 'other', 'negative control mapping')
-    observer = obs.HysteriaObserver(proc.pid, port, True)
-    observed(observer, expected)
+    ready = observed(observer, expected)
+    opening = obs.udp_delta(initial, ready)
+    check(opening['listener']['matched'] == 1 and opening['forward']['open'] == len(flows)
+          and opening['forward']['matched'] == 0 and opening['opened'] >= len(flows)
+          and opening['forward']['drops'] == 0, 'first sample charged to new flows')
     conservative = obs.HysteriaObserver(proc.pid, port, False).snapshot()
     check(not any(role == 'forward' for role, _, _ in conservative[0].values()), 'unconfirmed scope')
     quiet = cli(proc.pid, port, len(flows))
+    if profile == 'phase4':
+        for role, size in [('listener', BASE*2), ('forward', BASE)]:
+            group = quiet['udp'][role]
+            check(group['rb_min'] == group['rb_max'] == size, 'effective receive buffer mismatch')
     by_port = {p:ino for ino, (_,p,_) in kernel().items() if expected[ino] == 'forward'}
     listener = next(ino for ino in expected if expected[ino] == 'listener')
     windows = {}
-    # Stop only the throwaway server, never the observer or any live service.
-    # Leave the listener until last so its queue stays quiet in the controls.
-    proc.send_signal(signal.SIGSTOP)
-    try:
-        check(os.WIFSTOPPED(os.waitpid(proc.pid, os.WUNTRACED)[1]), 'fixture did not pause')
-        for scenario, groups in [('quiet', ()), ('unrelated', ('other',)),
-                                 ('forward', ('forward',)), ('listener', ('listener',)),
-                                 ('mixed', ('listener','forward','other'))]:
-            before = observed(observer, expected)
-            first, start = kernel(), obs.receive_errors()
+    def window(scenario, groups):
+        before = observed(observer, expected)
+        first, start = kernel(), obs.receive_errors()
+        if scenario == 'active':
+            echoed = parallel([f[:4] for f in flows], seed)
+            check([f[-1] for f in echoed] == [f[-1] for f in flows], 'echo session changed')
+        else:
             if 'other' in groups:
                 for sock, tx in [(collision,sender), (ipv6,sender6)]:
                     fill(tx, sock.getsockname(), str(os.fstat(sock.fileno()).st_ino))
@@ -139,46 +144,68 @@ def qualify(b, flows, stack):
                     fill(target, endpoint, by_port[endpoint[1]])
             if 'listener' in groups:
                 fill(sender, ('127.0.0.1', port), listener)
-            after = observed(observer, expected)
-            last, end = kernel(), obs.receive_errors()
-            check(first.keys() == last.keys() == expected.keys(), 'unexpected socket churn')
-            metrics = obs.udp_report(before, after, 'stock_direct_profile', start, end)
-            check(not metrics['partial'], 'incomplete observation')
-            truth = {}
-            for role in ('listener','forward','other'):
-                inodes = [i for i in expected if expected[i] == role]
-                truth[role] = sum(last[i][2]-first[i][2] for i in inodes)
-                check((truth[role] > 0) == (role in groups), 'wrong queue overflowed in '+scenario)
-                check(metrics[role]['matched'] == len(inodes), 'identity mismatch in '+scenario)
-                check(metrics[role]['drops'] == truth[role], 'counter mismatch in '+scenario)
-            # Only assert equality in these controlled queue overflows. Do not
-            # assume namespace counters can generally be allocated to sockets.
-            values = metrics['rcvbuf_errors']
-            check(None not in values.values() and sum(values.values()) == sum(truth.values()),
-                  'namespace accounting mismatch in '+scenario)
-            if 'other' in groups:
-                check(values['ipv6'] > 0, 'missing IPv6 negative control')
-            windows[scenario] = dict(kernel_deltas=truth, observer=metrics)
-            print(scenario, truth, 'matched')
+        after = observed(observer, expected)
+        last, end = kernel(), obs.receive_errors()
+        check(first.keys() == last.keys() == expected.keys(), 'unexpected socket churn')
+        metrics = obs.udp_report(before, after, 'stock_direct_profile', start, end)
+        check(not metrics['partial'], 'incomplete observation')
+        truth = {}
+        for role in ('listener','forward','other'):
+            inodes = [i for i in expected if expected[i] == role]
+            truth[role] = sum(last[i][2]-first[i][2] for i in inodes)
+            check((truth[role] > 0) == (role in groups), 'wrong queue overflowed in '+scenario)
+            check(metrics[role]['matched'] == len(inodes), 'identity mismatch in '+scenario)
+            check(metrics[role]['drops'] == truth[role], 'counter mismatch in '+scenario)
+        # Only assert equality in these controlled queue overflows.
+        values = metrics['rcvbuf_errors']
+        check(metrics['rcvbuf_comparison'] == 'equal' and None not in values.values()
+              and sum(values.values()) == sum(truth.values()), 'namespace accounting mismatch in '+scenario)
+        if 'other' in groups:
+            check(values['ipv6'] > 0, 'missing IPv6 negative control')
+        windows[scenario] = dict(kernel_deltas=truth, observer=metrics)
+        print(scenario, truth, 'matched')
+
+    window('active', ())
+    # Stop only the throwaway server, never the observer or any live service.
+    # Leave the listener until last so its queue stays quiet in the controls.
+    proc.send_signal(signal.SIGSTOP)
+    try:
+        check(os.WIFSTOPPED(os.waitpid(proc.pid, os.WUNTRACED)[1]), 'fixture did not pause')
+        window('quiet', ())
+        window('unrelated', ('other',))
+        window('forward', ('forward',))
+        window('listener', ('listener',))
+        window('mixed', ('listener','forward','other'))
     finally:
         proc.send_signal(signal.SIGCONT)
     b.verify()
-    return dict(cli=quiet, windows=windows)
+    return dict(cli=quiet, opening=opening, windows=windows)
 
 
-def main(n):
-    check(n in (1,5,20) and sys.platform == 'linux' and os.geteuid() == 0 and
+@contextlib.contextmanager
+def environment(n, profile):
+    if profile == 'phase4':
+        with sandbox() as (cpu, _), calibrated_lab(cpu, n) as b:
+            yield b
+    else:
+        os.unshare(os.CLONE_NEWNET)
+        check(os.stat('/proc/self/ns/net').st_ino != os.stat('/proc/1/ns/net').st_ino, 'isolation')
+        with lab(isolate(), n) as b:
+            yield b
+
+
+def main(n, profile):
+    check(n in (1,5,20) and profile in ('hosted', 'phase4') and sys.platform == 'linux' and os.geteuid() == 0 and
           os.environ.get('GITHUB_ACTIONS') == 'true' and
           os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'hosted CI only')
-    os.unshare(os.CLONE_NEWNET)
-    check(os.stat('/proc/self/ns/net').st_ino != os.stat('/proc/1/ns/net').st_ino, 'isolation')
-    cpu = isolate()
-    with lab(cpu, n) as b, contextlib.ExitStack() as stack:
+    with environment(n, profile) as b, contextlib.ExitStack() as stack:
+        observer = obs.HysteriaObserver(b.servers[1].pid, b.transport[1], True)
+        initial = observer.snapshot()
         ports = [b.launch(b.config(1, i)) for i in range(n)]
         flows = parallel([make_flow(stack, p, 10000+i) for i,p in enumerate(ports)], seed)
-        result = qualify(b, flows, stack)
-    save('udp-'+str(n), dict(sha=metadata()['sha'], users=n, **result))
+        result = qualify(b, flows, stack, observer, initial, profile)
+    save(f'udp-{profile}-{n}', dict(sha=metadata()['sha'], users=n, profile=profile, **result))
 
 
 if __name__ == '__main__':
-    main(int(sys.argv[1]))
+    main(int(sys.argv[1]), sys.argv[2])

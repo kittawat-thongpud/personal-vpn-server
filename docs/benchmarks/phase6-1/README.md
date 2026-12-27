@@ -2,7 +2,7 @@
 
 [Phase 5 decision](../phase5-103/README.md) · [Reader](../../../server/observe.py) · [CI workflow](../../../.github/workflows/phase6-1-observer.yml)
 
-This phase qualifies a standalone reader in GitHub Actions. It collects no production samples and changes no services or kernel parameters. A field observation requires a separate decision.
+This phase qualifies a standalone reader in GitHub Actions. It collects no production samples and changes no deployed services or settings. A field observation requires a separate decision.
 
 ## How to interpret one interval
 
@@ -19,7 +19,7 @@ The server executable must match the Linux amd64 or arm64 distribution digest in
 - `listener` measures the QUIC receive socket. `forward` measures service-owned, unconnected wildcard UDP sockets in the namespace ephemeral range, excluding the listener. Connected sockets such as DNS queries, address-bound sockets and other processes go to `other`. No client addresses or fixture ports are supplied to the classifier.
 - Ownership requires a stable file descriptor and inode bracketing the socket dump. Each interval pairs the inode and kernel socket cookie across samples. Missing or ambiguous listeners, a changed service, a replacement listener and scope failures stop the command with a nonzero status. Discard incomplete runs.
 - Each role reports current socket count, matched lifetimes, drop increments and effective receive-buffer range in bytes. `partial` marks observed churn, untracked rows, role changes or resets. Read `matched` alongside `drops`. A flow that opens and closes between samples can go unseen even in a quiet interval. The first sample is a baseline.
-- `rcvbuf_errors` shows IPv4 and IPv6 receive-buffer error deltas across the namespace. Missing or decreasing counters yield null. Any discrepancy with the socket totals remains unexplained. Socket drops measure kernel events, not unique failed application requests.
+- `rcvbuf_errors` shows IPv4 and IPv6 receive-buffer error deltas across the namespace. Missing or decreasing counters yield null. `rcvbuf_comparison` reports equal, different or unavailable. Read times and counter meanings can differ. Never assign a discrepancy to either socket role. A kernel event count cannot establish the number of unique failed application requests.
 - Default cadence is twelve intervals of five seconds. Reports contain aggregate counters and fixed labels only. Do not export raw socket dumps, environment, configuration, credentials or process metadata.
 
 ## Acceptance
@@ -28,4 +28,6 @@ The [offline suite](../../../tests/test_phase61_observe.py) covers owner and nam
 
 The [loopback fixture](../../../tests/phase61_udp.py) starts pinned stock binaries with 1, 5 and 20 distinct disposable users in separate hosted jobs. Each flow completes a bidirectional authenticated UDP echo. Only the test harness knows the source ports seen by the destinations. It checks every classified inode against the kernel UDP tables and exercises the standalone reader over stdin.
 
-Each job requires five independent interval comparisons. Quiet, unrelated traffic, forwarding-only, listener-only and mixed cases must have the expected positive and zero groups. Every role must match the independent kernel delta exactly. The isolated fixture includes a same-port collision, a foreign wildcard socket, connected UDP and IPv6. Only the fixture temporarily pauses its own throwaway process to force deterministic queue overflows. The observer never sends packets, changes service state or adjusts buffers.
+Each user count runs with two buffer profiles. The hosted control uses the runner defaults. The calibrated jobs reuse the [Phase 4 sandbox](../../../tests/phase4_lab.py) in disposable VMs and verify effective receive sizes of 425,984 bytes on the listener and 212,992 bytes per forwarding socket. The sandbox restores the VM socket settings on exit. These checks reproduce the buffer controls only. They do not model the live WAN or estimate loss rates.
+
+Each job checks new flows against a pre-client baseline, then requires six interval comparisons. Authenticated traffic, quiet, unrelated traffic, forwarding-only, listener-only and mixed cases must have the expected positive and zero groups. Every role must match the independent kernel delta exactly. The isolated fixture includes a same-port collision, a foreign wildcard socket, connected UDP and IPv6. Only the fixture temporarily pauses its own throwaway process to force deterministic queue overflows. The observer never sends packets, changes service state or adjusts buffers.

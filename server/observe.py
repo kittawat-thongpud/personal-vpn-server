@@ -226,10 +226,17 @@ def udp_report(before, after, mode, previous_errors, errors):
     if mode != 'stock_direct_profile':
         metrics['forward'] = None
     metrics['partial'] = any(metrics[k] for k in ('opened', 'closed', 'untracked', 'resets'))
-    metrics['rcvbuf_errors'] = {
-        k: value - old if old is not None and value is not None and value >= old else None
-        for k, value in errors.items() for old in [previous_errors[k]]
-    }
+    deltas = {}
+    for family, value in errors.items():
+        old = previous_errors[family]
+        deltas[family] = value - old if old is not None and value is not None and value >= old else None
+    metrics['rcvbuf_errors'] = deltas
+    # Separate reads and different kernel counters. Never assign a gap to
+    # a particular role or silently equate a missing family with zero.
+    metrics['rcvbuf_comparison'] = 'unavailable'
+    if None not in deltas.values():
+        observed = sum(metrics[k]['drops'] for k in ('listener', 'forward', 'other') if metrics[k])
+        metrics['rcvbuf_comparison'] = 'equal' if sum(deltas.values()) == observed else 'different'
     return metrics
 
 

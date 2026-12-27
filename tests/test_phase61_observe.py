@@ -59,9 +59,17 @@ class Roles(unittest.TestCase):
         stats = obs.udp_report(a, b, 'stock_direct_profile', {'ipv4':4,'ipv6':10}, {'ipv4':9,'ipv6':1})
         self.assertTrue(stats['partial'])
         self.assertEqual(stats['rcvbuf_errors'], {'ipv4':5,'ipv6':None})
+        self.assertEqual(stats['rcvbuf_comparison'], 'unavailable')
         self.assertEqual([stats[k] for k in ['opened','closed','resets','untracked']], [1,1,2,1])
         self.assertEqual([stats[k]['drops'] for k in ('listener','forward','other')], [7,0,0])
         self.assertEqual(stats['forward']['matched'], 0)
+
+    def test_namespace_gap_cannot_be_assigned_by_subtraction(self):
+        sample = ({('1','a'): ('listener',1,3), ('2','b'): ('forward',2,9)}, 0)
+        stats = obs.udp_report(sample, sample, 'stock_direct_profile',
+                               {'ipv4':0,'ipv6':0}, {'ipv4':4,'ipv6':1})
+        self.assertEqual(stats['rcvbuf_comparison'], 'different')
+        self.assertEqual([stats[k]['drops'] for k in ('listener','forward','other')], [0,0,0])
 
     def test_namespace_counters_missing_and_real_zero(self):
         with patch.object(Path, 'read_text', side_effect=[

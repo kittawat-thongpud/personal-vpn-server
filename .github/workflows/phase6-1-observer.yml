@@ -30,6 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         users: [1, 5, 20]
+        profile: [hosted, phase4]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -50,14 +51,24 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y ethtool
           fi
+      - name: Prepare Phase 4 sandbox modules in the disposable VM
+        if: matrix.profile == 'phase4'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if ! sudo modprobe tcp_bbr || ! sudo modprobe sch_fq_codel; then
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          fi
+          sudo modprobe tcp_bbr
+          sudo modprobe sch_fq_codel
       - name: Compare socket roles and drops with local kernel counters
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
-            "$RUNNER_TEMP/bench/bin/python" -Bu tests/phase61_udp.py "${{ matrix.users }}"
+            "$RUNNER_TEMP/bench/bin/python" -Bu tests/phase61_udp.py "${{ matrix.users }}" "${{ matrix.profile }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: udp-${{ matrix.users }}
-          path: measurements/udp-${{ matrix.users }}.json
+          name: udp-${{ matrix.profile }}-${{ matrix.users }}
+          path: measurements/udp-${{ matrix.profile }}-${{ matrix.users }}.json
           if-no-files-found: error
           retention-days: 30
