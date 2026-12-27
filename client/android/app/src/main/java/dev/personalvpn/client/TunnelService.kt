@@ -89,7 +89,12 @@ class TunnelService : VpnService() {
         val content = EngineConfig.compile(config,endpoint,Repository.instrumentedCertificate!=null,
             link?.links?.dns.orEmpty(),link?.links?.localPrefixes.orEmpty())
         if (!config.hasBypass()) return content
-        val binding=loginBinding ?: LoginBinding({ loginNetwork()?.network }) { used ->
+        val binding=loginBinding ?: LoginBinding({ loginNetwork()?.network }, { reason ->
+            if(ownsSession && desired) {
+                Repository.routes.update { it.copy(lastBinding="—") }
+                Repository.log("WARN","routing.login_bind_failed","generation="+networkEpoch.generation+" cause="+reason)
+            }
+        }) { used ->
             val name=physicalNetworks.firstOrNull { it.network==used }?.links?.interfaceName ?: "—"
             if (ownsSession && desired) Repository.routes.update { it.copy(lastBinding=name) }
         }.also { loginBinding=it }
@@ -767,11 +772,18 @@ class TunnelService : VpnService() {
             val newlyReady=if(values!=null && desired && activeConfig?.hasBypass()==true &&
                 before.physical?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)==true) {
                 values.singleOrNull { it.choice.wifi }?.takeIf { new ->
-                    underlaySelector.offerWifi(previous,new.choice,
-                        lastNetworks.any { it.network==new.network && it.links.hasDefaultRoute &&
-                            it.links.addresses.isNotEmpty() && !it.choice.suspended },
-                        new.links.hasDefaultRoute && new.links.addresses.isNotEmpty(),
-                        new.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))
+                    val routed=lastNetworks.any { it.network==new.network && it.links.hasDefaultRoute &&
+                        it.links.addresses.isNotEmpty() && !it.choice.suspended }
+                    val usable=new.links.hasDefaultRoute && new.links.addresses.isNotEmpty()
+                    val portal=new.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+                    // Avoid delaying ordinary handovers on networks where OS
+                    // validation is unavailable. Only the split IP login path
+                    // needs a second link before portal classification.
+                    val splitLogin=activeConfig?.sites?.let { policy ->
+                        policy.mode!=Action.Disabled && policy.rules.any { it.kind=="IP" && it.action==Action.Bypass }
+                    }==true
+                    if(splitLogin) underlaySelector.offerWifi(previous,new.choice,routed,usable,portal)
+                    else preferNewWifi(previous,new.choice,routed,usable,portal)
                 }
             } else null
             val switching=newlyReady!=null && physicalNetworks.all {

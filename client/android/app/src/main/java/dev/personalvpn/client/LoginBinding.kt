@@ -24,11 +24,13 @@ internal fun Config.hasBypass():Boolean = listOf(apps,sites).any { policy ->
  * protect_path hook can rebind the still-unconnected socket to Wi-Fi. No
  * listening IP port, no request payload, no DNS lookup and no UID exemption.
  */
-internal class LoginBinding(private val network: () -> Network?,private val bound:(Network)->Unit) : Closeable {
+internal class LoginBinding(private val network: () -> Network?, private val failed:(String)->Unit,
+                            private val bound:(Network)->Unit) : Closeable {
     private val name = "pvn-" + UUID.randomUUID()
     val path = "@"+name
     private val listener = LocalServerSocket(name)
     @Volatile private var stopped = false
+    private var lastFailure: String? = null
     private val worker = thread(isDaemon=true, name="vpn-login-bind") {
         while (!stopped) {
             val peer = try { listener.accept() } catch (_: IOException) { break }
@@ -46,7 +48,16 @@ internal class LoginBinding(private val network: () -> Network?,private val boun
         try {
             if (stopped || marker != 1 || fds.size != 1) return
             val target = network() ?: return
-            target.bindSocket(fds.single())
+            try {
+                target.bindSocket(fds.single())
+                lastFailure=null
+            } catch(error:Exception) {
+                // Do not ACK or fall through to another radio on bind failure.
+                val reason=error.javaClass.simpleName
+                if(reason!=lastFailure) failed(reason)
+                lastFailure=reason
+                return
+            }
             bound(target)
             peer.outputStream.write(1)
         } finally {
