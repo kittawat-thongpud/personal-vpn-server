@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         checks.Children.Add(retryNow);
         checks.Children.Add(signIn);
         checks.Children.Add(diagnose);
-        Put(center,checks,6);
+        Put(center,new Viewbox { Stretch=Stretch.Uniform, StretchDirection=StretchDirection.DownOnly, Child=checks },6);
         draftNotice = Text("", 11 * homeTextScale, "Caution"); if (compact) draftNotice.Margin = new Thickness(0);
         draftNotice.Name="DirtyBanner";
         draftNotice.TextAlignment = TextAlignment.Center; Put(center, HomeLine(draftNotice, compact ? 19 : 29), 5); Put(body, center, 2);

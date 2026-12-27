@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Threading;
@@ -36,6 +37,32 @@ internal static class RecoveryLive
         await c.ConnectAsync(IPAddress.Parse("198.18.0.12"),18600,limit.Token);
         await c.GetStream().WriteAsync(new byte[]{2},limit.Token);
         await c.GetStream().ReadExactlyAsync(new byte[4096],limit.Token);
+    }
+
+    // Only explicit Site Bypass rules can deliver these two Wintun IPs to
+    // the local mock. Exercise a redirect and a subsequent session refresh.
+    private static async Task Login()
+    {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+        using var http=new HttpClient(new HttpClientHandler { UseProxy=false });
+        using var site=new TcpListener(IPAddress.Loopback,18603);
+        site.Start();
+        var request=http.GetStringAsync("http://198.18.0.13:18603/login",limit.Token);
+        foreach(bool redirect in new[]{true,false})
+        {
+            using var incoming=await site.AcceptTcpClientAsync(limit.Token);
+            var stream=incoming.GetStream();
+            using var reader=new StreamReader(stream);
+            var path=redirect ? "/login" : "/refresh";
+            if(await reader.ReadLineAsync(limit.Token)!="GET "+path+" HTTP/1.1")
+                throw new InvalidDataException("Portal request "+path);
+            while(await reader.ReadLineAsync(limit.Token) is { Length: > 0 }) { }
+            var response=redirect
+                ? "302 Found\r\nLocation: http://198.18.0.14:18603/refresh\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                : "200 OK\r\nContent-Length: 2\r\n\r\nOK";
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 "+response),limit.Token);
+        }
+        if(await request!="OK") throw new InvalidDataException("Portal login refresh failed");
     }
 
     internal static void Run()
@@ -177,6 +204,10 @@ internal static class RecoveryLive
             await Command("disconnect");
             await Until("Disconnected");
             await ui.EndLabSession();
+            settings.Apps.Entries.RemoveAll(e=>e.Action=="Bypass");
+            settings.Sites=new TunnelPolicy { Mode="Tunnel", Entries=[
+                new() { Kind="IP", Value="198.18.0.13, 198.18.0.14", Action="Bypass" }
+            ] };
             foreach(var (op,waiting) in new[]{("lab-portal","CaptivePortal"),("lab-wan","WaitingForInternet")})
             {
                 id=Guid.NewGuid();
@@ -186,18 +217,19 @@ internal static class RecoveryLive
                 await Until("Verifying");
                 await Command(op);
                 var initial=await Until(waiting);
-                await Payload();
+                await Login();
                 await Task.Delay(PeregrineSpec.PASSIVE_VETO_WINDOW_MS+2000);
                 var held=await Command("status");
                 if(held.State!=waiting || held.Locks!=1 || held.Retries!=0 || checks!=before+1)
                     throw new InvalidOperationException("F3b failed protected recheck "+held);
                 // The login server now grants access. No lab-up or adapter event.
                 Volatile.Write(ref response,1);
-                await Payload();
+                await Login();
                 var restored=await Until("Connected",25);
                 if(restored.Generation!=initial.Generation || restored.Locks!=1 || checks!=before+2 ||
                    tls.Pending() || portal.Pending()) throw new InvalidOperationException("F3b stale "+waiting);
-                Console.WriteLine("F3b "+waiting+" recovered without NLM change, direct retained, no physical diagnosis");
+                await Login();
+                Console.WriteLine("F3b "+waiting+" recovered without NLM change, HTTP Site Bypass 302/200 retained, no physical diagnosis");
                 await Command("disconnect");
                 await Until("Disconnected");
             }

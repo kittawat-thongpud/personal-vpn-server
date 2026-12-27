@@ -473,7 +473,7 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
                     } else if(state.key=="CaptivePortal") item {
                         OutlinedButton(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Sign in to Wi-Fi") }
                     }
-                    if(state.key=="CaptivePortal" || (state.key!="Paused" && state.canRetry)) item {
+                    if(state.key!="Paused" && state.canRetry) item {
                         OutlinedButton(onClick={TunnelService.command(context,TunnelService.RECONNECT)}) { Text("Retry now") }
                     }
                     item { Diagnose() }

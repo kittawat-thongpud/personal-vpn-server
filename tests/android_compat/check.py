@@ -21,7 +21,7 @@ cases = {
                 for label in ("off","normal","site","lockedsite","guard","block","unmatched","app","released")],
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
-    "renewal": [signal+"-"+case for signal in ("Portal","Offline") for case in ("login","guard","event")] + ["retry-login"],
+    "renewal": ["pair-cell","pair-both"] + [signal+"-"+case for signal in ("portal","offline") for case in ("login","guard","event")] + ["retry-login"],
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -78,13 +78,18 @@ for proto in ("hy","re"):
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
         record.update(captured=item["captured"],uid=item["uid"],packages=item["members"],process=item["process"])
         if suite=="renewal":
-            require(item["captured"] and net["wlan"]!="null" and net["mobile"]=="null","capture or Wi-Fi lost")
-            if not case.startswith("retry-"):
-                require(item["status"]==("CaptivePortal" if case.startswith("Portal") else "WaitingForInternet"),"wrong wait state")
+            require(item["captured"] and (net["wlan"]=="null")==(case=="pair-cell") and
+                    (net["mobile"]!="null")==case.startswith("pair-"),"capture or radio count")
+            if case=="pair-both":
+                require(net["portal"] and item["bound"]=="wlan0","missing Wi-Fi portal binding")
+            if case.startswith(("portal-","offline-")):
+                require(item["status"]==("CaptivePortal" if case.startswith("portal") else "WaitingForInternet"),"wrong wait state")
             for kind in ("private","public"):
                 actual=sides("login",key+"-"+kind)
                 record[kind]=item[kind+"Ip"]
-                if case.endswith("-guard"):
+                if case=="pair-cell":
+                    require(not actual and "200" not in record[kind],"failed mobile negative control")
+                elif case.endswith("-guard"):
                     require("physical" not in actual and "200" not in record[kind],"guard escaped")
                 else:
                     require(actual=={"physical"} and "200" in record[kind],"lost direct "+kind)

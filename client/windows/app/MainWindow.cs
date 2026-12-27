@@ -476,7 +476,7 @@ public sealed partial class MainWindow : Window
         if (status != null) status.ToolTip = backend.Detail;
         bool checkPath = attention || danger || state is "Paused" or "Reconnecting";
         if (retryNow != null)
-            retryNow.Visibility = state == "Reconnecting" && backend.RetryDue.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            retryNow.Visibility = Backend.CanRetryNow(state,backend.RetryDue) ? Visibility.Visible : Visibility.Collapsed;
         if(diagnose!=null)
         {
             diagnose.IsEnabled=backend.Running && !previewOnly;

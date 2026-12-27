@@ -284,6 +284,8 @@ public static class MobileValidation
                                 Bounds(exit).Bottom<=Bounds(caption).Top+1, "Home cause / capture hierarchy lost");
                             if (state is "Disconnected" or "Connected" or "Connecting" or "Verifying")
                                 Assert(!elements.Any(x=>x.IsVisible && x.Name is "RetryNow" or "DiagnoseAction"),"Unwanted recovery action");
+                            if (state is "CaptivePortal" or "WaitingForInternet")
+                                Assert(elements.Any(x=>x.IsVisible && x.Name=="RetryNow"),"Missing post-login VPN check");
                             var serverCard=elements.OfType<Button>().Single(x=>x.Name=="ServerCard");
                             var endpoint=elements.OfType<TextBlock>().Single(x=>x.Name=="ProfileDetail");
                             var title = elements.OfType<TextBlock>().Single(x => x.Name=="ProfileName");

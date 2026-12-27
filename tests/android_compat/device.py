@@ -58,7 +58,7 @@ adb shell appops set''')
 replace('-e class dev.personalvpn.client.BypassTest','-e suite "$SUITE" -e class dev.personalvpn.client.CompatibilityTest')
 replace('timeout 780 ', 'timeout 1000 ')
 replace('source "$lab/boot.sh"', '''source "$lab/boot.sh"
-if [[ "$SUITE" == dual ]]; then
+if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
     # Only this disposable Android emulator. Model a Wi-Fi-only private login
     # while the public control, mock DNS and tunnel work on both networks.
     adb root
@@ -66,10 +66,13 @@ if [[ "$SUITE" == dual ]]; then
     test "$(adb shell id -u)" = 0
     adb shell ip link show wlan0
 fi''')
-replace('adb shell pm grant', '''if [[ "$SUITE" == dual ]]; then
+replace('adb shell pm grant', '''if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
     vpnuid=$(adb shell pm list packages -U dev.personalvpn.client | sed -n 's/^package:dev.personalvpn.client uid://p')
     [[ "$vpnuid" =~ ^[0-9]+$ ]]
     adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 10.203.40.5 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
+    if [[ "$SUITE" == renewal ]]; then
+        adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 198.51.100.6 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
+    fi
 fi
 adb shell pm grant''')
 replace('  timeout 8 "$adb_binary" emu kill', '''  {

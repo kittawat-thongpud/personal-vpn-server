@@ -221,6 +221,8 @@ public sealed class Backend : IAsyncDisposable
     public TrafficMeter Traffic { get; } = new();
     public string State { get; private set; } = "Disconnected";
     public long? RetryDue { get; private set; }
+    internal static bool CanRetryNow(string state,long? due) =>
+        state is "CaptivePortal" or "WaitingForInternet" || (state=="Reconnecting" && due.HasValue);
     private string? proxyStatus;
     public string Caption
     {
@@ -516,7 +518,7 @@ public sealed class Backend : IAsyncDisposable
         await lifecycle.WaitAsync();
         try
         {
-            if (!Running || (State!="Paused" && !(State=="Reconnecting" && RetryDue.HasValue))) return;
+            if (!Running || (State!="Paused" && !CanRetryNow(State,RetryDue))) return;
             var reply=await SessionChannel.Call(new("retry",session),CancellationToken.None);
             if (reply.Session!=session || reply.Reason=="Request rejected")
                 throw new InvalidOperationException("The protected session could not resume.");

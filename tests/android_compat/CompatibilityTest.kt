@@ -313,6 +313,19 @@ class CompatibilityTest {
     }
     private fun renewal() {
         cycle("unvalidated")
+        sh("svc data enable")
+        requireState("mobile ready",50){cell!=null}
+        sh("svc wifi disable")
+        requireState("cell alone",45){wifi==null && cell!=null}
+        apply("numeric",hard)
+        probe("pair-cell")
+        control("set/portal")
+        joinWifi()
+        requireState("portal alongside mobile",50){wifi!=null && portal && cell!=null && current.status=="Connected"}
+        probe("pair-both")
+        disconnect()
+        sh("svc data disable")
+        cycle("unvalidated")
         val n=wifi
         apply("numeric",hard)
         val vpn=cm.activeNetwork
@@ -322,8 +335,8 @@ class CompatibilityTest {
                 val seq=Repository.logs.value.last().sequence
                 signal(indicator,true)
                 requireState("renewal "+state,40){ current.status==state }
-                probe(indicator+"-login")
-                probe(indicator+"-guard",shared)
+                probe(indicator.lowercase()+"-login")
+                probe(indicator.lowercase()+"-guard",shared)
                 requireState("failed recheck",40) {
                     current.status==state && Repository.logs.value.any { it.sequence>seq && it.code=="recovery.wait_recheck" } &&
                         Repository.logs.value.lastOrNull{it.code=="health.target_failed"}?.sequence?.let { last ->
@@ -334,7 +347,7 @@ class CompatibilityTest {
                 signal(indicator,false)
                 requireState("same Wi-Fi recovery",38){ current.status=="Connected" }
                 check(wifi==n && cm.activeNetwork==vpn)
-                write(JSONObject().put("id",proto+"-"+indicator+"-event").put("sameLink",true)
+                write(JSONObject().put("id",proto+"-"+indicator.lowercase()+"-event").put("sameLink",true)
                     .put("resumed",true).put("elapsed",SystemClock.elapsedRealtime()-start))
             }
             signal("Unknown",true)

@@ -95,7 +95,7 @@ public sealed class TrayHost : IDisposable
         if ((s.Status=="Paused" || primary==ConnectionAction.Apply) && s.Running)
             menu.Items.Add(Item("release","Disconnect",!pending));
         else menu.Items.Add(Item("reconnect", "Reconnect", s.Running && !pending));
-        if (s.CanRetry && s.Status=="Reconnecting" && !s.Stopping) menu.Items.Add(Item("retry-now","Retry now"));
+        if (s.CanRetry && !s.Stopping) menu.Items.Add(Item("retry-now","Retry now"));
         var servers = new Forms.ToolStripMenuItem("Server profiles") { Enabled = !pending };
         foreach (var profile in s.Profiles) servers.DropDownItems.Add(Item("profile:" + profile.Id, profile.Name.Replace("&", "&&"), !pending, profile.Selected));
         servers.DropDownItems.Add(new Forms.ToolStripSeparator()); servers.DropDownItems.Add(Item("profiles", "Manage / import profiles…")); menu.Items.Add(servers);
