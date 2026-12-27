@@ -1,0 +1,63 @@
+name: Phase 6.1 UDP socket attribution
+on:
+  push:
+    branches: [codex/phase6-1-udp-observer]
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Observer identity, scope, accounting and privacy
+        run: python3 -B -m unittest discover -s tests -p 'test_phase*_observe.py' -v
+      - name: Reproduce archived Phase 5 measurements
+        run: |
+          base=docs/benchmarks/phase5-103
+          out="$RUNNER_TEMP/replay"
+          python3 -B tests/phase5_report.py "$base" "$out"
+          for table in "$base"/*.csv "$base"/MEASUREMENTS.md; do
+            diff -q "$table" "$out/$(basename "$table")"
+          done
+
+  loopback:
+    needs: regression
+    strategy:
+      fail-fast: false
+      matrix:
+        users: [1, 5, 20]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify pinned stock binaries before network isolation
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m venv "$RUNNER_TEMP/bench"
+          "$RUNNER_TEMP/bench/bin/pip" install -r requirements-dev.txt
+          for attempt in 1 2 3; do
+            PYTHONPATH=tests "$RUNNER_TEMP/bench/bin/python" -c 'import integration; integration.binaries(True)' && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 8
+          done
+          if ! command -v ethtool >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ethtool
+          fi
+      - name: Compare socket roles and drops with local kernel counters
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            "$RUNNER_TEMP/bench/bin/python" -Bu tests/phase61_udp.py "${{ matrix.users }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: udp-${{ matrix.users }}
+          path: measurements/udp-${{ matrix.users }}.json
+          if-no-files-found: error
+          retention-days: 30
