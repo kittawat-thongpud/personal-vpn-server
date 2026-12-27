@@ -101,8 +101,9 @@ class TunnelInstrumentedTest {
         val latest=events.lastOrNull { it.code=="network.changed" }?:return null
         if(!latest.detail.contains("transport=$transport;"))return null
         val generation=Regex("generation=([0-9]+);").find(latest.detail)?.groupValues?.get(1)?:return null
-        // A network callback can precede invalidation of the previous Connected
-        // label. Require health for the latest generation, not that stale label.
+        assertFalse("A new path cannot inherit Connected before verification",
+            latest.detail.contains("state=Connected;"))
+        // Also require proof of authenticated health for this exact generation.
         return generation.takeIf { Repository.state.value.status=="Connected" &&
             events.any { it.code=="health.verified" && it.detail.startsWith("generation=$generation;") } }
     }

@@ -828,6 +828,19 @@ class TunnelService : VpnService() {
                 before.physical?.links?.routes?.toSet()!=selected?.links?.routes?.toSet()
             val changed = previous?.generationKey != choice?.generationKey || dnsChanged || addressing
             val epoch = NetworkEpoch(before.generation + if (changed) 1 else 0, selected)
+            // Connected belongs to a verified generation. Invalidate it under
+            // the same lock as health.verified, before publishing the new
+            // route. Otherwise a caller can start DNS on a path still rebinding
+            // during the worker's 250 ms callback coalescing window.
+            // A validation-only signal or arrival of a secondary link keeps
+            // the current generation and must not interrupt the live VPN.
+            if (changed && desired && ownsSession && !pauseRequested) {
+                mutateState { state ->
+                    if (state.status != "Connected") state
+                    else state.copy(status=if (choice == null || choice.suspended) "Waiting for network" else "Verifying",
+                        busy=true, detail="", exitIp="—", uploadRate=0, downloadRate=0)
+                }
+            }
             networkEpoch = epoch
             if (desired && ownsSession) Repository.routes.update {
                 it.copy(link=selected?.links?.interfaceName ?: "—",privateLink=loginNetwork()?.links?.interfaceName ?: "—")
@@ -853,7 +866,7 @@ class TunnelService : VpnService() {
                     else -> "path"
                 }
                 Repository.log("INFO", "network.changed",
-                    "generation=${epoch.generation}; transport=$transport; change=$change; validated=${choice?.validated == true}; capture=${if (tun == null) "absent" else "retained"}; selection=${selection.reason}.")
+                    "generation=${epoch.generation}; transport=$transport; change=$change; validated=${choice?.validated == true}; capture=${if (tun == null) "absent" else "retained"}; state=${Repository.state.value.status}; selection=${selection.reason}.")
                 cancelPending()
             } else if (previous != null && choice != null && (previous.validated != choice.validated || before.signal(true)!=epoch.signal(true))) {
                 Repository.log("INFO", "network.validation_changed",
