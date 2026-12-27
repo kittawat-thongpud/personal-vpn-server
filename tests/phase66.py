@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from phase1_lab import TICK, check, parallel, probe, save, summary, usage_delta
 from phase1_mixed import wait_until
@@ -187,7 +188,7 @@ def collect_sentinel(flow,token,done):
     return observed
 
 
-def wave(b,set_rx,clients,lock,forward,keep,origin,phase,start,idx,pilot):
+def wave(b,set_rx,clients,lock,forward,keep,origin,phase,start,idx,pilot,window):
     # One persistent user measures the impact of each join and leave on the same connection.
     stages=[]
     def step(name):
@@ -195,7 +196,14 @@ def wave(b,set_rx,clients,lock,forward,keep,origin,phase,start,idx,pilot):
         stages.append((name,TICK()))
     def hold(sec):
         time.sleep(.25 if pilot else sec)
-    allocate_window()
+    # The lab reserves disjoint ranges while only loopback exists. Select the
+    # next reserved range without dismantling the IFB delay path mid-session.
+    ns,low,high=window
+    check(ns==os.stat('/proc/self/ns/net').st_ino!=os.stat('/proc/1/ns/net').st_ino
+          and 15000<=low<high<=65535 and high-low==799,'reserved netns range')
+    ports_path=Path('/proc/sys/net/ipv4/ip_local_port_range')
+    ports_path.write_text(f'{low} {high}\n')
+    check(list(map(int,ports_path.read_text().split()))==[low,high],'active range')
     token=os.urandom(SMALL-HEADER.size)
     done=threading.Event()
     with ThreadPoolExecutor(max_workers=2) as pool, contextlib.ExitStack() as life:
@@ -247,7 +255,7 @@ def wave(b,set_rx,clients,lock,forward,keep,origin,phase,start,idx,pilot):
     return dict(wave=idx+1,rb=rb,stages=summaries,join_ms=[r[2] for r in groups],pulse=pulse)
 
 
-def churn(b,set_rx,doc,forward,pilot):
+def churn(b,set_rx,doc,forward,pilot,windows):
     phase,clients,samples=[-1],[],[]
     baseline=numbers(b.group/'memory.events')
     lock=threading.Lock()
@@ -259,8 +267,8 @@ def churn(b,set_rx,doc,forward,pilot):
             with contextlib.ExitStack() as stack:
                 _,flows=launch_group(stack,b,set_rx,clients,lock,0,1)
                 origin=snapshot(b,flows,clients,forward)
-                for i in range(1 if pilot else WAVES):
-                    rec=wave(b,set_rx,clients,lock,forward,flows[0],origin,phase,start,i,pilot)
+                for i,window in enumerate(windows):
+                    rec=wave(b,set_rx,clients,lock,forward,flows[0],origin,phase,start,i,pilot,window)
                     doc['rows'].append(rec)
                     check(not task.done(),'RAM monitor stopped')
                     print(doc['mode'],doc['arm'],i+1,len(samples),b.usage(),flush=True)
@@ -287,13 +295,17 @@ def main(name):
         for arm in (['f384'] if pilot else ORDERS[rep]):
             with lab(cpu,n) as b:
                 doc=metadata(b,name)
+                is_churn=role=='churn' or (pilot and n==45)
+                if is_churn:
+                    ns=os.stat('/proc/self/ns/net').st_ino
+                    windows=[(ns,*allocate_window()) for _ in range(1 if pilot else WAVES)]
                 allocate_window()
                 listener,forward=activate(b,set_rx,arm)
                 check(listener==BASE and forward==ARMS[arm]*1024,'budgets')
                 doc.update(arm=arm,users=n)
                 with path(b):
-                    if role=='churn' or (pilot and n==45):
-                        churn(b,set_rx,doc,forward,pilot)
+                    if is_churn:
+                        churn(b,set_rx,doc,forward,pilot,windows)
                     else:
                         realtime(b,set_rx,doc,n,rep,forward,pilot)
                 arms.append(doc)

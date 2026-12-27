@@ -60,6 +60,7 @@ jobs:
           sudo GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$RUNNER_TEMP/bench/bin/python" -u tests/phase66.py "pilot-5-0"
       - name: Archive the exact tested Linux executables
         run: |
+          echo 'dd7dcb20db0ba3cffad275aee6d15d3a4f19c755aa274150faca0cda20196c11  .cache/phase5-hy' | sha256sum -c -
           echo '70504c5c276140beba065ba1e0289debe4afce70c7894fc63a05be81e429c189  .cache/phase1-core' | sha256sum -c -
           sha256sum .cache/phase5-hy .cache/phase1-core > digests
           tar -cf "$RUNNER_TEMP/transports.tar" .cache/phase5-hy .cache/phase1-core digests
