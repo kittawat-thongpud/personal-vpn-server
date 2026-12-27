@@ -421,6 +421,7 @@ class TunnelService : VpnService() {
         var attempt = 0
         var checkPortal:Long?=null
         var resumeRequired=core!=null
+        var retainedRetryGeneration:Long?=null
         val recovery=RecoveryDecision(SystemClock::elapsedRealtime,::jitter)
         var previousGeneration = -1L
         var appliedPath: String? = corePath
@@ -442,6 +443,7 @@ class TunnelService : VpnService() {
                 val allowCheck=checkPortal==epoch.generation
                 checkPortal=null
                 if(epoch.signal()==Underlay.Portal && !allowCheck) {
+                    retainedRetryGeneration=null
                     // TUN already owns the packets. A missing core would also
                     // blackhole explicit Bypass, including the sign-in page.
                     if (core!=null && !canRetain(config)) closeCore()
@@ -487,6 +489,7 @@ class TunnelService : VpnService() {
                     coroutineScope {
                         val pending = async(start = CoroutineStart.LAZY) {
                             if (core == null) {
+                                retainedRetryGeneration=null
                                 update(if (attempt == 0) "Connecting" else "Reconnecting", true, true)
                                 if(Repository.instrumentedDiagnostics && Repository.instrumentedConnectHold)awaitCancellation()
                                 Repository.log("INFO","backend.endpoint","generation="+epoch.generation+" endpoint_dns=skipped")
@@ -508,7 +511,10 @@ class TunnelService : VpnService() {
                                 Repository.log("INFO", "core.started", "${config.protocol}; generation=${epoch.generation}; client=${BuildConfig.VERSION_NAME}")
                             }
                             phase = "health"
-                            verifyNetwork(config, epoch, command, attempt, recovery) { attempt = 0 }
+                            verifyNetwork(config, epoch, command, attempt, recovery) {
+                                attempt = 0
+                                retainedRetryGeneration = null
+                            }
                         }
                         synchronized(control) {
                             if (networkEpoch.generation != epoch.generation) pending.cancel(StaleNetwork()) else cycle = pending
@@ -527,6 +533,7 @@ class TunnelService : VpnService() {
                     val decision=if(error is RetryHealth) error.decision else
                         recovery.probe(epoch.generation,networkEpoch.signal(true),ReasonCode.EndpointDial)
                     if(decision.state in setOf(VpnState.Paused,VpnState.CaptivePortal,VpnState.WaitingForNetwork,VpnState.WaitingForInternet)) {
+                        retainedRetryGeneration=null
                         if(awaitPath(epoch,decision.state)) checkPortal=epoch.generation
                         resumeRequired=true
                         if(decision.state==VpnState.Paused && networkEpoch.generation==epoch.generation) {
@@ -542,7 +549,8 @@ class TunnelService : VpnService() {
                     Repository.log("WARN", "backend.retry", "Attempt $attempt; generation=${epoch.generation}; stage=$phase; reason=${Repository.cause(error)}; retry in ${delayMs}ms; no Direct fallback.")
                     update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}", decision.due ?: 0L)
                     // Keep the policy matcher and browser's direct connections
-                    // alive during backoff. Cycle only the protected selector.
+                    // alive during backoff. A selector toggle alone cannot
+                    // replace a transport that failed its in-place retry.
                     if(error is RetryHealth && config.hasBypass() && core?.setPaused(true)==true) {
                         resumeRequired=true
                         Repository.log("INFO","recovery.direct_retained","generation="+epoch.generation)
@@ -565,6 +573,25 @@ class TunnelService : VpnService() {
                     }
                     if (wakeReason != null) Repository.log("INFO", "backend.retry_woken",
                         "generation=${latest.generation}; previous_generation=${epoch.generation}; reason=$wakeReason; elapsed_ms=${SystemClock.elapsedRealtime() - retryStarted}; stage=$phase.")
+                    // Give each transport one in-place retry on this path. If
+                    // that also failed, rebuild only when the next attempt is
+                    // due. Never drop the login path during a portal wait.
+                    currentCoroutineContext().ensureActive()
+                    if (!desired || destroyed || !ownsSession || command != commandGeneration.get()) return
+                    val samePath = wakeReason == null &&
+                        latest.signal(true) in setOf(Underlay.Validated, Underlay.Unknown)
+                    if (!resumeRequired || !samePath) {
+                        retainedRetryGeneration=null
+                    } else if (retainedRetryGeneration == latest.generation) {
+                        Repository.log("WARN", "recovery.transport_restart",
+                            "generation=${latest.generation} attempt=$attempt capture=retained")
+                        retainedRetryGeneration=null
+                        resumeRequired=false
+                        closeCore()
+                        appliedPath=null
+                    } else {
+                        retainedRetryGeneration=latest.generation
+                    }
                 }
             }
         } finally { withContext(NonCancellable) { finishWorker(command) } }

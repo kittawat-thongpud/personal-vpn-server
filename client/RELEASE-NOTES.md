@@ -4,6 +4,7 @@ This release candidate is for testing Wi-Fi sign-in and session renewal on Windo
 
 - After Wi-Fi sign-in, the client retries the VPN connection even if the system still reports that the network needs a login.
 - Android keeps matching Bypass rules available during retries and can reach a sign-in IP over Wi-Fi while mobile data is active.
+- If a connection still fails after an in-place retry, Android restarts the VPN transport while keeping the system VPN interface active.
 - Tunnel Only and Block rules stay enforced. Keep your existing Site Bypass entries for the sign-in page.
 
 Install over 1.0.4 using the signed Android APK or the Windows x64 or x86 installer. Android requires a newer build to update again without uninstalling.

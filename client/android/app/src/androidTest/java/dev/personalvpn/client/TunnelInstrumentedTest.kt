@@ -694,6 +694,7 @@ class TunnelInstrumentedTest {
                 println("Recovery verified: $protocol primary-target outage retained the core")
                 Repository.instrumentedHealthFailure = 0
                 if (protocol == "Hysteria 2") {
+                    val outageStart = Repository.logs.value.last().sequence
                     Repository.instrumentedHealthFailure = 2
                     waitFor("Repeated failure enters degraded before restarting", 40) { Repository.state.value.status == "Degraded" }
                     println("Recovery sequence "+Repository.logs.value.takeLast(36).filter {
@@ -703,6 +704,13 @@ class TunnelInstrumentedTest {
                     waitFor("Consecutive failure restarts transport", 30) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
                     Repository.instrumentedHealthFailure = 0
                     waitFor("Automatic recovery without a user command") { Repository.state.value.status == "Connected" }
+                    val outage = Repository.logs.value.filter { it.sequence > outageStart }.map { it.code }
+                    val retained = outage.indexOf("recovery.direct_retained")
+                    val restart = outage.indexOf("recovery.transport_restart")
+                    val closed = outage.indexOf("core.stopped")
+                    assertTrue("Retry in place first, then replace a persistently failing transport",
+                        retained >= 0 && restart > retained && closed > restart && outage.indexOf("core.started") > closed)
+                    assertFalse("Transport recovery must retain TUN", "capture.released" in outage)
                     assertEquals(firstName, captureName())
                     println("Recovery verified: consecutive health failures recovered without a user command")
                 }
