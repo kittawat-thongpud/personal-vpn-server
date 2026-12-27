@@ -9,8 +9,8 @@ import sys
 version, suite, root = sys.argv[1:]
 root = Path(root)
 legacy = version == "0.9.8"
-candidate = version in ("phase3","1.0.4")
-assert version in ("0.9.8","1.0.3","phase3","1.0.4")
+candidate = version in ("phase3","1.0.4","1.0.5-rc.1")
+assert version in ("0.9.8","1.0.3","phase3","1.0.4","1.0.5-rc.1")
 cases = {
     "regional": ["v6-off","default-parent","default-mini","siteonly","siteonlyguarded","fallback",
                  "fallbackguarded","site-start","site-ordinary","site-guard","site-restored","v6-policy",
