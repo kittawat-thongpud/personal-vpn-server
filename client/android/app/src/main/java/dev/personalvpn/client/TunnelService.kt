@@ -558,11 +558,19 @@ class TunnelService : VpnService() {
                             requireCapture(epoch,command)
                             true
                         } catch (_:IOException) { false }
-                    if(freshStream) {
-                        Repository.log("INFO","recovery.fresh_stream","generation="+epoch.generation+" retained verified core and capture")
-                    } else if(error is RetryHealth && config.hasBypass() && core?.running()==true && core?.setPaused(true)==true) {
-                        resumeRequired=true
-                        Repository.log("INFO","recovery.direct_retained","generation="+epoch.generation)
+                    val preserveBypass = error is RetryHealth && config.hasBypass() && core?.running()==true
+                    // A fresh stream retains the live policy too. Notify at the first
+                    // backoff, before a second failure can schedule a replacement.
+                    if (freshStream || (preserveBypass && core?.setPaused(true)==true)) {
+                        resumeRequired = !freshStream
+                        if (freshStream) {
+                            Repository.log("INFO","recovery.fresh_stream","generation="+epoch.generation+" retained verified core and capture")
+                        }
+                        if (preserveBypass) {
+                            val mode = if (freshStream) "live" else "paused"
+                            Repository.log("INFO","recovery.direct_retained",
+                                "generation=${epoch.generation} attempt=$attempt policy=$mode")
+                        }
                     } else {
                         recovery.discardTransport()
                         closeCore(); appliedPath = null

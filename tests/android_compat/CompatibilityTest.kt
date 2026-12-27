@@ -350,14 +350,28 @@ class CompatibilityTest {
                 write(JSONObject().put("id",proto+"-"+indicator.lowercase()+"-event").put("sameLink",true)
                     .put("resumed",true).put("elapsed",SystemClock.elapsedRealtime()-start))
             }
+            val retrySeq=Repository.logs.value.last().sequence
             signal("Unknown",true)
             requireState("policy retained during retry",50){ Repository.logs.value.any {
-                it.sequence>startSeq && it.code=="recovery.direct_retained" } }
+                it.sequence>retrySeq && it.code=="recovery.direct_retained" } }
+            if (args.getString("refversion")=="1.0.5") {
+                val events=Repository.logs.value.filter { it.sequence>retrySeq }
+                val policy=events.first { it.code=="recovery.direct_retained" }
+                check("attempt=1 policy=live" in policy.detail &&
+                    events.any { it.code=="recovery.fresh_stream" && it.sequence<policy.sequence }) {
+                    "Sign-in must already work during the first live retry: "+policy.detail
+                }
+                println("First retry retained sign-in for "+proto+" "+policy.detail)
+            }
             probe("retry-login")
             signal(null,false)
             requireState("retry recovery",45){current.status=="Connected"}
             check(wifi==n && cm.activeNetwork==vpn && Repository.logs.value.none{
-                it.sequence>startSeq && it.code=="core.stopped" })
+                it.sequence>startSeq && it.code=="core.stopped" }) {
+                "Renewal changed link or stopped core: "+Repository.logs.value.filter {
+                    it.sequence>startSeq && (it.code.startsWith("recovery.") || it.code.startsWith("core."))
+                }.joinToString { it.code }
+            }
         } finally { signal(null,false); disconnect() }
     }
     private fun captive() {

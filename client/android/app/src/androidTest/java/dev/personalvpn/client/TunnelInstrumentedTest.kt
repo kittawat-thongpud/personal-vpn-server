@@ -720,10 +720,13 @@ class TunnelInstrumentedTest {
                     waitFor("Automatic recovery without a user command") { Repository.state.value.status == "Connected" }
                     val outage = Repository.logs.value.filter { it.sequence > outageStart }.map { it.code }
                     val retained = outage.indexOf("recovery.direct_retained")
+                    val paused = outage.lastIndexOf("recovery.direct_retained")
+                    assertTrue("Bypass stays available on both the first live retry and subsequent paused backoff",
+                        retained >= 0 && paused > retained)
                     val restart = outage.indexOf("recovery.transport_restart")
                     val closed = outage.indexOf("core.stopped")
                     assertTrue("Retry in place first, then replace a persistently failing transport",
-                        retained >= 0 && restart > retained && closed > restart && outage.indexOf("core.started") > closed)
+                        retained >= 0 && restart > paused && closed > restart && outage.indexOf("core.started") > closed)
                     assertFalse("Transport recovery must retain TUN", "capture.released" in outage)
                     assertEquals(firstName, captureName())
                     println("Recovery verified: consecutive health failures recovered without a user command")
