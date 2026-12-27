@@ -1,4 +1,4 @@
-# Personal VPN for Windows · Peregrine 1.0.4
+# Personal VPN for Windows · Peregrine 1.0.5
 
 ## Install and import
 

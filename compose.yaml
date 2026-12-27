@@ -46,7 +46,7 @@ services:
     user: "10002:10002"
     <<: *runtime
     profiles: [hy2]
-    image: personal-vpn/hysteria:2.13.0
+    image: personal-vpn/hysteria:2.13.0-pvn384
     build:
       context: .
       target: hysteria

@@ -99,5 +99,8 @@ if __name__ == "__main__":
     version=(ROOT/"VERSION").read_text().strip()
     sha=os.environ["GITHUB_SHA"]
     expect((ROOT/"client/VERSION").read_text().strip()==version and subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==sha,"Wrong checkout")
-    expect(os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_REF_NAME"]=="reforge/v1-peregrine","Untrusted staging run")
+    expect(os.environ["GITHUB_EVENT_NAME"]=="push" and (
+        os.environ["GITHUB_REF_NAME"]=="reforge/v1-peregrine" or
+        (os.environ["GITHUB_REF_NAME"]=="codex/production-105" and version=="1.0.5")
+    ),"Untrusted staging run")
     {"snapshot":snapshot,"check":check}[sys.argv[1]](version,sha)

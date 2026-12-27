@@ -1,4 +1,4 @@
-# Connection recovery · Peregrine 1.0.4
+# Connection recovery · Peregrine 1.0.5
 
 | Observation | Next step |
 | --- | --- |
@@ -15,3 +15,7 @@ Automatic external health checks go through the VPN. The physical transport must
 On Windows, WFP holds active TunnelOnly locks across a core restart. The policy_direct recovery budget after a core crash is 10 s. The service reconciles runtime filters after an unexpected service exit. Disconnect tears down session resources and returns the installed service to idle. On [Android](client/android/RECOVERY.md), VPN permission, OS process lifetime and foreground service restrictions determine how long protection can be retained.
 
 Open Inspector to start at the latest log entry. The session log is bounded at 1000 entries and 1048576 bytes. Save a redacted export before exiting. Report build, protocol, capture mode, action and timing without sending the device profile.
+
+## Smart recovery in 1.0.5
+
+After a monitor failure, fresh tunnel receive activity within the 15-second window can recover a previously verified session on the same network generation. The counter baseline is taken after the checks. Direct traffic cannot qualify. A capture failure, rejected credentials or cancellation prevents that recovery. The first eligible retry can open a fresh verification stream on the live core. A persistent failure follows the bounded retry and transport replacement policy. A direct path for Wi-Fi sign-in still requires an applicable Bypass rule.

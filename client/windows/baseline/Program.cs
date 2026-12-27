@@ -61,6 +61,29 @@ foreach (string name in args)
                || fsm.ShouldProbe(fsm.Epoch)!=(v[9]=="yes")) throw new Exception(line+" produced "+d);
         }
         if(cases.Count!=6) throw new Exception("Missing recovery vectors");
+        var monitor=new RecoveryDecision(()=>now,()=>0);
+        const Underlay good=Underlay.Validated;
+        monitor.Start(1,good,true);
+        monitor.Probe(1,good,ReasonCode.ProbeUnavailable);
+        if(monitor.ResumeFromTraffic(1,good,10,1)) throw new Exception("Unverified payload");
+        monitor.Probe(1,good,null);
+        monitor.Probe(1,good,ReasonCode.ProbeUnavailable);
+        if(monitor.ResumeFromTraffic(2,good,100,8) || monitor.ResumeFromTraffic(1,good,100,0) ||
+           monitor.ResumeFromTraffic(1,good,20000,8) || monitor.ResumeFromTraffic(1,Underlay.NoLink,100,8) ||
+           !monitor.ResumeFromTraffic(1,Underlay.Offline,100,8)) throw new Exception("Payload scope");
+        now+=20000;
+        monitor.Probe(1,good,ReasonCode.ProbeUnavailable);
+        monitor.Probe(1,good,ReasonCode.ProbeUnavailable);
+        if(!monitor.KeepForRetry(1,true) || monitor.KeepForRetry(1,false) || monitor.KeepForRetry(2,true))
+            throw new Exception("Fresh stream ownership");
+        monitor.Probe(1,good,ReasonCode.ProbeUnavailable);
+        if(monitor.KeepForRetry(1,true)) throw new Exception("Unbounded reuse");
+        monitor.Probe(1,good,null);
+        monitor.Probe(1,good,ReasonCode.CaptureMismatch);
+        if(monitor.ResumeFromTraffic(1,good,200,8)) throw new Exception("Capture failure");
+        monitor.Cancel();
+        if(monitor.ResumeFromTraffic(1,good,200,8) || monitor.KeepForRetry(1,true)) throw new Exception("Cancelled");
+        Console.WriteLine("PASS P5 observer attribution, stale data, closed core and fallback");
         foreach(var id in cases) Console.WriteLine("PASS "+id);
         continue;
     }

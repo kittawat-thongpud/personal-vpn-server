@@ -116,7 +116,7 @@ class TunnelService : VpnService() {
     private fun canRetain(config: Config, allowRebind:Boolean=false): Boolean {
         val link = networkEpoch.physical ?: return false
         val runningPlan = corePlan ?: return false
-        if (core == null || (!allowRebind && corePath != link.choice.path)) return false
+        if (core?.running()!=true || (!allowRebind && corePath != link.choice.path)) return false
         val outside = choices(config).filter { it.mode==BypassMode.os_excluded }.associate { it.target to it.uid }
         if (outside != previouslyExcluded) return false
         // Compare the actual ordered rules, DNS, outbound and credentials.
@@ -484,6 +484,7 @@ class TunnelService : VpnService() {
                     if(core?.setPaused(false)==false) throw SessionBlocked("capture_unavailable")
                     resumeRequired=false
                 }
+                if(core==null) recovery.discardTransport()
                 var phase = "core_start"
                 try {
                     coroutineScope {
@@ -548,13 +549,22 @@ class TunnelService : VpnService() {
                     val delayMs=maxOf(0L,(decision.due?:SystemClock.elapsedRealtime())-SystemClock.elapsedRealtime())
                     Repository.log("WARN", "backend.retry", "Attempt $attempt; generation=${epoch.generation}; stage=$phase; reason=${Repository.cause(error)}; retry in ${delayMs}ms; no Direct fallback.")
                     update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}", decision.due ?: 0L)
-                    // Keep the policy matcher and browser's direct connections
-                    // alive during backoff. A selector toggle alone cannot
-                    // replace a transport that failed its in-place retry.
-                    if(error is RetryHealth && config.hasBypass() && core?.setPaused(true)==true) {
+                    // A verified, owned capture gets one fresh stream on the same
+                    // transport. With Bypass, preserve the browser path through
+                    // backoff too, without granting a second in-place retry.
+                    val freshStream=error is RetryHealth &&
+                        recovery.keepForRetry(epoch.generation,core?.running()==true) &&
+                        canRetain(config) && try {
+                            requireCapture(epoch,command)
+                            true
+                        } catch (_:IOException) { false }
+                    if(freshStream) {
+                        Repository.log("INFO","recovery.fresh_stream","generation="+epoch.generation+" retained verified core and capture")
+                    } else if(error is RetryHealth && config.hasBypass() && core?.running()==true && core?.setPaused(true)==true) {
                         resumeRequired=true
                         Repository.log("INFO","recovery.direct_retained","generation="+epoch.generation)
                     } else {
+                        recovery.discardTransport()
                         closeCore(); appliedPath = null
                     }
                     if (BuildConfig.DEBUG && Repository.instrumentedDiagnostics && Repository.instrumentedCancelPhase=="Reconnecting")
@@ -580,13 +590,14 @@ class TunnelService : VpnService() {
                     if (!desired || destroyed || !ownsSession || command != commandGeneration.get()) return
                     val samePath = wakeReason == null &&
                         latest.signal(true) in setOf(Underlay.Validated, Underlay.Unknown)
-                    if (!resumeRequired || !samePath) {
+                    if ((!resumeRequired && !freshStream) || !samePath) {
                         retainedRetryGeneration=null
                     } else if (retainedRetryGeneration == latest.generation) {
                         Repository.log("WARN", "recovery.transport_restart",
                             "generation=${latest.generation} attempt=$attempt capture=retained")
                         retainedRetryGeneration=null
                         resumeRequired=false
+                        recovery.discardTransport()
                         closeCore()
                         appliedPath=null
                     } else {
@@ -621,11 +632,33 @@ class TunnelService : VpnService() {
         var nextHealth=0L
         var connected = false
         var degradedAt = 0L
+        var lastVerifiedExit = "—"
         checkEpoch(epoch)
         update("Verifying", true, true)
         while (currentCoroutineContext().isActive) {
             checkEpoch(epoch)
             val started = SystemClock.elapsedRealtime()
+            val capturePresent = if(connected && degradedAt!=0L && core?.running()==true) {
+                try { requireCapture(epoch,command); true } catch (_:IOException) { false }
+            } else false
+            if(capturePresent &&
+                recovery.resumeFromTraffic(epoch.generation,networkEpoch.signal(),started-sampleTime,
+                    (core?.download()?:0L)-payloadAtCheck)) {
+                synchronized(control) {
+                    checkEpoch(epoch)
+                    if(command!=commandGeneration.get() || !ownsSession || pauseRequested) throw StaleNetwork()
+                    healthy()
+                    degradedAt=0L
+                    sampleTime=started
+                    payloadAtCheck=core?.download()?:0L
+                    nextHealth=started+PeregrineSpec.PASSIVE_VETO_WINDOW_MS
+                    Repository.log("INFO","health.passive","generation="+epoch.generation+" protected RX resumed after observer failure")
+                    mutateState { it.copy(status="Connected",active=true,busy=false,exitIp=lastVerifiedExit,
+                        retryAt=0L,detail="Tunnel traffic active · last check failed") }
+                }
+                Surfaces.refresh(this)
+                continue
+            }
             if(connected && degradedAt==0L) {
                 val nowRx=core?.download()?:0L
                 // Compare only between completed probes, excluding all bytes
@@ -643,6 +676,7 @@ class TunnelService : VpnService() {
             }
             var result: String? = null
             var lastFailure: Exception = IOException("HTTPS health failed")
+            var failure = ReasonCode.ProbeUnavailable
             var evidence:String?=null
             for (target in healthTargets()) {
                 checkEpoch(epoch)
@@ -683,6 +717,8 @@ class TunnelService : VpnService() {
                     Repository.log("WARN", "health.target_failed",
                         "target=${target.label}; generation=${epoch.generation}; phase=$phase; reason=$reason; elapsed=${elapsed}ms")
                     if (reason in setOf("certificate_pin", "reality_authentication", "authentication")) throw SessionBlocked(reason, epoch.generation)
+                    failure=BackendFailures.healthReason(failure,phase,reason)
+                    if(failure==ReasonCode.CaptureMismatch) break
                 }
             }
             checkEpoch(epoch)
@@ -700,6 +736,7 @@ class TunnelService : VpnService() {
                     epoch.physical?.choice?.let(underlaySelector::verified)
                     if (!connected) Repository.log("INFO", "health.verified", "generation=${epoch.generation}; elapsed=${SystemClock.elapsedRealtime() - started}ms; authenticated HTTPS and OS capture agree.")
                     connected = true
+                    lastVerifiedExit = verifiedExit
                     if (networkRecoveryStarted != 0L) {
                         recoveryPhase(epoch.generation, attempt, "network_recovery", networkRecoveryStarted, "ok")
                         networkRecoveryStarted = 0L
@@ -713,11 +750,6 @@ class TunnelService : VpnService() {
                 }
                 Surfaces.refresh(this)
             } else {
-                val failure=when(BackendFailures.reason(lastFailure)) {
-                    "exit_mismatch"->ReasonCode.CaptureMismatch
-                    "dns"->ReasonCode.ConnectivityUnknown
-                    else->ReasonCode.ProbeUnavailable
-                }
                 val decision=recovery.probe(epoch.generation,networkEpoch.signal(true),failure)
                 if(decision.state==VpnState.Connected) {
                     // A verified session with current payload must not fall
@@ -741,7 +773,10 @@ class TunnelService : VpnService() {
                 }
                 synchronized(control) {
                     checkEpoch(epoch)
+                    // Discard all bytes observed during either HTTPS request.
+                    payloadAtCheck=core?.download()?:0L
                     degradedAt = SystemClock.elapsedRealtime()
+                    sampleTime=degradedAt
                     update("Degraded", true, false, "Retrying VPN check · "+(evidence ?: "cause unknown"))
                     Repository.log("WARN", "health.degraded",
                         "generation=${epoch.generation}; failed_rounds=1/2; next_check=${PeregrineSpec.BACKOFF_BASE_MS}ms; core retained.")

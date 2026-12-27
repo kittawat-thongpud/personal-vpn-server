@@ -2,3 +2,10 @@
 *
 !Dockerfile
 !.dockerignore
+!server/
+server/*
+!server/hysteria/
+server/hysteria/*
+!server/hysteria/prepare.py
+!server/hysteria/budget_linux.go
+!server/hysteria/budget_linux_test.go

@@ -1,7 +1,7 @@
 name: Client release
 on:
   push:
-    branches: [main, 'release/client-v*']
+    branches: [main, 'release/client-v*', '!release/client-v1.0.5']  # Published from the qualified 1.0.5 artifacts
     paths:
       - 'spec/**'
       - 'core/**'

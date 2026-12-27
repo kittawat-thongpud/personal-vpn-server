@@ -35,6 +35,8 @@ ROLES = {
 
 
 def select(event, branch, version, subject, paths):
+    if branch == "codex/production-105" and event == "push" and version == "1.0.5":
+        return ROLES.copy()
     if branch != BRANCH or event not in ("push","pull_request","workflow_dispatch"):
         raise ValueError("Unexpected event or target ref")
     if (event == "workflow_dispatch" or re.fullmatch(r"1\.\d+\.\d+",version) or

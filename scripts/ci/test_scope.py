@@ -15,6 +15,10 @@ class Admission(unittest.TestCase):
             self.assertEqual(select("push", BRANCH, dev, f"reforge(p{phase}): gate {phase}", []), ROLES)
         for event,version in [("workflow_dispatch",dev),("push","1.0.0"),("push","1.0.1"),("push","1.0.2"),("push","1.0.3"),("push","1.0.4")]:
             self.assertEqual(select(event,BRANCH,version,"",[]),ROLES)
+        self.assertEqual(select("push","codex/production-105","1.0.5","",[]),ROLES)
+        for event,version in [("pull_request","1.0.5"),("push","1.0.5-rc.1"),("push","1.0.6")]:
+            with self.assertRaises(ValueError):
+                select(event,"codex/production-105",version,"",[])
         with self.assertRaises(ValueError):
             select("push","main",dev,"",[])
         self.assertNotIn("p3-android-uid",select("push",BRANCH,dev,"reforge(p3): Windows",["client/windows/app/Model.cs"]))
@@ -36,9 +40,24 @@ class Admission(unittest.TestCase):
         self.assertNotIn("continue-on-error",yaml)
         for step in yaml.split("      - "):
             if "secrets." in step:
-                self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine'",step)
+                self.assertIn("if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')",step)
         for role in ROLES - {"p1-baseline"}:
             self.assertIn("contains(fromJSON(needs.p1-baseline.outputs.jobs), '"+role+"')",yaml.split("  "+role+":\n")[1].split("    runs-on:")[0])
+
+    def test_promotion_requires_matched_gates(self):
+        from qualified_images import COMPAT, admit
+        for name, roles in [("peregrine-ci.yml",ROLES), ("production-compat.yml",COMPAT)]:
+            sha="a"*40
+            run=dict(event="push",head_sha=sha,head_branch="codex/production-105",
+                     path=".github/workflows/"+name,conclusion="success")
+            jobs=[dict(name=n,head_sha=sha,conclusion="success") for n in roles]
+            admit(run,jobs,name,roles,sha)
+            for invalid in [jobs[1:], jobs+[jobs[0]], [dict(jobs[0],head_sha="b"*40)]+jobs[1:],
+                            [dict(jobs[0],conclusion="skipped")]+jobs[1:]]:
+                with self.assertRaises(ValueError):
+                    admit(run,invalid,name,roles,sha)
+            with self.assertRaises(ValueError):
+                admit(dict(run,event="pull_request"),jobs,name,roles,sha)
 
     def test_gate_requires_exact_jobs_on_same_sha(self):
         jobs = [dict(name=n,head_sha="a"*40,conclusion="success") for n in ROLES]

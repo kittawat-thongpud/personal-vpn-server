@@ -40,6 +40,18 @@ internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
             current.state in setOf(VpnState.WaitingForInternet,VpnState.WaitingForNetwork,VpnState.CaptivePortal))
             path(link) else current
     }
+    // Only recent protected RX measured outside verification can rescue an
+    // observer failure. No new generation or unverified session may inherit it.
+    fun resumeFromTraffic(generation:Long,link:Underlay,elapsed:Long,delta:Long):Boolean {
+        if(generation!=epoch || !confirmed || current.state!=VpnState.Degraded ||
+            current.reason!=ReasonCode.ProbeUnavailable || link==Underlay.NoLink ||
+            elapsed !in 0L..PeregrineSpec.PASSIVE_VETO_WINDOW_MS.toLong() || delta<=0L) return false
+        payload(generation)
+        return probe(generation,link,ReasonCode.ProbeUnavailable).state==VpnState.Connected
+    }
+    fun keepForRetry(generation:Long,running:Boolean)=running && generation==epoch && confirmed &&
+        current.state==VpnState.Reconnecting && current.retry==1 && current.reason==ReasonCode.ProbeUnavailable
+    fun discardTransport() { lastRx=null; confirmed=false }
     fun payload(generation:Long) {
         if(generation==epoch && confirmed && !dormant) lastRx=clock()
     }

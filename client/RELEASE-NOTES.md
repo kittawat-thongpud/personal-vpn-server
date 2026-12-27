@@ -1,3 +1,10 @@
+## Client 1.0.5 · Peregrine
+
+- Windows and Android can recover a verified session when new protected traffic arrives after a failed health check. Bypass traffic cannot clear that warning.
+- Both protocols can retry a fresh stream on the running VPN core before rebuilding the connection. Stopped transports still take the restart path.
+- Wi-Fi sign-in can recover on the same link while configured Bypass rules remain available. Android clears stale connection status during handover.
+- Install over your existing client using the matching Windows x64 or x86 installer or the signed Android APK. No server upgrade or profile change is required.
+
 ## Client 1.0.5-rc.1 · Peregrine
 
 This release candidate is for testing Wi-Fi sign-in and session renewal on Windows and Android.

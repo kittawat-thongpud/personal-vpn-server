@@ -215,6 +215,21 @@ if ($upgrade105) {
     VerifyInstalled
     Write-Output "Stable 1.0.4 to $Version in-place upgrade retained encrypted settings"
 }
+if ($Version -eq '1.0.5') {
+    $file = "PersonalVPN-Setup-1.0.5-rc.1-$Architecture.exe"
+    $prior = Join-Path $env:RUNNER_TEMP $file
+    gh release download client-v1.0.5-rc.1 --repo $env:GITHUB_REPOSITORY --pattern $file --dir $env:RUNNER_TEMP
+    if ($LASTEXITCODE) { throw 'Missing 1.0.5-rc.1 upgrade baseline' }
+    $expected = @{x64='bbbb8cd378442d616595f007e52f07ed19d953d31b5d81a6d7e43ea1882bcad9';x86='48607f56ca3a2a781ceb6730d6c396071c1fc4555712b7d3a6251f35fff50c90'}
+    if ((Get-FileHash $prior).Hash -ne $expected[$Architecture]) { throw 'Incorrect 1.0.5-rc.1 baseline' }
+    Install $prior 'install-peregrine-105-rc1-baseline'
+    if ((Get-Content (Join-Path $root 'CLIENT-VERSION.txt') -Raw).Trim() -ne '1.0.5-rc.1') { throw 'Wrong previous version' }
+    $priorGui = LaunchIdle (Join-Path $root 'PersonalVPN.exe')
+    Install $setup 'upgrade-peregrine-105-rc1-in-place'
+    if (-not $priorGui.WaitForExit(15000)) { throw 'Previous GUI remained open after upgrade' }
+    VerifyInstalled
+    Write-Output "RC 1.0.5-rc.1 to $Version in-place upgrade retained encrypted settings"
+}
 # Same-version reinstall updates the same product/directory while a GUI is open.
 $current = LaunchIdle (Join-Path $root 'PersonalVPN.exe')
 $settingsHash = (Get-FileHash $settings).Hash

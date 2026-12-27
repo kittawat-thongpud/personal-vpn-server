@@ -204,6 +204,24 @@ internal static class RecoveryLive
             await Command("disconnect");
             await Until("Disconnected");
             await ui.EndLabSession();
+            id=Guid.NewGuid();
+            Volatile.Write(ref response,1);
+            await Command("connect");
+            await Until("Verifying");
+            await Command("lab-up");
+            var current=await Until("Connected");
+            Volatile.Write(ref response,0);
+            await Until("Degraded",35);
+            int afterFailure=checks;
+            await Task.Delay(250);
+            await Payload();
+            var recoveredByRx=await Until("Connected",8);
+            if(checks!=afterFailure || current.CorePid!=recoveredByRx.CorePid || recoveredByRx.Locks!=1 ||
+               recoveredByRx.Generation!=current.Generation || recoveredByRx.Retries!=0)
+                throw new InvalidOperationException("P5 live traffic must recover on the same core under WFP");
+            Console.WriteLine("P5 real RX recoveredByRx after monitor failure, same core, no extra probe");
+            await Command("disconnect");
+            await Until("Disconnected");
             settings.Apps.Entries.RemoveAll(e=>e.Action=="Bypass");
             settings.Sites=new TunnelPolicy { Mode="Tunnel", Entries=[
                 new() { Kind="IP", Value="198.18.0.13, 198.18.0.14", Action="Bypass" }

@@ -44,8 +44,10 @@ func (b *stuck) Close(){<-b.release; b.closes.Add(1)}
 func TestCloseDeadlineFencesInstance(t *testing.T){
  b:=&stuck{release:make(chan struct{})}
  c:=&Core{instance:b}
+ if !c.Running(){t.Fatal("live instance missing")}
  start:=time.Now()
  if c.CloseWithin(50)||time.Since(start)>time.Second{t.Fatal("native close exceeded deadline or reported false success")}
+ if c.Running(){t.Fatal("closing core advertised for reuse")}
  if c.Upload()!=0||c.Download()!=0{t.Fatal("stale instance visible")}
  close(b.release)
  if !c.CloseWithin(1000)||b.closes.Load()!=1{t.Fatal("late completion not joined")}

@@ -186,6 +186,25 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     verify_upgrade 1.0.4-rc.1
     adb uninstall "$package"
   fi
+
+  if [[ $CLIENT_VERSION == 1.0.5 ]]; then
+    # Exercise a second upgrade path without skipping the direct stable-to-stable test.
+    previous=PersonalVPN-Android-1.0.5-rc.1.apk
+    gh release download client-v1.0.5-rc.1 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
+    printf '%s  %s\n' 1157febd76641571ec6e8606604a3c9da2fa5046804ebc343688cc733bce24d4 "$RUNNER_TEMP/$previous" | sha256sum -c -
+    adb install "$baseline"
+    adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+    python3 "$project/../../scripts/ci/android-upgrade.py" seed
+    adb install -r "$RUNNER_TEMP/$previous"
+    adb shell dumpsys package "$package" | grep -F 'versionCode=1000491 '
+    installed_before="$(adb shell dumpsys package "$package" | awk '/firstInstallTime=/{print; exit}')"
+    test -n "$installed_before"
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    python3 "$project/../../scripts/ci/android-upgrade.py" verify
+    adb shell am force-stop "$package"
+    verify_upgrade 1.0.5-rc.1
+    adb uninstall "$package"
+  fi
 fi
 # The debug integration suite uses a separate signing identity.
 rm -f -- "$project/app/build/outputs/apk/release/app-release.apk"

@@ -1,7 +1,7 @@
 name: Peregrine phase checks
 on:
   push:
-    branches: [reforge/v1-peregrine]
+    branches: [reforge/v1-peregrine, codex/production-105]
     paths-ignore: [.github/peregrine-handoff.json]
   pull_request:
     branches: [reforge/v1-peregrine]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   p1-baseline:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/reforge/v1-peregrine'
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
     runs-on: ubuntu-24.04
@@ -29,7 +29,7 @@ jobs:
           test "$(git show "$old:VERSION")" = 0.1.1
           cmp VERSION client/VERSION
       - name: Verify private key entry against 0.9.8 release certificate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')
         env:
           STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -104,6 +104,8 @@ jobs:
           path: server-stage
           if-no-files-found: error
           retention-days: 1
+      - name: Exercise native Linux transports with the reference binaries
+        run: sudo "$RUNNER_TEMP/env/bin/python" tests/integration.py --download
       - name: Mount, port and state isolation
         run: sudo "$RUNNER_TEMP/env/bin/python" scripts/container_smoke.py
       - name: Live revocation and downgrade with original credentials
@@ -112,6 +114,16 @@ jobs:
         run: |
           if ! command -v nft; then sudo apt-get update -qq && sudo apt-get install -y nftables; fi
           sudo GITHUB_ACTIONS=true unshare -n bash scripts/ci/firewall.sh
+      - name: Export tested production images
+        if: github.ref == 'refs/heads/codex/production-105'
+        run: bash scripts/ci/export-images.sh amd64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/codex/production-105'
+        with:
+          name: images-amd64-${{ github.sha }}-${{ github.run_attempt }}
+          path: images/
+          if-no-files-found: error
+          retention-days: 7
 
   p1-policy-import:
     needs: p1-baseline
@@ -192,17 +204,17 @@ jobs:
       - name: Verify each ELF
         run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
       - name: Build isolated non-debuggable release without key material
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         working-directory: client/android
         run: PEREGRINE_UNSIGNED=1 "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:assembleRelease
       - name: Sign only the verified branch candidate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         env:
           STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: bash scripts/ci/android-sign.sh
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         with:
           path: android-stage
           key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
@@ -393,13 +405,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --name "emulator-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir client/android
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         with:
           path: android-stage
           key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
           fail-on-cache-miss: true
       - name: Prepare exact signed upgrade candidate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/reforge/v1-peregrine' && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         run: |
           (cd android-stage && sha256sum -c SHA256SUMS-android.txt)
           version=$(cat client/VERSION)
@@ -663,6 +675,13 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "server-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir server-stage
           python3 scripts/ci/stage_peregrine.py check
           cat qualified/CLIENT-RELEASE.json qualified/server.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/codex/production-105'
+        with:
+          name: installers-${{ github.sha }}-${{ github.run_attempt }}
+          path: client-stage/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: qualified-${{ github.sha }}-${{ github.run_attempt }}

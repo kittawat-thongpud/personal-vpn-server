@@ -8,12 +8,12 @@ scope = runpy.run_path(str(here.parent / "android_bypass/stage.py"))
 client = scope["client"]
 test = scope["spec"] / "CompatibilityTest.kt"
 source = (here / "CompatibilityTest.kt").read_text()
-if scope["version"] in ("1.0.4","1.0.5-rc.1"):
+if scope["version"] in ("1.0.4","1.0.5-rc.1","1.0.5"):
     source = source.replace("// TEST SIGNAL", """
         Repository.instrumentedUnderlay=value?.let { Underlay.valueOf(it) }
         Repository.instrumentedHealthFailure=if(failed) 2 else 0
     """)
-if scope["version"] in ("phase3","1.0.4","1.0.5-rc.1"):
+if scope["version"] in ("phase3","1.0.4","1.0.5-rc.1","1.0.5"):
     source = source.replace("// INSPECTOR", """
         val routes=Repository.routes.value
         row.put("underlay",routes.link).put("privateLink",routes.privateLink)
@@ -30,5 +30,5 @@ for name in ["probe", "probeSolo"]:
         '<activity android:name="dev.personalvpn.probe.CompatProbe" android:exported="true"/>'
         '<activity android:name="dev.personalvpn.probe.MiniActivity" android:process=":mini" android:exported="true"/></application>'))
 script = client / "debug.sh"
-unit = " :app:testDebugUnitTest" if scope["version"] in ("phase3","1.0.4","1.0.5-rc.1") else ""
+unit = " :app:testDebugUnitTest" if scope["version"] in ("phase3","1.0.4","1.0.5-rc.1","1.0.5") else ""
 script.write_text(script.read_text().rstrip() + " :probeAlias:assembleDebug" + unit + "\n")

@@ -5,6 +5,8 @@ import os
 import shutil
 import socket
 import socketserver
+import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,6 +55,34 @@ def roundtrip(sock):
     sock.sendall(challenge)
     if exact(sock, len(challenge)) != challenge:
         raise ConnectionError("no echo")
+
+
+def production_udp(local, container):
+    """Authenticate a real downstream flow and read only the container's UDP FDs."""
+    pid = int(run("docker","inspect","--format","{{.State.Pid}}",container))
+    def sizes():
+        data = run("ss","-uanpmH","-O")
+        return sorted(int(re.search(r"\brb(\d+)",line)[1]) for line in data.splitlines()
+                      if f"pid={pid}," in line)
+    before = sizes()
+    assert before == [425984], before
+    control, relay = socks_request(local, 0, command=3)
+    with control, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as client, \
+            socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as target:
+        client.settimeout(5)
+        target.settimeout(5)
+        target.bind((GOOD,0))
+        relay = ("127.0.0.1",relay[1])
+        token = os.urandom(128)
+        header = bytes((0,0,0,1))+socket.inet_aton(GOOD)+struct.pack("!H",target.getsockname()[1])
+        client.sendto(header+token,relay)
+        request, source = target.recvfrom(2048)
+        assert request == token
+        target.sendto(request,source)
+        assert client.recvfrom(2048)[0] == header+token
+        active = sizes()
+        assert active == [393216,425984], active
+        print("PASS production UDP roundtrip, forwarding 393216 B, listener 425984 B")
 
 
 def exercise(work, tls, port):
@@ -151,6 +181,7 @@ def exercise(work, tls, port):
                     must_fail(lambda: live(local,ip),core+" "+ip)
                     live(local).close()
                     print("PASS restrictive ACL with positive control",core,ip)
+            production_udp(proxy("bob","hysteria"),run(*compose,"ps","-q","hysteria").strip())
             before = starts()
             for sock in paths.values():
                 roundtrip(sock)

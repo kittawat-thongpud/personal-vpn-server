@@ -44,6 +44,18 @@ internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
             return Link(link);
         return Current;
     }
+    // Probe traffic and policy_direct data cannot qualify as payload.
+    internal bool ResumeFromTraffic(long epoch,Underlay link,long elapsed,long delta)
+    {
+        if(epoch!=Epoch || !confirmed || Current.State!=VpnState.Degraded ||
+           Current.Reason!=ReasonCode.ProbeUnavailable || link==Underlay.NoLink ||
+           elapsed<0 || elapsed>PASSIVE_VETO_WINDOW_MS || delta<=0) return false;
+        Payload(epoch);
+        return Probe(epoch,link,ReasonCode.ProbeUnavailable).State==VpnState.Connected;
+    }
+    internal bool KeepForRetry(long epoch,bool running) => running && epoch==Epoch && confirmed &&
+        Current.State==VpnState.Reconnecting && Current.Retry==1 && Current.Reason==ReasonCode.ProbeUnavailable;
+    internal void DiscardTransport() { lastRx=null; confirmed=false; }
     internal void Payload(long epoch)
     {
         if(epoch==Epoch && confirmed && !dormant) lastRx=clock();

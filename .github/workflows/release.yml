@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.ref != 'refs/heads/codex/production-105'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,7 +56,7 @@ jobs:
           target: hysteria
           platforms: linux/amd64
           load: true
-          tags: personal-vpn/hysteria:2.13.0
+          tags: personal-vpn/hysteria:2.13.0-pvn384
           cache-from: type=gha,scope=hysteria
           cache-to: type=gha,scope=hysteria,mode=max
       - name: Test extracted Release startup, missing files and volume permissions
@@ -169,3 +170,37 @@ jobs:
           printf 'Includes deployment bundle, Linux amd64 Docker image archive and SHA256SUMS. No server credentials. See DEPLOY.md in the bundle. GHCR images also support arm64.\n' >> dist/notes.md
           gh release create "$VERSION" dist/*.tar.gz dist/SHA256SUMS --repo "$GH_REPO" --target "$SOURCE_SHA" --title "VPN Server $VERSION" --notes-file dist/notes.md --draft --latest=false
           gh release edit "$VERSION" --repo "$GH_REPO" --draft=false --latest=false
+
+  promote-105:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/production-105'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require passing suites and download the tested images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/qualified_images.py
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote immutable server images and verify the registry manifests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements-dev.txt
+          export PATH="$RUNNER_TEMP/env/bin:$PATH"
+          bash scripts/ci/promote-images.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: server-production-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
