@@ -82,6 +82,8 @@ for proto in ("hy","re"):
                     (net["mobile"]!="null")==case.startswith("pair-"),"capture or radio count")
             if case=="pair-both":
                 require(net["portal"] and item["bound"]=="wlan0","missing Wi-Fi portal binding")
+                require(item["status"]=="Connected" and item["underlay"]==subset[proto+"-pair-cell"]["underlay"],
+                        "replaced working mobile VPN before Wi-Fi sign-in")
             if case.startswith(("portal-","offline-")):
                 require(item["status"]==("CaptivePortal" if case.startswith("portal") else "WaitingForInternet"),"wrong wait state")
             for kind in ("private","public"):

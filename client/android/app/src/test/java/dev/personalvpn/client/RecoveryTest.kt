@@ -66,6 +66,20 @@ class RecoveryTest {
         selector.failed(wifi,4)
         assertEquals(mobile,selector.select(listOf(mobile,wifi),mobile,5,retainCurrent=false).choice)
     }
+    @Test fun wifiRoutesCanPrecedePortalClassificationAndLogin() {
+        val mobile=NetworkChoice("m","m/data",false,false,false,true)
+        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
+        val selector=UnderlaySelector()
+        selector.verified(mobile)
+        assertFalse(selector.offerWifi(mobile,wifi,false,true,false))
+        assertFalse(selector.offerWifi(mobile,wifi,true,true,true))
+        assertEquals(mobile,selector.select(listOf(mobile,wifi),mobile,10).choice)
+        val ready=wifi.copy(validated=true)
+        assertTrue(selector.offerWifi(mobile,ready,true,true,false))
+        assertFalse(selector.offerWifi(mobile,ready,true,true,false))
+        assertEquals(ready,selector.select(listOf(mobile,ready),mobile,20,retainCurrent=false).choice)
+        assertEquals(wifi,selector.select(listOf(wifi),mobile,30).choice)
+    }
     @Test fun healthyAndPendingPathsSurviveValidationOscillation() {
         val wifi = NetworkChoice("wifi", "wifi/path", true, false, true, false)
         val mobile = NetworkChoice("mobile", "mobile/path", true, false, false, true)

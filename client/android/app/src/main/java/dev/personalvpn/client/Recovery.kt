@@ -66,22 +66,43 @@ internal fun preferNewWifi(current:NetworkChoice?, next:NetworkChoice?, alreadyR
 // Retain a live/pending path until VPN health rejects it or Android removes it.
 internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) {
     private var verifiedPath: String? = null
+    private var pendingWifi: String? = null
     private val failedUntil = mutableMapOf<String, Long>()
 
-    fun reset() { verifiedPath = null; failedUntil.clear() }
+    fun reset() { verifiedPath = null; pendingWifi = null; failedUntil.clear() }
+
+    // Routes can appear before Android classifies a captive network. Keep
+    // the verified mobile transport alive while the login sockets use Wi-Fi.
+    // Accept this particular arrival once, when it actually becomes ready.
+    fun offerWifi(current:NetworkChoice?, next:NetworkChoice, alreadyRouted:Boolean,
+                  hasRoute:Boolean, portal:Boolean):Boolean {
+        if(current==null || current.wifi || current.suspended || !next.wifi || next.suspended || !hasRoute)
+            return false
+        if(!alreadyRouted && verifiedPath==current.generationKey && (!next.validated || portal))
+            pendingWifi=next.generationKey
+        if(pendingWifi==next.generationKey) {
+            if(!next.validated || portal) return false
+            pendingWifi=null
+            return true
+        }
+        return preferNewWifi(current,next,alreadyRouted,hasRoute,portal)
+    }
 
     fun verified(choice: NetworkChoice) {
         verifiedPath = choice.generationKey
+        if(choice.wifi) pendingWifi=null
         failedUntil.remove(choice.generationKey)
     }
 
     fun failed(choice: NetworkChoice, now: Long) {
         if (verifiedPath == choice.generationKey) verifiedPath = null
+        pendingWifi=null
         failedUntil[choice.generationKey] = now + failedPathCooldownMs
     }
 
     fun select(values: List<NetworkChoice>, previous: NetworkChoice?, now: Long, retainCurrent: Boolean = true): NetworkSelection {
         val present = values.map { it.generationKey }.toSet()
+        if(pendingWifi !in present) pendingWifi=null
         failedUntil.entries.removeAll { it.value <= now || it.key !in present }
         val current = values.firstOrNull { it.id == previous?.id }
         val usable = values.filterNot { it.suspended }

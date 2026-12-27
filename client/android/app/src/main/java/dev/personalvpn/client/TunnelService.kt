@@ -750,6 +750,7 @@ class TunnelService : VpnService() {
         val previous=networkEpoch
         if (previous.physical?.network==network && desired && physicalNetworks.any {
             it.network!=network && !it.choice.suspended && it.links.hasDefaultRoute &&
+                (!it.choice.wifi || it.choice.validated) &&
                 !it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
         }) selectUnderlay(failedEpoch=previous)
     }
@@ -765,9 +766,10 @@ class TunnelService : VpnService() {
             if (failedEpoch != null) previous?.let { underlaySelector.failed(it, now) }
             val newlyReady=if(values!=null && desired && activeConfig?.hasBypass()==true &&
                 before.physical?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)==true) {
-                values.singleOrNull { new ->
-                    preferNewWifi(previous,new.choice,
-                        lastNetworks.any { it.network==new.network && it.links.hasDefaultRoute && !it.choice.suspended },
+                values.singleOrNull { it.choice.wifi }?.takeIf { new ->
+                    underlaySelector.offerWifi(previous,new.choice,
+                        lastNetworks.any { it.network==new.network && it.links.hasDefaultRoute &&
+                            it.links.addresses.isNotEmpty() && !it.choice.suspended },
                         new.links.hasDefaultRoute && new.links.addresses.isNotEmpty(),
                         new.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))
                 }
