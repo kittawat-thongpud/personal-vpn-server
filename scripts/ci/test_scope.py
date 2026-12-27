@@ -44,6 +44,16 @@ class Admission(unittest.TestCase):
         for role in ROLES - {"p1-baseline"}:
             self.assertIn("contains(fromJSON(needs.p1-baseline.outputs.jobs), '"+role+"')",yaml.split("  "+role+":\n")[1].split("    runs-on:")[0])
 
+    def test_production_matrix_job_names(self):
+        from qualified_images import COMPAT
+        # The Actions jobs API includes matrix values even for a single version.
+        self.assertEqual(COMPAT, {
+            "arm64", "native", "build (1.0.5)",
+            "android14 (1.0.5, portal)", "android14 (1.0.5, iplogin)",
+            "android14 (1.0.5, dual)", "android14 (1.0.5, renewal)",
+            "android14 (1.0.5, mobility)",
+        })
+
     def test_promotion_requires_matched_gates(self):
         from qualified_images import COMPAT, admit
         for name, roles in [("peregrine-ci.yml",ROLES), ("production-compat.yml",COMPAT)]:
@@ -52,7 +62,8 @@ class Admission(unittest.TestCase):
                      path=".github/workflows/"+name,conclusion="success")
             jobs=[dict(name=n,head_sha=sha,conclusion="success") for n in roles]
             admit(run,jobs,name,roles,sha)
-            for invalid in [jobs[1:], jobs+[jobs[0]], [dict(jobs[0],head_sha="b"*40)]+jobs[1:],
+            for invalid in [jobs[1:], jobs+[jobs[0]], [dict(jobs[0],name="build")]+jobs[1:],
+                            [dict(jobs[0],head_sha="b"*40)]+jobs[1:],
                             [dict(jobs[0],conclusion="skipped")]+jobs[1:]]:
                 with self.assertRaises(ValueError):
                     admit(run,invalid,name,roles,sha)

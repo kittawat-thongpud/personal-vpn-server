@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from scope import ROLES
 
-COMPAT = {"native", "build", "arm64"} | {
+COMPAT = {"native", "build (1.0.5)", "arm64"} | {
     "android14 (1.0.5, " + name + ")" for name in ("portal","iplogin","dual","renewal","mobility")
 }
 
