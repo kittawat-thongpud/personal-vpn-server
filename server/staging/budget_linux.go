@@ -47,6 +47,16 @@ func budgets(mode string) (int, int, error) {
 	switch mode {
 	case "":
 		return 0, 0, nil
+	case "control":
+		return baselineListener, 0, nil
+	case "f512":
+		return baselineListener, mib / 2, nil
+	case "l208":
+		return baselineListener / 2, 0, nil
+	case "l512":
+		return mib / 2, 0, nil
+	case "l1024":
+		return mib, 0, nil
 	case "forward":
 		return baselineListener, mib, nil
 	case "listener":

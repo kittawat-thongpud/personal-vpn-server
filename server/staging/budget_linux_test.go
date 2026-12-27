@@ -8,6 +8,8 @@ import (
 func TestBudgets(t *testing.T) {
 	for name, expected := range map[string][2]int{
 		"": {}, "forward": {425984, 1048576}, "listener": {2097152, 0}, "both": {2097152, 1048576},
+		"control": {425984, 0}, "f512": {425984, 524288},
+		"l208": {212992, 0}, "l512": {524288, 0}, "l1024": {1048576, 0},
 	} {
 		l, f, err := budgets(name)
 		if err != nil || [2]int{l, f} != expected {
