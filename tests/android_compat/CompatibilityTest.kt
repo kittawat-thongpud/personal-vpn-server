@@ -308,6 +308,45 @@ class CompatibilityTest {
             probe(state+"-released")
         }
     }
+    private fun signal(value:String?,failed:Boolean) {
+        // TEST SIGNAL
+    }
+    private fun renewal() {
+        cycle("unvalidated")
+        val n=wifi
+        apply("numeric",hard)
+        val vpn=cm.activeNetwork
+        val startSeq=Repository.logs.value.last().sequence
+        try {
+            for((indicator,state) in listOf("Portal" to "CaptivePortal","Offline" to "WaitingForInternet")) {
+                val seq=Repository.logs.value.last().sequence
+                signal(indicator,true)
+                requireState("renewal "+state,40){ current.status==state }
+                probe(indicator+"-login")
+                probe(indicator+"-guard",shared)
+                requireState("failed recheck",40) {
+                    current.status==state && Repository.logs.value.any { it.sequence>seq && it.code=="recovery.wait_recheck" } &&
+                        Repository.logs.value.lastOrNull{it.code=="health.target_failed"}?.sequence?.let { last ->
+                            last>Repository.logs.value.last{it.code=="recovery.wait_recheck"}.sequence }==true
+                }
+                val start=SystemClock.elapsedRealtime()
+                // Only grant the authenticated endpoint. The OS flag stays stale.
+                signal(indicator,false)
+                requireState("same Wi-Fi recovery",38){ current.status=="Connected" }
+                check(wifi==n && cm.activeNetwork==vpn)
+                write(JSONObject().put("id",proto+"-"+indicator+"-event").put("sameLink",true)
+                    .put("resumed",true).put("elapsed",SystemClock.elapsedRealtime()-start))
+            }
+            signal("Unknown",true)
+            requireState("policy retained during retry",50){ Repository.logs.value.any {
+                it.sequence>startSeq && it.code=="recovery.direct_retained" } }
+            probe("retry-login")
+            signal(null,false)
+            requireState("retry recovery",45){current.status=="Connected"}
+            check(wifi==n && cm.activeNetwork==vpn && Repository.logs.value.none{
+                it.sequence>startSeq && it.code=="core.stopped" })
+        } finally { signal(null,false); disconnect() }
+    }
     private fun captive() {
         cycle("portal")
         probe("portal-off")
@@ -360,6 +399,7 @@ class CompatibilityTest {
                     "regional" -> regional()
                     "mobility" -> mobility()
                     "portal" -> captive()
+                    "renewal" -> renewal()
                     "iplogin" -> iplogin()
                     "dual" -> dual()
                     else -> error("Unrecognized suite")

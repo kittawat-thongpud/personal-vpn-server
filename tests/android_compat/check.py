@@ -9,8 +9,8 @@ import sys
 version, suite, root = sys.argv[1:]
 root = Path(root)
 legacy = version == "0.9.8"
-candidate = version == "phase3"
-assert version in ("0.9.8","1.0.3","phase3")
+candidate = version in ("phase3","1.0.4")
+assert version in ("0.9.8","1.0.3","phase3","1.0.4")
 cases = {
     "regional": ["v6-off","default-parent","default-mini","siteonly","siteonlyguarded","fallback",
                  "fallbackguarded","site-start","site-ordinary","site-guard","site-restored","v6-policy",
@@ -21,6 +21,7 @@ cases = {
                 for label in ("off","normal","site","lockedsite","guard","block","unmatched","app","released")],
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
+    "renewal": [signal+"-"+case for signal in ("Portal","Offline") for case in ("login","guard","event")] + ["retry-login"],
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -59,7 +60,7 @@ for proto in ("hy","re"):
         report.append(record)
         if case.endswith("-event"):
             record.update(elapsed=item["elapsed"],resumed=item.get("resumed",""))
-            if candidate and case=="portal-event":
+            if candidate and (case=="portal-event" or suite=="renewal"):
                 require(item["resumed"] and item["sameLink"],"no automatic recovery on original link")
             continue
         if candidate and item["status"]=="Connected":
@@ -76,6 +77,18 @@ for proto in ("hy","re"):
         mini=case.endswith("mini") or case=="v6-exclude"
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
         record.update(captured=item["captured"],uid=item["uid"],packages=item["members"],process=item["process"])
+        if suite=="renewal":
+            require(item["captured"] and net["wlan"]!="null" and net["mobile"]=="null","capture or Wi-Fi lost")
+            if not case.startswith("retry-"):
+                require(item["status"]==("CaptivePortal" if case.startswith("Portal") else "WaitingForInternet"),"wrong wait state")
+            for kind in ("private","public"):
+                actual=sides("login",key+"-"+kind)
+                record[kind]=item[kind+"Ip"]
+                if case.endswith("-guard"):
+                    require("physical" not in actual and "200" not in record[kind],"guard escaped")
+                else:
+                    require(actual=={"physical"} and "200" in record[kind],"lost direct "+kind)
+            continue
         if suite=="dual":
             scenario,label=case.split("-")
             require(sides("login",proto+"-cal-wifi")=={"physical"} and not sides("login",proto+"-cal-mobile"),

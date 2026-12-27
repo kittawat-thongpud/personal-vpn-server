@@ -23,7 +23,7 @@ for n in 1 2; do sudo ip -6 address add 2001:db8:ab::$n/128 dev lo; done
 sudo ip6tables -A OUTPUT -m owner --uid-owner nobody ! -o lo -j REJECT
 case "$SUITE" in
   portal) echo portal > "$lab/ap" ;;
-  mobility|iplogin|dual) echo unvalidated > "$lab/ap" ;;
+  mobility|iplogin|dual|renewal) echo unvalidated > "$lab/ap" ;;
   *) echo open > "$lab/ap" ;;
 esac
 echo home > "$lab/epoch"

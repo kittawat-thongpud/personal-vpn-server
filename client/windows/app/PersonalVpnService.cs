@@ -426,13 +426,13 @@ internal sealed class PersonalVpnService
     {
         if(!ready || paused || pendingProbe || state=="Disconnecting") return;
         Unschedule();
-        if(state!="Connected" && state!="Degraded") state="Verifying";
+        if(state is not ("Connected" or "Degraded" or "CaptivePortal" or "WaitingForInternet")) state="Verifying";
 #if !PEREGRINE_LAB
         pendingProbe=true;
         ticket++;
         Send("verify");
 #else
-        if(settings?.Selected.Name=="Recovery-Faults" && uplink.Link==Underlay.Validated)
+        if(settings?.Selected.Name=="Recovery-Faults" && uplink.Link is Underlay.Validated or Underlay.Portal or Underlay.Offline)
         {
             pendingProbe=true;
             long id=++ticket, epoch=decisionEpoch;
@@ -490,6 +490,10 @@ internal sealed class PersonalVpnService
         {
             paused=true; Checkpoint(); Send("cancel");
         }
+        // A portal can grant access without changing the adapter or NLM flags.
+        // Reuse the authenticated VPN check, never an off-tunnel diagnosis.
+        else if(d.State is VpnState.CaptivePortal or VpnState.WaitingForInternet)
+            Schedule(PeregrineSpec.PASSIVE_VETO_WINDOW_MS,false);
         else if(d.Due is long due) Schedule((int)Math.Max(0,due-Environment.TickCount64),false);
     }
     private void ObservePath(PhysicalObservation next,CancellationToken stop)
@@ -501,10 +505,11 @@ internal sealed class PersonalVpnService
             if(!changed && next.Link==uplink.Link) return;
             // Missing interface metadata alone must not invalidate an active session.
             if(next.Identity=="" && next.Link==Underlay.Unknown && uplink.Identity!="") return;
+            bool restored=next.Link==Underlay.Validated && uplink.Link!=Underlay.Validated;
             StopDiagnosis(); uplink=next;
-            if(!ready || (paused && (reason!="RetryExhausted" || !changed || next.Link==Underlay.NoLink))) return;
+            if(!ready || (paused && (reason!="RetryExhausted" || !(changed || restored) || next.Link==Underlay.NoLink))) return;
             var before=recovery.Current;
-            if(changed)
+            if(changed || paused)
             {
                 Unschedule();
                 if(pendingProbe) { Send("abort"); pendingProbe=false; }
@@ -513,11 +518,11 @@ internal sealed class PersonalVpnService
             else recovery.Observe(decisionEpoch,next.Link);
             var result=recovery.Current;
             if(!changed && result==before) return;
-            if(result.State==VpnState.Verifying)
+            if(paused)
             {
-                if(paused) { paused=false; Checkpoint(); Send("resume"); }
-                else Verify();
+                paused=false; Checkpoint(); Send("resume");
             }
+            else if(result.State==VpnState.Verifying) Verify();
             else if(!pendingProbe) Result(result);
         }
     }

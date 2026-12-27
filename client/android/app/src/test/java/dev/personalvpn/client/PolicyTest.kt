@@ -11,7 +11,7 @@ class PolicyTest {
             Rule("org.example.banned",Action.Block,"App"))),
             sites=Policy(Action.Tunnel,listOf(Rule("10.184.6.32,2.2.2.2",Action.Bypass,"IP"))))
         val text=EngineConfig.compile(c,"192.0.2.1")
-        val amended=LoginRoutes.attach(text,"@example")
+        val amended=LoginRoutes.attach(text,"@example",c.sites)
         fun entries(body:String)=JSONObject(body).getJSONObject("route").getJSONArray("rules").objects()
         val rules=entries(amended)
         assertEquals(entries(text).map{it.toString()},rules.filter{it.optString("outbound")!="wifi-private"}.map{it.toString()})
@@ -20,12 +20,24 @@ class PolicyTest {
             val guard=rules.indexOfFirst{owner in it.optJSONArray("package_name").strings()}
             assertTrue(guard in 0 until at)
         }
-        assertEquals("and",rules[at].getString("mode"))
-        val conditions=rules[at].getJSONArray("rules").objects()
+        assertEquals(listOf("10.184.6.32/32","2.2.2.2/32"),rules[at].getJSONArray("ip_cidr").strings())
+        assertEquals("[80,443]",rules[at].getJSONArray("port").toString())
+        assertEquals("and",rules[at+1].getString("mode"))
+        val conditions=rules[at+1].getJSONArray("rules").objects()
         assertEquals(listOf("10.184.6.32/32","2.2.2.2/32"),conditions.first().getJSONArray("ip_cidr").strings())
         assertFalse("0.0.0.0/0" in conditions.last().getJSONArray("ip_cidr").strings())
-        assertEquals("direct",rules[at+1].getString("outbound"))
+        assertEquals("direct",rules[at+2].getString("outbound"))
         assertEquals("No lookup for IP",routeRows(c,emptySet(),amended).first{it.mode=="policy_direct"}.dns)
+    }
+    @Test fun loginBindingNeverExpandsToRangesOrAppDefaults() {
+        val p=profile()
+        val c=Config(listOf(p),p.id,apps=Policy(Action.Bypass),sites=Policy(Action.Tunnel,listOf(
+            Rule("198.51.100.0/24, 2001:db8::/32",Action.Bypass,"IP"),
+            Rule("192.0.2.3",Action.Block,"IP"),
+            Rule("login.example",Action.Bypass,"Domain"))))
+        val amended=LoginRoutes.attach(EngineConfig.compile(c,"192.0.2.1"),"@example",c.sites)
+        assertFalse(JSONObject(amended).getJSONObject("route").getJSONArray("rules").objects()
+            .any { it.optString("outbound")=="wifi-private" && it.has("port") })
     }
     @Test fun protectedNamesNeverFallBackToLinkDns() {
         val p=profile()

@@ -39,3 +39,106 @@ jobs:
         with:
           path: ${{ runner.temp }}/win-x64/cores
           key: peregrine-native-x64-${{ hashFiles('core/singbox/**','spec/generated/go/**','client/windows/package.ps1','client/windows/build-tun-core.ps1','client/windows/native/**') }}
+      - name: Service and WFP guard including stale portal and offline recovery
+        run: ./client/windows/guard-test/guard.ps1
+
+  build:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        version: ['1.0.4']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: client/android/app/libs/
+          key: android-aar-v1-${{ hashFiles('core/singbox/**', 'spec/generated/go/**', 'client/android/native/**', 'client/android/test-fixture/**', 'client/android/build-native.sh') }}
+          fail-on-cache-miss: true
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.gradle/caches
+          key: android-bypass-gradle-v1-${{ github.sha }}
+          restore-keys: |
+            android-bypass-gradle-v1-
+            android-gradle-v1-
+      - name: Build isolated instrumented APKs
+        run: |
+          python3 tests/android_compat/stage.py "${{ github.sha }}" "${{ matrix.version }}"
+          bash "$RUNNER_TEMP/paired/client/android/debug.sh"
+          git diff --exit-code HEAD -- client/android
+          mkdir proof
+          echo "${{ github.sha }} ${{ github.sha }} $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT" > proof/revision.txt
+          sha256sum client/android/app/libs/personalvpn.aar > proof/library.txt
+          if [[ "${{ matrix.version }}" == 1.0.4 ]]; then
+            cp -r "$RUNNER_TEMP/paired/client/android/app/build/test-results/testDebugUnitTest" proof/unit
+          fi
+          df -h .
+          cp -r proof "$RUNNER_TEMP/paired/client/android/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lab-${{ matrix.version }}-${{ github.sha }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/paired/client/android/proof/
+            ${{ runner.temp }}/paired/client/android/app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/paired/client/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            ${{ runner.temp }}/paired/client/android/probe*/build/outputs/apk/debug/*-debug.apk
+            ${{ runner.temp }}/paired/client/android/app/libs/test-fixture
+            ${{ runner.temp }}/paired/client/android/app/libs/xray-fixture
+
+  android14:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.0.4']
+        suite: [portal, iplogin, dual, renewal, mobility]
+    env:
+      REFVERSION: ${{ matrix.version }}
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Verify provenance and launch instrumented client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          target="$RUNNER_TEMP/paired/client/android"
+          gh run download "$GITHUB_RUN_ID" --name "lab-$REFVERSION-$GITHUB_SHA" --dir "$target"
+          cp -r "$target/proof" .
+          test "$(cut -d ' ' -f 1 proof/revision.txt)" = "$GITHUB_SHA"
+          test "$(cut -d ' ' -f 3 proof/revision.txt)" = "$GITHUB_RUN_ID"
+          if [[ "$REFVERSION" == 1.0.4 ]]; then
+            test "$(cut -d ' ' -f 2 proof/revision.txt)" = "$GITHUB_SHA"
+          fi
+          unset GH_TOKEN
+          python3 tests/android_compat/device.py
+          bash "$RUNNER_TEMP/device.sh"
+      - name: Check both protocols and physical receipts
+        if: always() && hashFiles('proof/device.jsonl') != ''
+        run: |
+          python3 tests/android_compat/check.py "$REFVERSION" "$SUITE" proof
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: compat-${{ matrix.version }}-${{ matrix.suite }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 14

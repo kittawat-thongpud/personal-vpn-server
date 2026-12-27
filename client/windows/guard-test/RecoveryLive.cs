@@ -177,6 +177,30 @@ internal static class RecoveryLive
             await Command("disconnect");
             await Until("Disconnected");
             await ui.EndLabSession();
+            foreach(var (op,waiting) in new[]{("lab-portal","CaptivePortal"),("lab-wan","WaitingForInternet")})
+            {
+                id=Guid.NewGuid();
+                int before=checks;
+                Volatile.Write(ref response,0);
+                await Command("connect");
+                await Until("Verifying");
+                await Command(op);
+                var initial=await Until(waiting);
+                await Payload();
+                await Task.Delay(PeregrineSpec.PASSIVE_VETO_WINDOW_MS+2000);
+                var held=await Command("status");
+                if(held.State!=waiting || held.Locks!=1 || held.Retries!=0 || checks!=before+1)
+                    throw new InvalidOperationException("F3b failed protected recheck "+held);
+                // The login server now grants access. No lab-up or adapter event.
+                Volatile.Write(ref response,1);
+                await Payload();
+                var restored=await Until("Connected",25);
+                if(restored.Generation!=initial.Generation || restored.Locks!=1 || checks!=before+2 ||
+                   tls.Pending() || portal.Pending()) throw new InvalidOperationException("F3b stale "+waiting);
+                Console.WriteLine("F3b "+waiting+" recovered without NLM change, direct retained, no physical diagnosis");
+                await Command("disconnect");
+                await Until("Disconnected");
+            }
             foreach(var (code,reason) in new[]{(3,"AuthRejected"),(4,"PinRejected"),(5,"Revoked")})
             {
                 id=Guid.NewGuid();

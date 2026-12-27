@@ -19,7 +19,8 @@ internal fun Config.hasBypass():Boolean = listOf(apps,sites).any { policy ->
 
 /**
  * The core's ordinary protect() hook binds all sockets (including the VPS) to
- * the selected underlay. For a private Direct destination only, the Android
+ * the selected underlay. For private Direct destinations and web traffic
+ * to explicitly bypassed IP hosts, the Android
  * protect_path hook can rebind the still-unconnected socket to Wi-Fi. No
  * listening IP port, no request payload, no DNS lookup and no UID exemption.
  */
@@ -66,13 +67,23 @@ internal object LoginRoutes {
 
     // Narrow the original Direct rule in place. Its stricter predecessors,
     // including unresolved owners, Block and TunnelOnly, always run first.
-    fun attach(content:String, path:String):String {
+    fun attach(content:String, path:String, sites:Policy):String {
+        // A captive network can redirect between a private address and a
+        // public-looking login IP. Do not extend this to subnets, domains,
+        // automatic LAN routes, app bypass or the default action.
+        val webHosts=if(sites.mode==Action.Disabled) emptySet() else sites.rules
+            .filter { it.kind=="IP" && it.action==Action.Bypass }
+            .flatMap { SiteTargets.parse(it.kind,it.target) }
+            .filter { it.endsWith("/32") && ':' !in it || it.endsWith("/128") }.toSet()
         val doc = JSONObject(content)
         val route = doc.getJSONObject("route")
         val rules = JSONArray()
         val privateIp = JSONObject().put("ip_cidr",JSONArray(privateRanges))
         for (r in route.getJSONArray("rules").objects()) {
             if (r.optString("outbound")=="direct") {
+                val hosts=r.optJSONArray("ip_cidr").strings().filter { it in webHosts }
+                if(hosts.isNotEmpty()) rules.put(JSONObject().put("ip_cidr",JSONArray(hosts))
+                    .put("port",JSONArray(listOf(80,443))).put("action","route").put("outbound","wifi-private"))
                 val condition = JSONObject(r.toString())
                 condition.remove("outbound")
                 condition.remove("action")

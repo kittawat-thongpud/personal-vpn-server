@@ -86,7 +86,7 @@ open class CompatProbe : Activity() {
                     String(packet.data,0,packet.length)
                 }
             }
-            if(intent.getStringExtra("suite") in listOf("iplogin","dual")) {
+            if(intent.getStringExtra("suite") in listOf("iplogin","dual","renewal")) {
                 row.put("privateIp",login("10.203.40.5",80,id+"-private"))
                 row.put("publicIp",login("198.51.100.6",80,id+"-public"))
                 if(intent.getStringExtra("suite")=="dual") {
