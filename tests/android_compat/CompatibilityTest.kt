@@ -364,6 +364,14 @@ class CompatibilityTest {
                 println("First retry retained sign-in for "+proto+" "+policy.detail)
             }
             probe("retry-login")
+            if (args.getString("refversion")=="1.0.5") {
+                // Simulate a grant arriving *after* the fresh stream has failed.
+                requireState("paused sign-in retry",15) {
+                    Repository.logs.value.any { it.sequence>retrySeq && it.code=="recovery.direct_retained" &&
+                        "attempt=2 policy=paused" in it.detail }
+                }
+                check(Repository.logs.value.any { it.sequence>retrySeq && it.code=="recovery.sign_in_retry_reserved" })
+            }
             signal(null,false)
             requireState("retry recovery",45){current.status=="Connected"}
             check(wifi==n && cm.activeNetwork==vpn && Repository.logs.value.none{
@@ -372,6 +380,7 @@ class CompatibilityTest {
                     it.sequence>startSeq && (it.code.startsWith("recovery.") || it.code.startsWith("core."))
                 }.joinToString { it.code }
             }
+            println("Same core and TUN after late Wi-Fi renewal: "+proto)
         } finally { signal(null,false); disconnect() }
     }
     private fun captive() {

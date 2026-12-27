@@ -34,10 +34,20 @@ internal static class NativeTrayValidation
         return new(popup.ToInt64(),bounds,item,center,outside,GetMenuItemID(menu,index));
     }
 
+    // On a hosted interactive desktop the cursor readback can lag the OS move.
+    // Request a single move. Allow the native menu loop to process it between
+    // timer ticks, then require the exact target before sending any input.
     private static void Move(Point point)
     {
-        if(!SetCursorPos(point.X,point.Y) || Forms.Cursor.Position!=point)
-            throw new InvalidOperationException("Cursor did not reach measured point "+point);
+        if(!SetCursorPos(point.X,point.Y)) throw new Win32Exception();
+    }
+
+    private static bool AtTarget(Point target, Stopwatch watch)
+    {
+        var actual=Forms.Cursor.Position;
+        if(actual==target) return true;
+        if(watch.ElapsedMilliseconds<750) return false;
+        throw new InvalidOperationException($"Cursor did not reach measured point {target}; actual={actual}");
     }
 
     private static void Settle(TrayHost tray)
@@ -109,12 +119,15 @@ internal static class NativeTrayValidation
                 }
                 if(current!=rect) throw new InvalidOperationException("Popup geometry changed");
                 if(watch.ElapsedMilliseconds<180) return;
+                var expected=phase==1 ? current.Outside : current.Target;
+                if(!AtTarget(expected,watch)) return;
                 if(dismissal=="selection" && phase==1)
                 {
                     Move(current.Target);
                     phase=2; watch.Restart(); return;
                 }
                 var cursor=Forms.Cursor.Position;
+                if(cursor!=expected) throw new InvalidOperationException("Pointer moved before dismissal");
                 tray.PopupForTest.Record("before-dismissal",new {cursor,rect,hit=WindowFromPoint(cursor).ToInt64()});
                 phase=3; watch.Restart();
                 if(dismissal=="selection")
@@ -226,6 +239,7 @@ internal static class NativeTrayValidation
         if(point is not Point origin) throw new InvalidOperationException("Notification icon not visible to Explorer UI Automation");
         var watch = Stopwatch.StartNew();
         int phase=0;
+        Geometry? measured=null;
         Exception? failure=null;
         using var timer = new Forms.Timer { Interval=60 };
         timer.Tick += (_,_) =>
@@ -238,12 +252,16 @@ internal static class NativeTrayValidation
                     var geometry=Measure(tray,Forms.Screen.PrimaryScreen!.WorkingArea);
                     if(geometry==null) return;
                     tray.PopupForTest.Record("explorer-ready",geometry);
+                    measured=geometry;
                     Move(geometry.Outside);
                     phase=1; watch.Restart();
                 }
                 else if(phase==1 && watch.ElapsedMilliseconds>250)
                 {
                     if(!tray.PopupForTest.Tracking) throw new InvalidOperationException("Shell popup closed on pointer exit");
+                    if(measured==null || Measure(tray,Forms.Screen.PrimaryScreen!.WorkingArea)!=measured)
+                        throw new InvalidOperationException("Shell popup geometry changed");
+                    if(!AtTarget(measured.Outside,watch)) return;
                     phase=2;
                     Send(Mouse(2),Mouse(4));
                 }

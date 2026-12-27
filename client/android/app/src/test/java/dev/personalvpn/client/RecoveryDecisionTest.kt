@@ -20,6 +20,28 @@ class RecoveryDecisionTest {
         assertEquals(ReasonCode.ConnectivityUnknown,next(capture))
         assertEquals(capture,BackendFailures.healthReason(observer,"outbound","dns"))
     }
+    @Test fun onlyTheFirstLiveRetryOnUnvalidatedBypassCanReserveSignIn() {
+        var now=0L
+        val m=RecoveryDecision({now},{0})
+        val link=Underlay.Unknown
+        fun fail()=m.probe(1,link,ReasonCode.ProbeUnavailable)
+        m.start(1,link,true)
+        check(!m.reserveSignInRetry(1,link,true))
+        m.probe(1,link,null)
+        fail()
+        check(fail().retry==1)
+        check(m.reserveSignInRetry(1,link,true))
+        check(!m.reserveSignInRetry(2,link,true))
+        check(!m.reserveSignInRetry(1,link,false))
+        for (other in Underlay.values().filter { it!=link })
+            check(!m.reserveSignInRetry(1,other,true))
+        for (n in 2..PeregrineSpec.RETRY_CAP) {
+            now=checkNotNull(m.current.due)
+            check(fail().retry==n)
+            check(!m.reserveSignInRetry(1,link,true))
+        }
+        check(fail().state==VpnState.Paused)
+    }
     @Test fun freshStreamAndObserverScope() {
         var now=0L
         val m=RecoveryDecision({now},{0})

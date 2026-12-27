@@ -550,8 +550,7 @@ class TunnelService : VpnService() {
                     Repository.log("WARN", "backend.retry", "Attempt $attempt; generation=${epoch.generation}; stage=$phase; reason=${Repository.cause(error)}; retry in ${delayMs}ms; no Direct fallback.")
                     update("Reconnecting", true, true, "$phase: ${Repository.cause(error)}", decision.due ?: 0L)
                     // A verified, owned capture gets one fresh stream on the same
-                    // transport. With Bypass, preserve the browser path through
-                    // backoff too, without granting a second in-place retry.
+                    // transport. Bypass also keeps the browser path through backoff.
                     val freshStream=error is RetryHealth &&
                         recovery.keepForRetry(epoch.generation,core?.running()==true) &&
                         canRetain(config) && try {
@@ -591,15 +590,18 @@ class TunnelService : VpnService() {
                     }
                     if (wakeReason != null) Repository.log("INFO", "backend.retry_woken",
                         "generation=${latest.generation}; previous_generation=${epoch.generation}; reason=$wakeReason; elapsed_ms=${SystemClock.elapsedRealtime() - retryStarted}; stage=$phase.")
-                    // Give each transport one in-place retry on this path. If
-                    // that also failed, rebuild only when the next attempt is
-                    // due. Never drop the login path during a portal wait.
+                    // A live stream can fail while the browser is still signing in.
+                    // Reserve the existing paused-policy recheck in that case. If
+                    // it too fails, rebuild when the next bounded retry is due.
                     currentCoroutineContext().ensureActive()
                     if (!desired || destroyed || !ownsSession || command != commandGeneration.get()) return
-                    val samePath = wakeReason == null &&
-                        latest.signal(true) in setOf(Underlay.Validated, Underlay.Unknown)
+                    val link = latest.signal(true)
+                    val samePath = wakeReason == null && link in setOf(Underlay.Validated, Underlay.Unknown)
                     if ((!resumeRequired && !freshStream) || !samePath) {
                         retainedRetryGeneration=null
+                    } else if (freshStream && recovery.reserveSignInRetry(latest.generation, link, preserveBypass)) {
+                        retainedRetryGeneration=null
+                        Repository.log("INFO","recovery.sign_in_retry_reserved","generation=${latest.generation} attempt=$attempt")
                     } else if (retainedRetryGeneration == latest.generation) {
                         Repository.log("WARN", "recovery.transport_restart",
                             "generation=${latest.generation} attempt=$attempt capture=retained")

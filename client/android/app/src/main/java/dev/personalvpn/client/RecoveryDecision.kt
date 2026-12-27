@@ -51,6 +51,10 @@ internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
     }
     fun keepForRetry(generation:Long,running:Boolean)=running && generation==epoch && confirmed &&
         current.state==VpnState.Reconnecting && current.retry==1 && current.reason==ReasonCode.ProbeUnavailable
+    // Only an unvalidated path with an explicit sign-in route gets the separate
+    // paused-policy retry. A fresh stream never resets the global retry budget.
+    fun reserveSignInRetry(generation:Long,link:Underlay,liveBypass:Boolean) =
+        link==Underlay.Unknown && keepForRetry(generation,liveBypass)
     fun discardTransport() { lastRx=null; confirmed=false }
     fun payload(generation:Long) {
         if(generation==epoch && confirmed && !dormant) lastRx=clock()
