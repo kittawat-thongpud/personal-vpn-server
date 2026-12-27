@@ -208,10 +208,9 @@ class TunnelService : VpnService() {
             baseUp = 0; baseDown = 0; trafficEpoch++
             mutateState { it.copy(exitIp = "—", appliedConfig = "", appliedEndpoint = null, uploadRate = 0, downloadRate = 0, uploaded = 0, downloaded = 0, history = emptyList()) }
         }
-        return connect(Repository.config.value,
-            intent?.action==RECONNECT && Repository.state.value.status=="CaptivePortal")
+        return connect(Repository.config.value)
     }
-    private fun connect(config: Config, retryPortal:Boolean=false): Int {
+    private fun connect(config: Config): Int {
         val command=commandGeneration.incrementAndGet()
         activeConfig = config
         desired = true; pauseRequested = false; cancelPending(); worker?.cancel()
@@ -244,7 +243,7 @@ class TunnelService : VpnService() {
                         Repository.log("INFO","core.reused","Rechecking transport on the same network and capture policy.")
                     }
                 }
-                superviseRecovery({ desired && !destroyed && ownsSession && command == commandGeneration.get() }, { runSession(config, command, retryPortal) }, { attempt, error ->
+                superviseRecovery({ desired && !destroyed && ownsSession && command == commandGeneration.get() }, { runSession(config, command) }, { attempt, error ->
                     Repository.log("ERROR", "worker.restarting", "Attempt $attempt; reason=${Repository.cause(error)}; capture retained.")
                     update("Reconnecting", true, true, "Recovery worker restarting")
                 }, { attempt -> delay(backoff(attempt)) })
@@ -413,9 +412,9 @@ class TunnelService : VpnService() {
             recoveryPhase(epoch.generation, attempt, phase, started, result)
         }
     }
-    private suspend fun runSession(config: Config, command: Long, retryPortal:Boolean) {
+    private suspend fun runSession(config: Config, command: Long) {
         var attempt = 0
-        var checkPortal=if(retryPortal) networkEpoch.generation else null
+        var checkPortal:Long?=null
         var resumeRequired=core!=null
         val recovery=RecoveryDecision(SystemClock::elapsedRealtime,::jitter)
         var previousGeneration = -1L

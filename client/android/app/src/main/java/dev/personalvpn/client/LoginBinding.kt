@@ -74,7 +74,7 @@ internal object LoginRoutes {
         val webHosts=if(sites.mode==Action.Disabled) emptySet() else sites.rules
             .filter { it.kind=="IP" && it.action==Action.Bypass }
             .flatMap { SiteTargets.parse(it.kind,it.target) }
-            .filter { it.endsWith("/32") && ':' !in it || it.endsWith("/128") }.toSet()
+            .filter { it.endsWith(if (':' in it) "/128" else "/32") }.toSet()
         val doc = JSONObject(content)
         val route = doc.getJSONObject("route")
         val rules = JSONArray()
