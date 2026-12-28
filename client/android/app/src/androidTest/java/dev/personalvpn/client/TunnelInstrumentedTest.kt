@@ -20,6 +20,10 @@ import org.junit.Before
 import org.junit.After
 import org.junit.runner.RunWith
 import java.net.NetworkInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 @RunWith(AndroidJUnit4::class)
 class TunnelInstrumentedTest {
@@ -714,13 +718,34 @@ class TunnelInstrumentedTest {
                     assertEquals("First complete health failure retains core", stopped, Repository.logs.value.count { it.code == "core.stopped" })
                     // First live stream, an optional sign-in check and a bounded
                     // paused-policy recheck must precede full transport replacement.
-                    waitFor("Consecutive failure restarts transport", 3*PeregrineSpec.RECOVERY_INTERVAL_MS/1000+10) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
+                    // Polling every 300 ms can leave the fixture returning 503
+                    // to the replacement core. End the outage on the actual stop
+                    // event, before the service can start the next verification.
+                    runBlocking(Dispatchers.Unconfined) {
+                        withTimeout(3L * PeregrineSpec.RECOVERY_INTERVAL_MS + 10_000L) {
+                            Repository.logs.first { events ->
+                                events.count { it.code == "core.stopped" } > stopped
+                            }
+                            Repository.instrumentedHealthFailure = 0
+                        }
+                    }
                     assertTrue("P5 bounded fresh stream first",Repository.logs.value.any {
                         it.sequence>marker && it.code=="recovery.fresh_stream"
                     })
-                    Repository.instrumentedHealthFailure = 0
                     waitFor("Automatic recovery without a user command") { Repository.state.value.status == "Connected" }
-                    val outage = Repository.logs.value.filter { it.sequence > outageStart }.map { it.code }
+                    val events = Repository.logs.value.filter { it.sequence > outageStart }
+                    val outage = events.map { it.code }
+                    println("Recovery order " + events.filter {
+                        it.code.startsWith("core.") || it.code.startsWith("recovery.") ||
+                            it.code=="health.verified" || it.code=="capture.released"
+                    }.joinToString { event ->
+                        val mode = if (event.code == "recovery.direct_retained") event.detail.substringAfter("policy=") else ""
+                        "${event.sequence} ${event.code} $mode"
+                    })
+                    assertTrue("Both live and paused Bypass were retained before restarting",
+                        events.takeWhile { it.code != "recovery.transport_restart" }
+                            .filter { it.code == "recovery.direct_retained" }
+                            .map { it.detail.substringAfter("policy=") }.distinct() == listOf("live", "paused"))
                     val retained = outage.indexOf("recovery.direct_retained")
                     val paused = outage.lastIndexOf("recovery.direct_retained")
                     assertTrue("Bypass stays available on both the first live retry and subsequent paused backoff",

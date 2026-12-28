@@ -307,11 +307,21 @@ class CompatibilityTest {
         control("set/open")
         cm.reportNetworkConnectivity(initial,true)
         requireState("validated return to original Wi-Fi",65) {
+            // A successful fallback to cellular is not a verified Wi-Fi return.
+            // Match the latest route and its verification, within the original deadline.
+            val events = Repository.logs.value
+            val route = events.lastOrNull { it.code=="network.changed" }
+            val generation = route?.detail?.substringBefore(';')
             wifi==initial && cell==mobile && valid && !portal && cm.activeNetwork==vpn &&
-                current.status=="Connected" && Repository.logs.value.any {
-                    it.sequence>seq && it.code=="network.changed" && "transport=wifi;" in it.detail
-                } && Repository.logs.value.any { it.sequence>seq && it.code=="health.verified" }
+                current.status=="Connected" && route!=null && route.sequence>seq &&
+                "transport=wifi;" in route.detail && events.any {
+                    it.sequence>route.sequence && it.code=="health.verified" &&
+                        it.detail.substringBefore(';')==generation
+                }
         }
+        println("Validated Wi-Fi return $proto " + Repository.logs.value.filter {
+            it.sequence>seq && it.code in setOf("network.changed","network.selection","health.target_failed","health.verified")
+        }.joinToString { it.code+" "+it.detail })
         probe("returned")
         probe("returned-guard",shared)
         check(wifi==initial && cell==mobile && cm.activeNetwork==vpn)
