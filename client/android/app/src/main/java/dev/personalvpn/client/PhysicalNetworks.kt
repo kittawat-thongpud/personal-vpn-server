@@ -9,6 +9,7 @@ internal data class PhysicalNetwork(val network: Network, val capabilities: Netw
 internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null,
     // Retain validation edges even when ConnectivityManager callbacks coalesce.
     val restoration: Long = 0) {
+    fun retryObservation() = RetryObservation(generation, restoration)
     fun signal(failed:Boolean=false):Underlay {
         val item=physical ?: return Underlay.NoLink
         if(BuildConfig.DEBUG && Repository.instrumentedDiagnostics) {

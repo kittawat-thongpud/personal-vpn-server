@@ -4,6 +4,16 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.withTimeoutOrNull
 
+// Compare against the failed probe, not the start of a possibly long-lived
+// verified session. A queued validation from that session is already consumed.
+internal data class RetryObservation(val generation: Long, val restoration: Long) {
+    fun trigger(latest: RetryObservation): String? = when {
+        generation != latest.generation -> "generation_changed"
+        restoration != latest.restoration -> "validation_returned"
+        else -> null
+    }
+}
+
 // A queued callback from the old network must not consume the retry backoff.
 // A genuine change may wake it immediately; cancellation always remains prompt.
 internal suspend fun awaitNetworkChange(events: ReceiveChannel<Unit>, timeoutMs: Long, changed: () -> Boolean) {

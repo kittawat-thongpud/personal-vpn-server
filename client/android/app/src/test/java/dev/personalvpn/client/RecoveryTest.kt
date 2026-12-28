@@ -6,6 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun validationDuringHealthySessionCannotWakeLaterFailure() = runBlocking {
+        val events = Channel<Unit>(Channel.CONFLATED)
+        val initial = RetryObservation(7, 0)
+        val failedAt = initial.copy(restoration = 1)
+        var current = failedAt
+        events.trySend(Unit)
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+            awaitNetworkChange(events, 30_000) { failedAt.trigger(current) != null }
+        }
+        assertNull(failedAt.trigger(current))
+        assertTrue(waiting.isActive)
+        current = current.copy(restoration = 2)
+        events.trySend(Unit)
+        withTimeout(1_000) { waiting.await() }
+        assertEquals("validation_returned", failedAt.trigger(current))
+        assertEquals("generation_changed", failedAt.trigger(current.copy(generation = 8)))
+    }
+
     @Test fun bindingIncludesBothNetworkAndInterface() {
         val initial=physicalBinding("101","wlan0")
         assertNotEquals(initial,physicalBinding("101","rmnet0"))

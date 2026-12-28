@@ -48,7 +48,10 @@ replace('$harness/server.py', '$harness/compat_server.py')
 replace('adb shell svc wifi enable', '''adb reverse tcp:19191 tcp:18181
 adb shell settings put global mobile_data_always_on 1
 if [[ "$SUITE" == handover ]]; then
-    adb shell settings put global mobile_data_always_on 1
+    # This AP has an HTTP listener only. Android 14 NetworkMonitor reads
+    # this switch from DeviceConfig when creating each physical network.
+    adb shell device_config put connectivity captive_portal_use_https 0
+    test "$(adb shell device_config get connectivity captive_portal_use_https)" = 0
 fi
 adb shell settings put global captive_portal_mode 1
 adb shell settings put global captive_portal_use_https 0
@@ -80,6 +83,10 @@ replace('adb shell pm grant', '''if [[ "$SUITE" == dual || "$SUITE" == renewal |
 fi
 adb shell pm grant''')
 replace('  timeout 8 "$adb_binary" emu kill', '''  {
+    if [[ "$SUITE" == handover ]]; then
+        adb shell device_config get connectivity captive_portal_use_https
+        adb shell dumpsys network_stack | grep -E 'NetworkMonitor|PROBE_|Validation result' | tail -60 || true
+    fi
     adb shell cmd wifi status
     adb shell cmd wifi list-networks
     adb shell cmd wifi list-scan-results
