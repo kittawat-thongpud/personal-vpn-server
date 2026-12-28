@@ -3,7 +3,7 @@ package dev.personalvpn.client
 internal enum class Underlay { NoLink, Offline, Portal, Unknown, Validated }
 internal data class Decision(val state:VpnState,val reason:ReasonCode?=null,val retry:Int=0,val due:Long?=null)
 
-internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
+internal class RecoveryDecision(private val clock:()->Long) {
     var current=Decision(VpnState.Disconnected)
         private set
     var epoch=0L
@@ -18,7 +18,25 @@ internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
         current=Decision(state,reason,retries,after?.let { clock()+it })
         return current
     }
-    private fun reset() { retries=0; soft=0; confirmed=false; lastRx=null }
+    // A single outage spans underlay changes. Skip missed slots after sleep
+    // rather than launching a burst or extending the deadline by probe time.
+    private var deadline:Long?=null
+    private fun reset() { deadline=null; retries=0; soft=0; confirmed=false; lastRx=null }
+    fun expired()=deadline?.let { clock()>=it }==true
+    fun expireIfDue(generation:Long):Boolean {
+        if(generation!=epoch || dormant || !expired()) return false
+        set(VpnState.Paused,ReasonCode.RetryExhausted)
+        return true
+    }
+    private fun schedule(state:VpnState,reason:ReasonCode):Decision {
+        val now=clock()
+        val end=checkNotNull(deadline)
+        val elapsed=now-(end-PeregrineSpec.RECOVERY_WINDOW_MS)
+        val interval=PeregrineSpec.RECOVERY_INTERVAL_MS
+        val next=minOf(end,now+interval-elapsed%interval)
+        current=Decision(state,reason,retries,next)
+        return current
+    }
     fun start(next:Long,link:Underlay,user:Boolean=false):Decision {
         if(!user && (next<=epoch || current.state==VpnState.ActionRequired || current.reason==ReasonCode.UserCancelled)) return current
         if(user || current.reason==ReasonCode.RetryExhausted) reset()
@@ -59,7 +77,7 @@ internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
     fun payload(generation:Long) {
         if(generation==epoch && confirmed && !dormant) lastRx=clock()
     }
-    fun shouldProbe(generation:Long)=generation==epoch && !fresh &&
+    fun shouldProbe(generation:Long)=generation==epoch && !fresh && !expired() &&
         current.state in setOf(VpnState.Connected,VpnState.Verifying,VpnState.Degraded,VpnState.Reconnecting) &&
         (current.due ?: 0L)<=clock()
     fun probe(generation:Long,link:Underlay,failure:ReasonCode?):Decision {
@@ -70,16 +88,18 @@ internal class RecoveryDecision(val clock:()->Long,val jitter:()->Int) {
         }
         if(link==Underlay.NoLink) return observe(generation,link)
         if(failure==null || (fresh && failure!=ReasonCode.CaptureMismatch)) {
-            retries=0; soft=0; confirmed=true
+            deadline=null; retries=0; soft=0; confirmed=true
             return set(VpnState.Connected)
         }
         if(failure==ReasonCode.CaptureMismatch) { confirmed=false; lastRx=null }
-        if(link==Underlay.Offline || link==Underlay.Portal) return path(link)
+        if(deadline==null) deadline=clock()+PeregrineSpec.RECOVERY_WINDOW_MS
+        if(expireIfDue(generation)) return current
+        if(link==Underlay.Offline || link==Underlay.Portal) {
+            val wait=path(link)
+            return schedule(wait.state,checkNotNull(wait.reason))
+        }
         if(soft<PeregrineSpec.SOFT_VERIFY_ROUNDS) { soft++; return set(VpnState.Degraded,failure,PeregrineSpec.BACKOFF_BASE_MS) }
-        if(retries>=PeregrineSpec.RETRY_CAP) return set(VpnState.Paused,ReasonCode.RetryExhausted)
-        val pct=jitter().coerceIn(-PeregrineSpec.JITTER_PERCENT,PeregrineSpec.JITTER_PERCENT)
-        val ms=minOf(PeregrineSpec.BACKOFF_MAX_MS,(PeregrineSpec.BACKOFF_BASE_MS shl retries)*(100+pct)/100)
         retries++
-        return set(VpnState.Reconnecting,failure,ms)
+        return schedule(VpnState.Reconnecting,failure)
     }
 }

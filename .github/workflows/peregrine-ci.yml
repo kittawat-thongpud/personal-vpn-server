@@ -1,7 +1,7 @@
 name: Peregrine phase checks
 on:
   push:
-    branches: [reforge/v1-peregrine, codex/production-105]
+    branches: [reforge/v1-peregrine, codex/production-105, codex/smart-recovery-106]
     paths-ignore: [.github/peregrine-handoff.json]
   pull_request:
     branches: [reforge/v1-peregrine]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   p1-baseline:
-    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106')
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
     runs-on: ubuntu-24.04
@@ -29,7 +29,7 @@ jobs:
           test "$(git show "$old:VERSION")" = 0.1.1
           cmp VERSION client/VERSION
       - name: Verify private key entry against 0.9.8 release certificate
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106')
         env:
           STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -115,10 +115,10 @@ jobs:
           if ! command -v nft; then sudo apt-get update -qq && sudo apt-get install -y nftables; fi
           sudo GITHUB_ACTIONS=true unshare -n bash scripts/ci/firewall.sh
       - name: Export tested production images
-        if: github.ref == 'refs/heads/codex/production-105'
+        if: github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106'
         run: bash scripts/ci/export-images.sh amd64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.ref == 'refs/heads/codex/production-105'
+        if: github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106'
         with:
           name: images-amd64-${{ github.sha }}-${{ github.run_attempt }}
           path: images/
@@ -204,17 +204,17 @@ jobs:
       - name: Verify each ELF
         run: python3 scripts/ci/abi.py client/android/app/libs/personalvpn.aar client/android/app/build/outputs/apk/debug/app-debug.apk
       - name: Build isolated non-debuggable release without key material
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         working-directory: client/android
         run: PEREGRINE_UNSIGNED=1 "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --no-daemon :app:assembleRelease
       - name: Sign only the verified branch candidate
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         env:
           STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: bash scripts/ci/android-sign.sh
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         with:
           path: android-stage
           key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
@@ -405,13 +405,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --name "emulator-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir client/android
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         with:
           path: android-stage
           key: p4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-android
           fail-on-cache-miss: true
       - name: Prepare exact signed upgrade candidate
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106') && contains(fromJSON(needs.p1-baseline.outputs.jobs), 'p4-upgrade-package')
         run: |
           (cd android-stage && sha256sum -c SHA256SUMS-android.txt)
           version=$(cat client/VERSION)
@@ -419,7 +419,7 @@ jobs:
           cp "android-stage/PersonalVPN-Android-$version.apk" client/android/app/build/outputs/apk/release/app-release.apk
           echo "CLIENT_VERSION=$version" >> "$GITHUB_ENV"
       - name: P2 Android service, TUN ownership and cancellation
-        timeout-minutes: 22
+        timeout-minutes: 28
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash client/android/test-emulator.sh
@@ -676,7 +676,7 @@ jobs:
           python3 scripts/ci/stage_peregrine.py check
           cat qualified/CLIENT-RELEASE.json qualified/server.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.ref == 'refs/heads/codex/production-105'
+        if: github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106'
         with:
           name: installers-${{ github.sha }}-${{ github.run_attempt }}
           path: client-stage/

@@ -10,6 +10,10 @@ internal suspend fun awaitNetworkChange(events: ReceiveChannel<Unit>, timeoutMs:
     withTimeoutOrNull(timeoutMs) { while (!changed()) events.receive() }
 }
 
+internal fun restoredLink(previous:Underlay, current:Underlay) =
+    (current==Underlay.Validated && previous!=Underlay.Validated) ||
+        (previous in setOf(Underlay.Offline,Underlay.Portal) && current==Underlay.Unknown)
+
 internal class SessionBlocked(val category: String, val networkGeneration: Long? = null) : Exception(category)
 internal class StaleNetwork : CancellationException("Network generation changed")
 

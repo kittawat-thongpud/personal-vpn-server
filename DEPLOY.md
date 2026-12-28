@@ -1,4 +1,4 @@
-# Deploy Personal VPN · Peregrine 1.0.5
+# Deploy Personal VPN · Peregrine 1.0.6
 
 For 1.0.5 the Hysteria server image uses upstream 2.13.0 with a Linux UDP receive patch. Each forwarding socket requires 384 KiB effective receive memory. The standard listener uses 416 KiB. Check that the host permits at least 212992 bytes in net.core.rmem_max before switching images. No global sysctl change or added pacing is part of this release. A socket clamped below its target fails its buffer check. Keep the previous image and configuration together for rollback. Existing client profiles and the REALITY transport are unchanged.
 

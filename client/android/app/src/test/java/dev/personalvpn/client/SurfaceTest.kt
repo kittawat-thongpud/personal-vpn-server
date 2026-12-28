@@ -11,6 +11,11 @@ class SurfaceTest {
         for(item in listOf("abc","192.0","test.example","2001:","private")) assertFalse(safe.detail.contains(item))
         for(item in listOf("explicit_user","policy_direct","ttfb","elapsed_ms=301","tls:4")) assertTrue(safe.detail.contains(item))
     }
+    @Test fun safeNetworkEventsKeepOnlyDiagnosticMetadata() {
+        val safe=BackendEvent(1,1,"INFO","network.changed",
+            "generation=42; transport=wifi; validated=false; change=handover; trigger=validation_returned; ssid=example; address=192.0.2.1").safe()
+        assertEquals("generation=42 transport=wifi validated=false change=handover trigger=validation_returned",safe.detail)
+    }
     @Test fun contrastInBothThemes() {
         for(key in VpnState.values()) for(light in listOf(true,false)) {
             val colors=powerAppearance(TunnelState(key.name),light)

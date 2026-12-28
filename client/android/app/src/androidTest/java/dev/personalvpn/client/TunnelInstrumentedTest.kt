@@ -855,17 +855,26 @@ class TunnelInstrumentedTest {
             })
             println("F6 authenticated RX suppressed unhealthy echo checks")
             waitFor("F4 after RX stopped",50) { Repository.state.value.status=="Degraded" }
-            waitFor("F4 bounded retry pause",115) { Repository.state.value.status=="Paused" }
+            waitFor("F4 beyond the former five-retry cutoff",190) {
+                Repository.logs.value.any { it.sequence>last && it.code=="recovery.attempt" && it.detail.startsWith("attempt=6 ") }
+            }
             val history=Repository.logs.value.filter { it.sequence>last }
             assertEquals(1,history.count { it.code=="health.degraded" })
-            val attempts=history.filter { it.code=="recovery.attempt" }.map { it.detail.substringAfter("attempt=").substringBefore(" ").toInt() }
-            assertEquals(listOf(1,2,3,4,5),attempts)
+            val attempts=history.filter { it.code=="recovery.attempt" }
+            assertEquals((1..6).toList(),attempts.map { it.detail.substringAfter("attempt=").substringBefore(" ").toInt() })
+            assertEquals(5,history.count { it.code=="recovery.wake" && it.detail.contains("trigger=timer") })
+            assertFalse(history.any { it.code=="state.paused" })
             assertEquals(initial,captureName())
+            waitFor("F4 timed retry scheduled",5) { Repository.state.value.status=="Reconnecting" }
             val checkpoint=Repository.logs.value.last().sequence
             Thread.sleep(3500)
-            assertEquals("Paused",Repository.state.value.status)
+            assertEquals("Reconnecting",Repository.state.value.status)
             assertFalse(Repository.logs.value.any { it.sequence>checkpoint && it.code in setOf("backend.retry","health.trace","core.started") })
-            println("F4 one soft round, five retries, no probes after pause")
+            Repository.instrumentedHealthFailure=0
+            waitFor("F4 restored without a network change",40) { Repository.state.value.status=="Connected" }
+            assertEquals(initial,captureName())
+            assertTrue(probe())
+            println("F4 same network recovered after six 30-second slots with same capture")
             stop()
         } finally {
             Repository.instrumentedUnderlay=null

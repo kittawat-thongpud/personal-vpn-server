@@ -2,7 +2,7 @@
 set -euo pipefail
 arch=$1
 version=v$(cat VERSION)
-test "$version" = v1.0.5
+[[ $version == v1.0.5 || ( $version == v1.0.6 && $GITHUB_REF_NAME == codex/smart-recovery-106 ) ]]
 test "$RUNNER_ENVIRONMENT" = github-hosted
 mkdir images
 docker tag personal-vpn/xray:26.10.31 "personal-vpn/xray:$version-$arch"

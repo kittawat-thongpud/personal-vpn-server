@@ -50,6 +50,8 @@ public static class PeregrineSpec
     public const int PROBE_STAGE_TIMEOUT_MS = 5000;
     public const int PROXY_HTTP_PORT = 17890;
     public const int PROXY_SOCKS_PORT = 17891;
+    public const int RECOVERY_INTERVAL_MS = 30000;
+    public const int RECOVERY_WINDOW_MS = 1800000;
     public const int RETRY_CAP = 5;
     public const int SCHEMA_VERSION = 1;
     public const int SERVER_PORT = 443;

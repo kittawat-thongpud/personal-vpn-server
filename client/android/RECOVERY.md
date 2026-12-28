@@ -1,4 +1,4 @@
-# Android recovery · Peregrine 1.0.5
+# Android recovery · Peregrine 1.0.6
 
 1. For a stalled connection tap **Cancel** during Preparing, Connecting, Verifying or Reconnecting. Check for Paused with protection retained. **Retry** starts another attempt. **Disconnect** ends the VPN session.
 2. After a Wi-Fi or mobile-data change, inspect the new network generation and latest health result. Old-generation results cannot confirm a new path. With no usable network, waiting can be expected. A verified VPN can stay Connected when Android's validation service is unreachable.
@@ -6,6 +6,10 @@
 4. To keep the session active, go Home without swiping away the task. For unexpected shutdowns check **Settings → Apps → Personal VPN → Battery**. On Samsung also check **Battery → Background usage limits** for sleeping or deep sleeping apps. Names vary by OS version. Enable notifications for ongoing controls. Manual-only recommendations cannot verify every vendor setting.
 5. Removing the task requests disconnect. Force-stop, revoked permission and another VPN taking over end app-managed capture. Confirm the status in Android VPN settings if the process disappeared. Reopen, review permission and reconnect before relying on [app locks](ROUTING.md).
 
-## Smart recovery in 1.0.5
+## Smart recovery in 1.0.6
 
-After a monitor failure, fresh tunnel receive activity within the 15-second window can recover a previously verified session on the same network generation. The counter baseline is taken after the checks. Direct traffic cannot qualify. A capture failure, rejected credentials or cancellation prevents that recovery. The first eligible retry can open a fresh verification stream on the live core. A persistent failure follows the bounded retry and transport replacement policy. A direct path for Wi-Fi sign-in still requires an applicable Bypass rule. On an unvalidated link with Bypass, the live-stream retry leaves one check available after the browser finishes signing in. If that check also fails, the transport is replaced. The overall retry limit is unchanged.
+After a monitor failure, fresh tunnel receive activity within the 15-second window can recover a previously verified session on the same network generation. The counter baseline is taken after the checks. Direct traffic cannot qualify. A capture failure, rejected credentials or cancellation prevents that recovery. The first eligible retry can open a fresh verification stream on the live core. A persistent failure follows the bounded retry and transport replacement policy. A direct path for Wi-Fi sign-in still requires an applicable Bypass rule. On an unvalidated link with Bypass, the live-stream retry leaves one check available after the browser finishes signing in.
+
+A transient network failure starts a 30-minute window with retries every 30 seconds. If the sign-in page grants access silently, the next protected check can resume the session on the same Wi-Fi. A new validation event can wake it sooner. Automatic attempts stop when the window expires. Use Retry or wait for connectivity to return. Cancel keeps the session paused even if the network changes.
+
+The login policy stays available through retries. Inspector exports include the network generation, transport, validation and wake trigger. No Wi-Fi name or device address is required.

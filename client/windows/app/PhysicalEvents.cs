@@ -8,7 +8,7 @@ using System.Threading;
 
 namespace PersonalVpn;
 
-internal sealed record PhysicalObservation(string Identity,Underlay Link,long Notified);
+internal sealed record PhysicalObservation(string Identity,Underlay Link,long Notified,string Transport="unknown");
 
 [ComVisible(true),Guid("DCB00007-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IConnectionEvents
@@ -106,8 +106,12 @@ public sealed class PhysicalEvents : IConnectionEvents, IDisposable
             var props=active.GetIPProperties();
             var key=active.Id+"/"+string.Join(",",props.GatewayAddresses.Select(g=>g.Address.ToString()).Order())+
                 "/"+string.Join(",",props.UnicastAddresses.Select(a=>a.Address.ToString()).Order());
-            try { return new(key,Signal(Guid.Parse(active.Id)),notified); }
-            catch(COMException) { return new(key,Underlay.Unknown,notified); }
+            string transport=active.NetworkInterfaceType switch {
+                NetworkInterfaceType.Wireless80211=>"wifi", NetworkInterfaceType.Ethernet=>"ethernet",
+                NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2=>"cellular", _=>"other"
+            };
+            try { return new(key,Signal(Guid.Parse(active.Id)),notified,transport); }
+            catch(COMException) { return new(key,Underlay.Unknown,notified,transport); }
         }
         catch(Exception e) when(e is NetworkInformationException or System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException)
         { return new("",Underlay.Unknown,notified); }

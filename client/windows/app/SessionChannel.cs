@@ -38,7 +38,8 @@ internal record SessionRequest(string Operation, Guid Session, Settings? Configu
 internal record SessionReply(Guid Session, string State, string Reason, string ExitIp,
     long Sent, long Received, int Locks, long Generation, string? Bypass = null, int CorePid = 0, string Mode = "", int ExcludedPrefixes = 0,
     string? HealthTrace=null,int Retries=0,long? Due=null,long NetworkEventMs=0, string? Diagnosis=null, int LeasedRows=0,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RequiresDisconnect=false);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RequiresDisconnect=false,
+    string? RecoveryTrigger=null, string? PhysicalSignal=null, string? Transport=null);
 internal static class SessionChannel
 {
     private const string Name = "PersonalVpnService.Peregrine.1";

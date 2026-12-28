@@ -1,4 +1,4 @@
-# Routing · Peregrine 1.0.5
+# Routing · Peregrine 1.0.6
 
 ## Decide a route
 

@@ -16,6 +16,10 @@ class Admission(unittest.TestCase):
         for event,version in [("workflow_dispatch",dev),("push","1.0.0"),("push","1.0.1"),("push","1.0.2"),("push","1.0.3"),("push","1.0.4")]:
             self.assertEqual(select(event,BRANCH,version,"",[]),ROLES)
         self.assertEqual(select("push","codex/production-105","1.0.5","",[]),ROLES)
+        self.assertEqual(select("push","codex/smart-recovery-106","1.0.6","",[]),ROLES)
+        for event,version in [("pull_request","1.0.6"),("push","1.0.5"),("push","1.0.6-rc.1")]:
+            with self.assertRaises(ValueError):
+                select(event,"codex/smart-recovery-106",version,"",[])
         for event,version in [("pull_request","1.0.5"),("push","1.0.5-rc.1"),("push","1.0.6")]:
             with self.assertRaises(ValueError):
                 select(event,"codex/production-105",version,"",[])
@@ -40,7 +44,7 @@ class Admission(unittest.TestCase):
         self.assertNotIn("continue-on-error",yaml)
         for step in yaml.split("      - "):
             if "secrets." in step:
-                self.assertIn("if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105')",step)
+                self.assertIn("if: github.event_name == 'push' && (github.ref == 'refs/heads/reforge/v1-peregrine' || github.ref == 'refs/heads/codex/production-105' || github.ref == 'refs/heads/codex/smart-recovery-106')",step)
         for role in ROLES - {"p1-baseline"}:
             self.assertIn("contains(fromJSON(needs.p1-baseline.outputs.jobs), '"+role+"')",yaml.split("  "+role+":\n")[1].split("    runs-on:")[0])
 

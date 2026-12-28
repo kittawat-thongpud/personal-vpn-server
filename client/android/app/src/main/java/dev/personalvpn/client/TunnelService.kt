@@ -363,8 +363,7 @@ class TunnelService : VpnService() {
         (PeregrineSpec.BACKOFF_BASE_MS.toLong() shl (attempt-1).coerceIn(0,PeregrineSpec.RETRY_CAP))*(100+jitter())/100)
     // Return a one-shot permission to check the authenticated tunnel on this
     // generation. A browser login need not generate a ConnectivityManager event.
-    private suspend fun awaitPath(epoch:NetworkEpoch,reason:VpnState):Boolean {
-        val signal=epoch.signal(true)
+    private suspend fun awaitPath(epoch:NetworkEpoch,reason:VpnState,due:Long?=null):Boolean {
         if (core?.setPaused(true)==false) {
             closeCore()
             throw SessionBlocked("capture_unavailable")
@@ -374,24 +373,26 @@ class TunnelService : VpnService() {
             else -> reason.name
         },true,reason!=VpnState.Paused,when(reason) {
             VpnState.CaptivePortal->"Sign in to Wi-Fi"
-            VpnState.Paused->"Retry limit reached. Waiting for another network or Retry."
+            VpnState.Paused->"Retry limit reached after 30 minutes. Waiting for network or Retry."
             else->"Waiting for a usable connection"
         })
         fun changed():Boolean {
             val current=networkEpoch
-            if(current.generation!=epoch.generation) return true
+            if(current.generation!=epoch.generation || current.restoration!=epoch.restoration) return true
             return when(reason) {
-                VpnState.Paused -> signal!=Underlay.Validated && current.signal(true)==Underlay.Validated
                 VpnState.CaptivePortal -> current.signal(true)!=Underlay.Portal
                 VpnState.WaitingForInternet -> current.signal(true)!=Underlay.Offline
                 else -> false
             }
         }
         if(reason==VpnState.CaptivePortal || reason==VpnState.WaitingForInternet)
-            awaitNetworkChange(wake,PeregrineSpec.PASSIVE_VETO_WINDOW_MS.toLong(),::changed)
+            awaitNetworkChange(wake,due?.let { (it-SystemClock.elapsedRealtime()).coerceAtLeast(0) }
+                ?: PeregrineSpec.PASSIVE_VETO_WINDOW_MS.toLong(),::changed)
         else while(!changed()) wake.receive()
         currentCoroutineContext().ensureActive()
         val recheck=!changed()
+        if(!recheck) Repository.log("INFO","recovery.wake","generation="+networkEpoch.generation+
+            " trigger="+if(networkEpoch.generation!=epoch.generation) "generation_changed" else "validation_returned")
         if(recheck) Repository.log("INFO","recovery.wait_recheck","scope=tunnel generation="+epoch.generation+" state="+reason.name)
         return recheck
     }
@@ -422,7 +423,7 @@ class TunnelService : VpnService() {
         var checkPortal:Long?=null
         var resumeRequired=core!=null
         var retainedRetryGeneration:Long?=null
-        val recovery=RecoveryDecision(SystemClock::elapsedRealtime,::jitter)
+        val recovery=RecoveryDecision(SystemClock::elapsedRealtime)
         var previousGeneration = -1L
         var appliedPath: String? = corePath
         try {
@@ -434,6 +435,19 @@ class TunnelService : VpnService() {
                     attempt = recovery.current.retry
                     delay(250)
                     if (networkEpoch.generation != epoch.generation) continue
+                }
+                // A delayed timer must never start a catch-up probe after sleep.
+                if(recovery.expireIfDue(epoch.generation) || recovery.current.state==VpnState.Paused) {
+                    retainedRetryGeneration=null
+                    checkPortal=null
+                    Repository.log("WARN","recovery.expired","generation="+epoch.generation+" attempt="+recovery.current.retry)
+                    awaitPath(epoch,VpnState.Paused)
+                    resumeRequired=true
+                    if(networkEpoch.generation==epoch.generation) {
+                        recovery.start(epoch.generation,networkEpoch.signal(),true)
+                        attempt=0
+                    }
+                    continue
                 }
                 val physical = epoch.physical
                 if (physical == null || physical.choice.suspended) {
@@ -533,16 +547,11 @@ class TunnelService : VpnService() {
                     if (networkEpoch.generation != epoch.generation) continue
                     val decision=if(error is RetryHealth) error.decision else
                         recovery.probe(epoch.generation,networkEpoch.signal(true),ReasonCode.EndpointDial)
-                    if(decision.state in setOf(VpnState.Paused,VpnState.CaptivePortal,VpnState.WaitingForNetwork,VpnState.WaitingForInternet)) {
+                    if(decision.state==VpnState.Paused) continue
+                    if(decision.state in setOf(VpnState.CaptivePortal,VpnState.WaitingForNetwork,VpnState.WaitingForInternet)) {
                         retainedRetryGeneration=null
-                        if(awaitPath(epoch,decision.state)) checkPortal=epoch.generation
+                        if(awaitPath(epoch,decision.state,decision.due)) checkPortal=epoch.generation
                         resumeRequired=true
-                        if(decision.state==VpnState.Paused && networkEpoch.generation==epoch.generation) {
-                            // Only an exhausted retry budget can reach this wait.
-                            // User cancellation owns a separate, dormant worker.
-                            recovery.start(epoch.generation,networkEpoch.signal(),true)
-                            attempt=0
-                        }
                         continue
                     }
                     attempt=decision.retry
@@ -580,21 +589,24 @@ class TunnelService : VpnService() {
                     awaitNetworkChange(wake, delayMs) {
                         val latest = networkEpoch
                         latest.generation != epoch.generation ||
-                            (!physical.choice.validated && latest.physical?.choice?.validated == true)
+                            latest.restoration != epoch.restoration
                     }
                     val latest = networkEpoch
                     val wakeReason = when {
                         latest.generation != epoch.generation -> "generation_changed"
-                        !physical.choice.validated && latest.physical?.choice?.validated == true -> "validation_returned"
+                        latest.restoration != epoch.restoration -> "validation_returned"
                         else -> null
                     }
                     if (wakeReason != null) Repository.log("INFO", "backend.retry_woken",
                         "generation=${latest.generation}; previous_generation=${epoch.generation}; reason=$wakeReason; elapsed_ms=${SystemClock.elapsedRealtime() - retryStarted}; stage=$phase.")
                     // A live stream can fail while the browser is still signing in.
                     // Reserve the existing paused-policy recheck in that case. If
-                    // it too fails, rebuild when the next bounded retry is due.
+                    // it too fails, refresh the transport at the next slot.
                     currentCoroutineContext().ensureActive()
                     if (!desired || destroyed || !ownsSession || command != commandGeneration.get()) return
+                    if(recovery.expired()) continue
+                    Repository.log("INFO","recovery.wake","generation="+latest.generation+
+                        " trigger="+(wakeReason?:"timer")+" elapsed_ms="+(SystemClock.elapsedRealtime()-retryStarted))
                     val link = latest.signal(true)
                     val samePath = wakeReason == null && link in setOf(Underlay.Validated, Underlay.Unknown)
                     if ((!resumeRequired && !freshStream) || !samePath) {
@@ -603,13 +615,18 @@ class TunnelService : VpnService() {
                         retainedRetryGeneration=null
                         Repository.log("INFO","recovery.sign_in_retry_reserved","generation=${latest.generation} attempt=$attempt")
                     } else if (retainedRetryGeneration == latest.generation) {
-                        Repository.log("WARN", "recovery.transport_restart",
-                            "generation=${latest.generation} attempt=$attempt capture=retained")
                         retainedRetryGeneration=null
-                        resumeRequired=false
                         recovery.discardTransport()
-                        closeCore()
-                        appliedPath=null
+                        if (preserveBypass && core?.running()==true) {
+                            // Keep the policy engine and the login path alive.
+                            core?.networkChanged()
+                            Repository.log("INFO","recovery.transport_refresh","generation=${latest.generation} attempt=$attempt")
+                        } else {
+                            Repository.log("WARN","recovery.transport_restart","generation=${latest.generation} attempt=$attempt capture=retained")
+                            resumeRequired=false
+                            closeCore()
+                            appliedPath=null
+                        }
                     } else {
                         retainedRetryGeneration=latest.generation
                     }
@@ -684,6 +701,7 @@ class TunnelService : VpnService() {
                     continue
                 }
             }
+            if(recovery.expireIfDue(epoch.generation)) throw RetryHealth(recovery.current,IOException("Retry window elapsed"))
             var result: String? = null
             var lastFailure: Exception = IOException("HTTPS health failed")
             var failure = ReasonCode.ProbeUnavailable
@@ -872,7 +890,9 @@ class TunnelService : VpnService() {
             val addressing=before.physical?.links?.addresses?.toSet()!=selected?.links?.addresses?.toSet() ||
                 before.physical?.links?.routes?.toSet()!=selected?.links?.routes?.toSet()
             val changed = previous?.generationKey != choice?.generationKey || dnsChanged || addressing
-            val epoch = NetworkEpoch(before.generation + if (changed) 1 else 0, selected)
+            val observed = NetworkEpoch(before.generation + if (changed) 1 else 0, selected, before.restoration)
+            val epoch = if(!changed && restoredLink(before.signal(true),observed.signal(true)))
+                observed.copy(restoration=before.restoration+1) else observed
             // Connected belongs to a verified generation. Invalidate it under
             // the same lock as health.verified, before publishing the new
             // route. Otherwise a caller can start DNS on a path still rebinding
@@ -896,7 +916,7 @@ class TunnelService : VpnService() {
             selectionLogKey = logKey
             val transport = when { selected == null -> "none"; choice?.wifi == true -> "wifi"; selected.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"; else -> "other" }
             if (reportSelection && desired) Repository.log("INFO", "network.selection",
-                "generation=${epoch.generation}; reason=${selection.reason}; trigger=${if (failedEpoch == null) "physical_update" else "health_threshold"}; transport=$transport; usable=$candidates; validated=${choice?.validated == true}.")
+                "generation=${epoch.generation}; reason=${selection.reason}; trigger=${if (failedEpoch == null) "physical_update" else "health_threshold"}; transport=$transport; usable=$candidates; validated=${choice?.validated == true}")
             // Health rejection and CM callbacks may race. Commit the metadata,
             // log and cancellation with this generation, before a newer cycle
             // can publish itself under the same lock.

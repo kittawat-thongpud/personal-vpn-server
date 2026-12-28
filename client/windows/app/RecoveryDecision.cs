@@ -8,7 +8,7 @@ internal sealed record Decision(VpnState State,ReasonCode? Reason=null,int Retry
 
 // Single writer, monotonic times. A generation is one underlay + core pair.
 // The UI, diagnostics and retries consume this decision, never latency samples.
-internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
+internal sealed class RecoveryDecision(Func<long> clock)
 {
     internal Decision Current { get; private set; } = new(VpnState.Disconnected);
     internal long Epoch { get; private set; }
@@ -19,7 +19,23 @@ internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
     private bool dormant => Current.State is VpnState.Paused or VpnState.ActionRequired;
     private Decision Set(VpnState state,ReasonCode? reason=null,int? after=null) =>
         Current=new(state,reason,retries,after is int ms ? clock()+ms : null);
-    private void Reset() { retries=soft=0; confirmed=false; lastRx=null; }
+    // Use the same monotonic slots as Android, including time spent probing.
+    private long? deadline;
+    private void Reset() { deadline=null; retries=soft=0; confirmed=false; lastRx=null; }
+    private bool Expired => deadline is long end && clock()>=end;
+    internal bool ExpireIfDue(long epoch)
+    {
+        if(epoch!=Epoch || dormant || !Expired) return false;
+        Set(VpnState.Paused,ReasonCode.RetryExhausted);
+        return true;
+    }
+    private Decision Schedule(VpnState state,ReasonCode reason)
+    {
+        long now=clock(), end=deadline!.Value;
+        long elapsed=now-(end-RECOVERY_WINDOW_MS);
+        long next=Math.Min(end,now+RECOVERY_INTERVAL_MS-elapsed%RECOVERY_INTERVAL_MS);
+        return Current=new(state,reason,retries,next);
+    }
     internal Decision Start(long epoch,Underlay link,bool user=false)
     {
         if(!user && (epoch<=Epoch || Current.State==VpnState.ActionRequired || Current.Reason==ReasonCode.UserCancelled)) return Current;
@@ -60,7 +76,7 @@ internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
     {
         if(epoch==Epoch && confirmed && !dormant) lastRx=clock();
     }
-    internal bool ShouldProbe(long epoch) => epoch==Epoch && !fresh &&
+    internal bool ShouldProbe(long epoch) => epoch==Epoch && !fresh && !Expired &&
         Current.State is VpnState.Connected or VpnState.Verifying or VpnState.Degraded or VpnState.Reconnecting &&
         (Current.Due==null || Current.Due<=clock());
     internal Decision Probe(long epoch,Underlay link,ReasonCode? failure)
@@ -74,14 +90,19 @@ internal sealed class RecoveryDecision(Func<long> clock, Func<int> jitter)
         if(link==Underlay.NoLink) return Observe(epoch,link);
         if(failure==null || (fresh && failure!=ReasonCode.CaptureMismatch))
         {
-            retries=soft=0; confirmed=true;
+            deadline=null; retries=soft=0; confirmed=true;
             return Set(VpnState.Connected);
         }
         if(failure==ReasonCode.CaptureMismatch) { confirmed=false; lastRx=null; }
-        if(link is Underlay.Offline or Underlay.Portal) return Link(link);
+        deadline??=clock()+RECOVERY_WINDOW_MS;
+        if(ExpireIfDue(epoch)) return Current;
+        if(link is Underlay.Offline or Underlay.Portal)
+        {
+            var wait=Link(link);
+            return Schedule(wait.State,wait.Reason!.Value);
+        }
         if(soft<SOFT_VERIFY_ROUNDS) { soft++; return Set(VpnState.Degraded,failure,BACKOFF_BASE_MS); }
-        if(retries>=RETRY_CAP) return Set(VpnState.Paused,ReasonCode.RetryExhausted);
-        int ms=Math.Min(BACKOFF_MAX_MS,(BACKOFF_BASE_MS<<retries++)*(100+Math.Clamp(jitter(),-JITTER_PERCENT,JITTER_PERCENT))/100);
-        return Set(VpnState.Reconnecting,failure,ms);
+        retries++;
+        return Schedule(VpnState.Reconnecting,failure);
     }
 }

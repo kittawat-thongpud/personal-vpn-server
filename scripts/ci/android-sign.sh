@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/reforge/v1-peregrine || ( "$GITHUB_REF" == refs/heads/codex/production-105 && "$(cat client/VERSION)" == 1.0.5 ) ) ]]
+[[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/reforge/v1-peregrine || ( "$GITHUB_REF" == refs/heads/codex/production-105 && "$(cat client/VERSION)" == 1.0.5 ) || ( "$GITHUB_REF" == refs/heads/codex/smart-recovery-106 && "$(cat client/VERSION)" == 1.0.6 ) ) ]]
 version=$(cat client/VERSION)
 tools="$ANDROID_HOME/build-tools/35.0.0"
 input=client/android/app/build/outputs/apk/release/app-release-unsigned.apk

@@ -36,7 +36,7 @@ def spec():
     if c["actions"] != ["Block","TunnelOnly","Tunnel","Bypass"] or len(c["states"]) != 14:
         raise ValueError("Policy or lifecycle drift")
     for k in ("policy_direct_recovery_ms", "cancel_limit_ms", "os_event_ui_limit_ms", "retry_cap",
-              "passive_veto_window_ms", "server_port", "log_max_bytes", "mtu", "backoff_base_ms", "backoff_max_ms",
+              "recovery_interval_ms", "recovery_window_ms", "passive_veto_window_ms", "server_port", "log_max_bytes", "mtu", "backoff_base_ms", "backoff_max_ms",
               "jitter_percent", "log_max_entries", "health_timeout_ms", "core_close_ms", "soft_verify_rounds",
               "android_mtu", "latency_timeout_ms", "xray_socks_port", "hysteria_socks_port",
               "acme_port", "proxy_http_port", "proxy_socks_port", "upstream_port", "latency_refresh_ms",
@@ -51,6 +51,8 @@ def spec():
         raise ValueError("invalid service recovery contract")
     if any(type(v) is not int or v <= 0 for k,v in r.items() if k not in guid_keys) or r["backoff_max_ms"] < r["backoff_base_ms"]:
         raise ValueError("invalid runtime limit")
+    if r["recovery_window_ms"] % r["recovery_interval_ms"] or r["recovery_interval_ms"] <= r["backoff_base_ms"]:
+        raise ValueError("invalid recovery schedule")
     if c["actions"] != c["shared_uid"] or c["guard"]["crash_budget"] not in r:
         raise ValueError("invalid policy")
     for key in ENUMS:

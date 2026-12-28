@@ -285,7 +285,7 @@ public sealed class Backend : IAsyncDisposable
         if(reply.NetworkEventMs>0 && previousSignal!=reply.NetworkEventMs)
         {
             previousSignal=reply.NetworkEventMs;
-            Log.Add("INFO","backend.underlay",$"generation={reply.Generation} os_event_to_observer_ms={Environment.TickCount64-previousSignal} ncsi_detection_ms=unknown");
+            Log.Add("INFO","backend.underlay",$"generation={reply.Generation} os_event_to_observer_ms={Environment.TickCount64-previousSignal} ncsi_detection_ms=unknown transport={reply.Transport} signal={reply.PhysicalSignal}");
         }
         if(reply.HealthTrace!=null && reply.HealthTrace!=previousHealth)
         {
@@ -327,7 +327,7 @@ public sealed class Backend : IAsyncDisposable
             "Paused" when reply.Reason=="UserCancelled"=>"Cancelled · protection retained",
             "ActionRequired" when reply.Reason=="SharingActive"=>"Internet sharing is active. Disconnect and stop sharing before using TUN.",
             "ActionRequired" when reply.Reason=="UnderlayBinding"=>"Cannot prepare the network adapter. Disconnect and check sharing settings.",
-            "Paused" when reply.Reason=="RetryExhausted"=>"Retry limit reached · protection retained",
+            "Paused" when reply.Reason=="RetryExhausted"=>"Retry stopped after 30 min · protection retained",
             "Degraded" or "Reconnecting" when reply.Reason=="CaptureMismatch"=>"Capture and VPN exit addresses differ",
             "Degraded" or "Reconnecting" when lastPhase!=null=>"Last check failed · "+lastPhase,
             "Degraded" or "Reconnecting"=>"VPN check failed · cause unknown",
@@ -335,6 +335,10 @@ public sealed class Backend : IAsyncDisposable
         };
         if (state!=State || message!=Detail)
             Log.Add("INFO","state."+state.ToLowerInvariant(),$"generation={reply.Generation} locks={reply.Locks} reason={reply.Reason}");
+        if(reply.Due!=RetryDue && reply.Due is long next)
+            Log.Add("INFO","recovery.scheduled",$"attempt={reply.Retries} delay_ms={Math.Max(0,next-Environment.TickCount64)} signal={reply.PhysicalSignal}");
+        if(state!=State && state is "Verifying" or "Connected" or "Paused")
+            Log.Add("INFO","recovery.status",$"trigger={reply.RecoveryTrigger} signal={reply.PhysicalSignal} transport={reply.Transport} attempt={reply.Retries}");
         RetryDue=reply.Due;
         State=state;
         Detail=message;

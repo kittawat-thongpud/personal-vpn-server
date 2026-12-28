@@ -354,7 +354,7 @@ class CompatibilityTest {
             signal("Unknown",true)
             requireState("policy retained during retry",50){ Repository.logs.value.any {
                 it.sequence>retrySeq && it.code=="recovery.direct_retained" } }
-            if (args.getString("refversion")=="1.0.5") {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6")) {
                 val events=Repository.logs.value.filter { it.sequence>retrySeq }
                 val policy=events.first { it.code=="recovery.direct_retained" }
                 check("attempt=1 policy=live" in policy.detail &&
@@ -364,9 +364,9 @@ class CompatibilityTest {
                 println("First retry retained sign-in for "+proto+" "+policy.detail)
             }
             probe("retry-login")
-            if (args.getString("refversion")=="1.0.5") {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6")) {
                 // Simulate a grant arriving *after* the fresh stream has failed.
-                requireState("paused sign-in retry",15) {
+                requireState("paused sign-in retry",if(args.getString("refversion")=="1.0.6") 40 else 15) {
                     Repository.logs.value.any { it.sequence>retrySeq && it.code=="recovery.direct_retained" &&
                         "attempt=2 policy=paused" in it.detail }
                 }

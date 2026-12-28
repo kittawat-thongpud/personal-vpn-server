@@ -47,7 +47,8 @@ def specs():
         print(first)
         (work/"scripts/peregrine_spec.py").write_text("# drift")
         generate("--check",valid=False)
-        for file, key in [("contracts","states"),("runtime_registry","mtu"),("runtime_registry","wfp_provider_guid"),
+        for file, key in [("contracts","states"),("runtime_registry","mtu"),
+                          ("runtime_registry","recovery_interval_ms"),("runtime_registry","recovery_window_ms"),("runtime_registry","wfp_provider_guid"),
                           ("runtime_registry","wfp_sublayer_guid"),("runtime_registry","wfp_filter_namespace_guid"),
                           ("runtime_registry","service_restart_ms"),("design_tokens","layout")]:
             p=work/"spec"/(file+".json")
@@ -99,7 +100,8 @@ def docs():
         "client/android/README.md": ["arm64-v8a", "x86_64", "API 29", "0.9.8", "MTU {android_mtu}", "Import files"],
         "ROUTING.md": ["Block", "TunnelOnly", "policy_direct", "os_excluded", "bypass_mode"],
         "client/android/ROUTING.md": ["UID", "addDisallowedApplication", "DNS Shield", "bypass_mode"],
-        "RECOVERY.md": ["{retry_cap} retries", "{jitter_percent}%", "{log_max_entries}", "{log_max_bytes}",
+        "RECOVERY.md": [str(registry["recovery_interval_ms"]//1000)+" seconds",
+                        str(registry["recovery_window_ms"]//60000)+" minutes", "{log_max_entries}", "{log_max_bytes}",
                         str(registry["policy_direct_recovery_ms"]//1000)+" s", "Diagnose"],
         "client/android/RECOVERY.md": ["Paused", "Cancel", "Diagnose", "Disconnect", "Force-stop"],
     }

@@ -71,9 +71,10 @@ internal sealed class PersonalVpnService
             catch (Exception e) { AdapterService.Trace("pending restoration "+e.GetType().Name); }
         }
     }
-    private RecoveryDecision recovery=new(()=>Environment.TickCount64,()=>Random.Shared.Next(-PeregrineSpec.JITTER_PERCENT,PeregrineSpec.JITTER_PERCENT+1));
+    private RecoveryDecision recovery=new(()=>Environment.TickCount64);
     private PhysicalObservation uplink=new("",Underlay.Unknown,0);
     private string? trace;
+    private string wakeReason="start";
     private string? diagnosis;
     private CancellationTokenSource? diagnosing;
     private void StopDiagnosis()
@@ -184,7 +185,8 @@ internal sealed class PersonalVpnService
         if (settings is { CaptureMode:"TUN" } current)
             new RuntimeSession(owner.Value,session,current,generation,paused).Save();
     }
-    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified,diagnosis,Volatile.Read(ref leasedRows));
+    private SessionReply Snapshot() => new(session,state,reason,exit,sent,received,locked,generation,bypass,child?.Id ?? 0,settings?.CaptureMode ?? "",effectivePrefixes,trace,recovery.Current.Retry,recovery.Current.Due,uplink.Notified,diagnosis,Volatile.Read(ref leasedRows),
+        RecoveryTrigger:wakeReason, PhysicalSignal:uplink.Link.ToString(), Transport:uplink.Transport);
 
     internal async Task Listen(CancellationToken stop)
     {
@@ -255,7 +257,7 @@ internal sealed class PersonalVpnService
                 settings = next;
                 session = request.Session;
                 teardown = null;
-                attempts = 0; paused = ready = leaseFault = false;
+                attempts = 0; paused = ready = leaseFault = false; wakeReason="start";
                 reason="";
                 StopDiagnosis(); diagnosis=null; trace=null; pendingProbe=false; checkpointRx=0; uplink=new("",Underlay.Unknown,0);
                 recovery.Start(++decisionEpoch,Underlay.Unknown,true);
@@ -301,6 +303,7 @@ internal sealed class PersonalVpnService
                 case "retry":
                     if (state == "Verifying" || pendingProbe) break;
                     if (!ready || (paused && state!="Paused")) throw new InvalidOperationException("Core unavailable");
+                    Unschedule(); wakeReason="manual";
                     recovery.Start(++decisionEpoch,uplink.Link,true);
                     bool wasPaused=paused;
                     paused = false; attempts = 0; exit = ""; reason="";
@@ -427,6 +430,7 @@ internal sealed class PersonalVpnService
     {
         // Supervise owns an exited process. Never spend a probe timeout on it.
         if(!ready || paused || pendingProbe || state=="Disconnecting" || child is not {HasExited:false}) return;
+        if(recovery.ExpireIfDue(decisionEpoch)) { Result(recovery.Current); return; }
         Unschedule();
         if(state is not ("Connected" or "Degraded" or "CaptivePortal" or "WaitingForInternet")) state="Verifying";
 #if !PEREGRINE_LAB
@@ -466,6 +470,8 @@ internal sealed class PersonalVpnService
             {
                 if(token.IsCancellationRequested || seq!=round || !ready || paused || state=="Disconnecting") return;
                 if(child is not {HasExited:false}) return;
+                if(recovery.ExpireIfDue(decisionEpoch)) { Result(recovery.Current); return; }
+                if(state is "Reconnecting" or "CaptivePortal" or "WaitingForInternet") wakeReason="timer";
                 if(checkPayload || (state=="Degraded" && checkpointAt!=0)) Send("sample");
                 else if(state=="Reconnecting" && recovery.KeepForRetry(decisionEpoch,true))
                 {
@@ -508,9 +514,9 @@ internal sealed class PersonalVpnService
         }
         // A portal can grant access without changing the adapter or NLM flags.
         // Reuse the authenticated VPN check, never an off-tunnel diagnosis.
+        else if(d.Due is long due) Schedule((int)Math.Max(0,due-Environment.TickCount64),false);
         else if(d.State is VpnState.CaptivePortal or VpnState.WaitingForInternet)
             Schedule(PeregrineSpec.PASSIVE_VETO_WINDOW_MS,false);
-        else if(d.Due is long due) Schedule((int)Math.Max(0,due-Environment.TickCount64),false);
     }
     private void ObservePath(PhysicalObservation next,CancellationToken stop)
     {
@@ -521,10 +527,19 @@ internal sealed class PersonalVpnService
             if(!changed && next.Link==uplink.Link) return;
             // Missing interface metadata alone must not invalidate an active session.
             if(next.Identity=="" && next.Link==Underlay.Unknown && uplink.Identity!="") return;
-            bool restored=next.Link==Underlay.Validated && uplink.Link!=Underlay.Validated;
+            bool restored=(next.Link==Underlay.Validated && uplink.Link!=Underlay.Validated) ||
+                (next.Link==Underlay.Unknown && uplink.Link is Underlay.Portal or Underlay.Offline);
             StopDiagnosis(); uplink=next;
             if(!ready || (paused && (reason!="RetryExhausted" || !(changed || restored) || next.Link==Underlay.NoLink))) return;
             var before=recovery.Current;
+            // A fresh validation on the same NIC can complete a browser login.
+            // Do not interrupt a verified session or race a pending probe.
+            if(!changed && restored && !paused && !pendingProbe && before.State==VpnState.Reconnecting)
+            {
+                wakeReason="validation_returned";
+                Verify();
+                return;
+            }
             if(changed || paused)
             {
                 Unschedule();
@@ -534,9 +549,10 @@ internal sealed class PersonalVpnService
             else recovery.Observe(decisionEpoch,next.Link);
             var result=recovery.Current;
             if(!changed && result==before) return;
+            wakeReason=changed ? "path_changed" : restored ? "validation_returned" : "signal_changed";
             if(paused)
             {
-                paused=false; Checkpoint(); Send("resume");
+                paused=false; state="Connecting"; reason=""; Checkpoint(); Send("resume");
             }
             else if(result.State==VpnState.Verifying) Verify();
             else if(!pendingProbe) Result(result);

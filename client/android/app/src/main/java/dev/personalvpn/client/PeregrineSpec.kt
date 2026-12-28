@@ -49,6 +49,8 @@ object PeregrineSpec {
     const val PROBE_STAGE_TIMEOUT_MS = 5000
     const val PROXY_HTTP_PORT = 17890
     const val PROXY_SOCKS_PORT = 17891
+    const val RECOVERY_INTERVAL_MS = 30000
+    const val RECOVERY_WINDOW_MS = 1800000
     const val RETRY_CAP = 5
     const val SCHEMA_VERSION = 1
     const val SERVER_PORT = 443

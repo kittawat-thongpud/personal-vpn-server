@@ -9,6 +9,8 @@
   "cancel_limit_ms": 3000,
   "os_event_ui_limit_ms": 3000,
   "retry_cap": 5,
+  "recovery_interval_ms": 30000,
+  "recovery_window_ms": 1800000,
   "backoff_base_ms": 2000,
   "backoff_max_ms": 30000,
   "jitter_percent": 20,

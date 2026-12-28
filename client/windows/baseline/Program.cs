@@ -39,12 +39,12 @@ foreach (string name in args)
     {
         var cases=new System.Collections.Generic.HashSet<string>();
         long now=0;
-        RecoveryDecision fsm=new(()=>now,()=>0);
+        RecoveryDecision fsm=new(()=>now);
         foreach(var line in System.IO.File.ReadLines("client/android/app/src/test/resources/recovery-cases.txt"))
         {
             if(line.StartsWith('#')) continue;
             var v=line.Split(' ');
-            if(cases.Add(v[0])) fsm=new(()=>now,()=>0);
+            if(cases.Add(v[0])) fsm=new(()=>now);
             now=long.Parse(v[1]); long epoch=long.Parse(v[3]);
             var link=Enum.Parse<Underlay>(v[4]);
             switch(v[2])
@@ -53,6 +53,7 @@ foreach (string name in args)
                 case "observe": fsm.Observe(epoch,link);break;
                 case "probe": fsm.Probe(epoch,link,v[5]=="-"?null:Enum.Parse<ReasonCode>(v[5]));break;
                 case "payload": fsm.Payload(epoch);break;
+                case "expire": fsm.ExpireIfDue(epoch);break;
                 case "cancel": fsm.Cancel();break;
                 default: throw new Exception(line);
             }
@@ -60,8 +61,29 @@ foreach (string name in args)
             if(d.State.ToString()!=v[6] || d.Retry!=int.Parse(v[7]) || (d.Due?.ToString()??"-")!=v[8]
                || fsm.ShouldProbe(fsm.Epoch)!=(v[9]=="yes")) throw new Exception(line+" produced "+d);
         }
-        if(cases.Count!=6) throw new Exception("Missing recovery vectors");
-        var monitor=new RecoveryDecision(()=>now,()=>0);
+        if(cases.Count!=8) throw new Exception("Missing recovery vectors");
+        foreach(var signal in new[]{Underlay.Unknown,Underlay.Validated})
+        {
+            now=0;
+            var test=new RecoveryDecision(()=>now);
+            test.Start(1,signal,true);
+            test.Probe(1,signal,ReasonCode.ProbeUnavailable);
+            now=2000;
+            for(int i=1;i<=60;i++)
+            {
+                var next=test.Probe(1,signal,ReasonCode.EndpointDial);
+                if(next.Due!=30000L*i || next.Retry!=i) throw new Exception("Schedule drift");
+                now=next.Due.Value-1;
+                if(test.ShouldProbe(1) || test.ExpireIfDue(1)) throw new Exception("Early retry");
+                now++;
+                if(test.ShouldProbe(1)!=(i<60)) throw new Exception("Deadline off by one");
+            }
+            if(!test.ExpireIfDue(1) || test.Current.Reason!=ReasonCode.RetryExhausted) throw new Exception("Missing pause");
+            now+=3600000;
+            if(test.ShouldProbe(1) || test.ExpireIfDue(1)) throw new Exception("Late timer");
+        }
+        Console.WriteLine("PASS 30s slots, 30min cap, no catch-up or dormant probes");
+        var monitor=new RecoveryDecision(()=>now);
         const Underlay good=Underlay.Validated;
         monitor.Start(1,good,true);
         monitor.Probe(1,good,ReasonCode.ProbeUnavailable);

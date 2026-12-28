@@ -79,7 +79,7 @@ internal static class RecoveryLive
         });
         sta.SetApartmentState(ApartmentState.STA);
         sta.Start();
-        if(!sta.Join(TimeSpan.FromMinutes(4))) throw new TimeoutException("Recovery WPF");
+        if(!sta.Join(TimeSpan.FromMinutes(8))) throw new TimeoutException("Recovery WPF");
         if(error!=null) throw new InvalidOperationException("Live matrix",error);
     }
 
@@ -183,24 +183,33 @@ internal static class RecoveryLive
             var degraded=await Until("Degraded",40);
             if(degraded.Retries!=0 || checks!=2) throw new InvalidOperationException("F4 first failure");
             var observed=new HashSet<int>();
-            long limit=Environment.TickCount64+105000;
+            long limit=Environment.TickCount64+190000;
+            long? firstDue=null;
             while(true)
             {
                 var sample=await Command("status");
-                if(sample.State=="Reconnecting") observed.Add(sample.Retries);
-                if(sample.State=="Paused")
+                if(sample.Locks!=1 || sample.Generation!=live.Generation || sample.State=="Paused")
+                    throw new InvalidOperationException("F4 policy changed "+sample);
+                if(sample.State=="Reconnecting" && observed.Add(sample.Retries))
                 {
-                    if(!observed.SetEquals(Enumerable.Range(1,5)) || sample.Due!=null || sample.Retries!=5 ||
-                       sample.Reason!="RetryExhausted" || checks!=8 || sample.Locks!=1) throw new InvalidOperationException("F4 "+sample+" checks="+checks);
-                    break;
+                    firstDue??=sample.Due;
+                    if(firstDue==null || sample.Due!=firstDue+(sample.Retries-1)*30000L)
+                        throw new InvalidOperationException("F4 timer drift "+sample);
+                    if(sample.Retries==6) break;
                 }
                 if(Environment.TickCount64>limit) throw new TimeoutException("F4 "+sample);
                 await Task.Delay(180);
             }
+            if(!observed.SetEquals(Enumerable.Range(1,6)) || checks!=8) throw new InvalidOperationException("F4 retry sequence");
             await Task.Delay(3000);
             if(tls.Pending() || portal.Pending()) throw new InvalidDataException("Consent was reused");
-            if(checks!=8 || (await Command("status")).State!="Paused") throw new InvalidOperationException("F4 background retry");
-            Console.WriteLine("F4 single soft check, retries 1..5, then dormant under protection");
+            if(checks!=8 || (await Command("status")).State!="Reconnecting") throw new InvalidOperationException("F4 early retry");
+            Volatile.Write(ref response,1);
+            var renewed=await Until("Connected",40);
+            if(checks!=9 || renewed.Locks!=1 || renewed.Generation!=live.Generation || renewed.Retries!=0 ||
+               renewed.CorePid!=live.CorePid || renewed.RecoveryTrigger!="timer")
+                throw new InvalidOperationException("F4 same-path recovery "+renewed);
+            Console.WriteLine("F4 soft confirmation, six 30-second slots, same-path recovery under WFP");
             await Command("disconnect");
             await Until("Disconnected");
             await ui.EndLabSession();
@@ -243,7 +252,7 @@ internal static class RecoveryLive
                 // The login server now grants access. No lab-up or adapter event.
                 Volatile.Write(ref response,1);
                 await Login();
-                var restored=await Until("Connected",25);
+                var restored=await Until("Connected",40);
                 if(restored.Generation!=initial.Generation || restored.Locks!=1 || checks!=before+2 ||
                    tls.Pending() || portal.Pending()) throw new InvalidOperationException("F3b stale "+waiting);
                 await Login();

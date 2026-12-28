@@ -32,7 +32,7 @@ manifest.write_text(manifest.read_text().replace("<application ", '<uses-permiss
 service = src / "TunnelService.kt"
 original = service.read_text()
 legacy = version == "0.9.8"
-assert original.count("EngineConfig.compile(") == (1 if legacy or version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5") else 3)
+assert original.count("EngineConfig.compile(") == (1 if legacy or version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6") else 3)
 service.write_text(original.replace("EngineConfig.compile(", "LabDns.compile("))
 extra = "" if legacy else ", linkDns, localPrefixes"
 (src / "LabDns.kt").write_text('''package dev.personalvpn.client

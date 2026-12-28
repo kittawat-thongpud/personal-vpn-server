@@ -16,7 +16,7 @@ internal val TunnelState.cause:String get()=when(key) {
     "Reconnecting" -> detail.ifBlank { "Retrying the connection" }
     "Disconnecting" -> "Releasing VPN resources"
     "CaptivePortal" -> "Sign in to Wi-Fi"
-    "Paused" -> if(detail.contains("limit")) "Retry limit reached" else "VPN paused"
+    "Paused" -> if(detail.contains("limit")) "Retry stopped after 30 min" else "VPN paused"
     else -> detail.ifBlank { "Check the connection in Inspector" }
 }.replace('\n',' ')
 
@@ -51,14 +51,16 @@ private val stagePattern=Regex("""(?:^|[,{\s])"?(dns|dial|tls|ttfb|body)"?\s*:\s
 internal fun stageTimes(text:String):Map<String,Long> =
     stagePattern.findAll(text).associate { it.groupValues[1] to it.groupValues[2].toLong() }
 
-private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|endpoint_dns)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
-private val safeValues=setOf("outbound","capture","endpoint_dns","skipped","dns","dial","tls","ttfb","body","none","connectivity_unknown",
+private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|endpoint_dns|generation|transport|validated|change)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
+private val safeValues=setOf("wifi","cellular","other","true","false","lost","available","handover","suspended",
+    "resumed","resolvers","path","timer","generation_changed","validation_returned","physical_update","health_threshold",
+    "outbound","capture","endpoint_dns","skipped","dns","dial","tls","ttfb","body","none","connectivity_unknown",
     "policy_direct","os_excluded","explicit_user","physical_path","captive_portal","timeout","authentication","certificate_pin",
     "reality_authentication","configuration","core","verification","capture_unavailable","rejected","transport","network","cancelled")
 internal fun BackendEvent.safe():BackendEvent {
     val fields=fieldPattern.findAll(detail).mapNotNull { match ->
         val (k,v)=match.destructured
-        if(v in safeValues || (k in setOf("http_status","elapsed_ms","duration_ms","attempt") && (v.toIntOrNull() ?: -1) in 0..600000)) "$k=$v" else null
+        if(v in safeValues || (k in setOf("http_status","elapsed_ms","duration_ms","attempt","generation") && (v.toIntOrNull() ?: -1) in 0..PeregrineSpec.RECOVERY_WINDOW_MS)) "$k=$v" else null
     }.toMutableList()
     val times=stageTimes(detail)
     if(times.isNotEmpty()) fields.add("stages_ms="+times.entries.joinToString(",","{","}") { it.key+":"+it.value })

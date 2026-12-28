@@ -6,7 +6,9 @@ import java.net.InetAddress
 internal data class PhysicalLink(val interfaceName: String, val addresses: List<String>, val dns: List<String>, val routes: List<String>, val mtu: Int, val hasDefaultRoute:Boolean, val localPrefixes:List<String> = emptyList())
 internal data class PhysicalNetwork(val network: Network, val capabilities: NetworkCapabilities,
     val links: PhysicalLink, val choice: NetworkChoice)
-internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null) {
+internal data class NetworkEpoch(val generation: Long = 0, val physical: PhysicalNetwork? = null,
+    // Retain validation edges even when ConnectivityManager callbacks coalesce.
+    val restoration: Long = 0) {
     fun signal(failed:Boolean=false):Underlay {
         val item=physical ?: return Underlay.NoLink
         if(BuildConfig.DEBUG && Repository.instrumentedDiagnostics) {
