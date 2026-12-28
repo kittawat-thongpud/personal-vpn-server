@@ -46,72 +46,86 @@ internal suspend fun superviseRecovery(desired: () -> Boolean, run: suspend () -
 internal fun physicalBinding(network:String,iface:String) = network+"/"+iface
 
 internal data class NetworkChoice(val id: String, val path: String, val validated: Boolean,
-    val suspended: Boolean, val wifi: Boolean, val metered: Boolean) {
+    val suspended: Boolean, val wifi: Boolean, val metered: Boolean,
+    val routed: Boolean = true, val portal: Boolean = false, val cellular: Boolean = !wifi) {
+    val transport get() = when { wifi -> "wifi"; cellular -> "cellular"; else -> "other" }
+    val radioStatus get() = when {
+        suspended -> "suspended"
+        !routed -> "no_route"
+        portal -> "portal"
+        validated -> "validated"
+        else -> "unvalidated"
+    }
+    val readyWifi get() = wifi && routed && !suspended && validated && !portal
     // Android's internet validation can fluctuate without changing the route.
     val generationKey get() = "$path/$suspended"
     val score get() = (if (!suspended) 1000 else 0) + (if (validated) 100 else 0) + (if (wifi) 2 else 1)
 }
+internal fun List<NetworkChoice>.radioStatus(wifi: Boolean): String {
+    val radios = filter { if (wifi) it.wifi else it.cellular }
+    return when (radios.size) {
+        0 -> "absent"
+        1 -> radios.single().radioStatus
+        else -> "multiple"
+    }
+}
+
 internal fun chooseNetwork(values: List<NetworkChoice>, current: String?): NetworkChoice? =
     values.sortedWith(compareByDescending<NetworkChoice> { it.score }.thenByDescending { it.id == current }.thenBy { it.id }).firstOrNull()
 
-internal data class NetworkSelection(val choice: NetworkChoice?, val reason: String)
+internal data class NetworkSelection(val choice: NetworkChoice?, val reason: String,
+    val reconsiderAt: Long? = null)
 
-// Android may retire mobile data after bringing up a new Wi-Fi Network.
-// Only a newly usable link is a handover hint. A validation bit change on
-// a link that was already present must never restart a verified tunnel.
-internal fun preferNewWifi(current:NetworkChoice?, next:NetworkChoice?, alreadyRouted:Boolean,
-                           hasRoute:Boolean, portal:Boolean):Boolean =
-    current!=null && !current.wifi && !current.suspended && next!=null && next.wifi &&
-        !next.suspended && !alreadyRouted && hasRoute && !portal &&
-        (next.validated || !current.validated)
-
-// Called under the service's control lock. Android validation describes its own
-// probes, not whether our authenticated VPN transport works on this underlay.
-// Retain a live/pending path until VPN health rejects it or Android removes it.
+// Validation of the current path never tears down a working VPN. When on
+// cellular, evaluate the complete Wi-Fi snapshot on every callback. Route,
+// portal clearance and mobile verification may arrive in any order.
 internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) {
     private var verifiedPath: String? = null
-    private var pendingWifi: String? = null
     private val failedUntil = mutableMapOf<String, Long>()
+    // At most one automatic return to a rejected Wi-Fi per readiness period.
+    // A second failure must not alternate the radios every 30 seconds.
+    private val rejectedWifi = mutableSetOf<String>()
+    private val retriedWifi = mutableSetOf<String>()
 
-    fun reset() { verifiedPath = null; pendingWifi = null; failedUntil.clear() }
-
-    // Routes can appear before Android classifies a captive network. Keep
-    // the verified mobile transport alive while the login sockets use Wi-Fi.
-    // Accept this particular arrival once, when it actually becomes ready.
-    fun offerWifi(current:NetworkChoice?, next:NetworkChoice, alreadyRouted:Boolean,
-                  hasRoute:Boolean, portal:Boolean):Boolean {
-        if(current==null || current.wifi || current.suspended || !next.wifi || next.suspended || !hasRoute)
-            return false
-        if(!alreadyRouted && verifiedPath==current.generationKey && (!next.validated || portal))
-            pendingWifi=next.generationKey
-        if(pendingWifi==next.generationKey) {
-            if(!next.validated || portal) return false
-            pendingWifi=null
-            return true
-        }
-        return preferNewWifi(current,next,alreadyRouted,hasRoute,portal)
+    fun reset() {
+        verifiedPath = null
+        failedUntil.clear()
+        rejectedWifi.clear()
+        retriedWifi.clear()
     }
 
     fun verified(choice: NetworkChoice) {
         verifiedPath = choice.generationKey
-        if(choice.wifi) pendingWifi=null
         failedUntil.remove(choice.generationKey)
     }
 
     fun failed(choice: NetworkChoice, now: Long) {
         if (verifiedPath == choice.generationKey) verifiedPath = null
-        pendingWifi=null
+        if (choice.wifi) rejectedWifi.add(choice.generationKey)
         failedUntil[choice.generationKey] = now + failedPathCooldownMs
     }
 
-    fun select(values: List<NetworkChoice>, previous: NetworkChoice?, now: Long, retainCurrent: Boolean = true): NetworkSelection {
+    fun select(values: List<NetworkChoice>, previous: NetworkChoice?, now: Long, retainCurrent: Boolean = true,
+               returnFromCellular: Boolean = false): NetworkSelection {
         val present = values.map { it.generationKey }.toSet()
-        if(pendingWifi !in present) pendingWifi=null
+        rejectedWifi.retainAll(present)
+        retriedWifi.retainAll(values.filter { it.readyWifi }.map { it.generationKey }.toSet())
         failedUntil.entries.removeAll { it.value <= now || it.key !in present }
         val current = values.firstOrNull { it.id == previous?.id }
         val usable = values.filterNot { it.suspended }
+        // Keep the hint through a third link, a mobile handover or a
+        // cooldown. Never override a missing, suspended or rejected primary.
+        val wifi = usable.singleOrNull { it.wifi }?.takeIf { it.readyWifi }
+        val canReturn = returnFromCellular && wifi != null && current != null && current.cellular && !current.wifi &&
+            usable.all { it.id == current.id || it.id == wifi.id } && wifi.generationKey !in retriedWifi
+        val deadline = wifi?.let { failedUntil[it.generationKey] }
         if (retainCurrent && current != null && !current.suspended && current.generationKey == previous?.generationKey &&
             current.generationKey !in failedUntil) {
+            if (canReturn) {
+                if (deadline != null) return NetworkSelection(current, "wifi_cooldown", deadline)
+                if (wifi.generationKey in rejectedWifi) retriedWifi.add(wifi.generationKey)
+                return NetworkSelection(wifi, "wifi_ready")
+            }
             return NetworkSelection(current, if (verifiedPath == current.generationKey) "retain_verified" else "retain_pending")
         }
         val eligible = usable.filterNot { it.generationKey in failedUntil }
@@ -131,7 +145,11 @@ internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) 
             current.generationKey in failedUntil -> "failed_paths_cooldown"
             else -> "preferred"
         }
-        return NetworkSelection(selected, reason)
+        // A health rejection can select mobile in this same call. No
+        // further callbacks are guaranteed before the penalty expires.
+        val retry = if (returnFromCellular && selected != null && selected.cellular && !selected.wifi &&
+            wifi != null && wifi.generationKey !in retriedWifi && usable.size == 2) deadline else null
+        return NetworkSelection(selected, reason, retry)
     }
 }
 

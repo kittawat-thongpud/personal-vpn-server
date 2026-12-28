@@ -1,3 +1,9 @@
+## Android 1.0.7 · Peregrine
+
+- When Wi-Fi login finishes, the VPN can return from mobile data without disconnecting first. The client checks Wi-Fi readiness even when mobile verification and sign-in overlap.
+- Inspector shows Wi-Fi and mobile status separately, along with the connection used for private sign-in and the source of link DNS settings.
+- Existing Tunnel Only and Bypass rules still apply during handover. No server changes are required.
+
 ## Client 1.0.6 · Peregrine
 
 - Android and Windows retry a lost VPN connection every 30 seconds for up to 30 minutes. Signing in again on the same Wi-Fi can restore the VPN without switching networks.

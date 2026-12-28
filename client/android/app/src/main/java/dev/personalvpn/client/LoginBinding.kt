@@ -25,7 +25,7 @@ internal fun Config.hasBypass():Boolean = listOf(apps,sites).any { policy ->
  * listening IP port, no request payload, no DNS lookup and no UID exemption.
  */
 internal class LoginBinding(private val network: () -> Network?, private val failed:(String)->Unit,
-                            private val bound:(Network)->Unit) : Closeable {
+                            private val bound:(Network)->Boolean) : Closeable {
     private val name = "pvn-" + UUID.randomUUID()
     val path = "@"+name
     private val listener = LocalServerSocket(name)
@@ -47,22 +47,25 @@ internal class LoginBinding(private val network: () -> Network?, private val fai
         val fds = peer.ancillaryFileDescriptors ?: return
         try {
             if (stopped || marker != 1 || fds.size != 1) return
-            val target = network() ?: return
+            val target = network() ?: run { report("no_link"); return }
             try {
                 target.bindSocket(fds.single())
                 lastFailure=null
             } catch(error:Exception) {
                 // Do not ACK or fall through to another radio on bind failure.
-                val reason=error.javaClass.simpleName
-                if(reason!=lastFailure) failed(reason)
-                lastFailure=reason
+                report("bind_failed")
                 return
             }
-            bound(target)
+            // Never acknowledge a stale binding across a network handover.
+            if (!bound(target)) { report("stale_link"); return }
             peer.outputStream.write(1)
         } finally {
             fds.forEach { runCatching { Os.close(it) } }
         }
+    }
+    private fun report(reason: String) {
+        if (reason != lastFailure) failed(reason)
+        lastFailure=reason
     }
     override fun close() {
         stopped = true

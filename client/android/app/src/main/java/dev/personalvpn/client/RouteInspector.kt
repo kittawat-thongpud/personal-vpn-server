@@ -4,7 +4,8 @@ import org.json.JSONObject
 
 internal data class RouteRow(val label:String,val mode:String,val dns:String)
 internal data class RouteSnapshot(val rows:List<RouteRow> = emptyList(),val link:String="—",
-    val privateLink:String="—",val lastBinding:String="—")
+    val privateLink:String="—",val lastBinding:String="—",
+    val wifi:String="absent",val mobile:String="absent",val linkDns:String="—")
 
 // Derive the displayed DNS choice from the active compiler output. Never keep
 // its outbound credentials in a flow or export rule targets.

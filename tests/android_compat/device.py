@@ -23,7 +23,7 @@ for n in 1 2; do sudo ip -6 address add 2001:db8:ab::$n/128 dev lo; done
 sudo ip6tables -A OUTPUT -m owner --uid-owner nobody ! -o lo -j REJECT
 case "$SUITE" in
   portal) echo portal > "$lab/ap" ;;
-  mobility|iplogin|dual|renewal) echo unvalidated > "$lab/ap" ;;
+  mobility|iplogin|dual|renewal|handover) echo unvalidated > "$lab/ap" ;;
   *) echo open > "$lab/ap" ;;
 esac
 echo home > "$lab/epoch"
@@ -47,6 +47,9 @@ sudo chown nobody "$gateway"''')
 replace('$harness/server.py', '$harness/compat_server.py')
 replace('adb shell svc wifi enable', '''adb reverse tcp:19191 tcp:18181
 adb shell settings put global mobile_data_always_on 1
+if [[ "$SUITE" == handover ]]; then
+    adb shell settings put global mobile_data_always_on 1
+fi
 adb shell settings put global captive_portal_mode 1
 adb shell settings put global captive_portal_use_https 0
 adb shell settings put global captive_portal_http_url http://10.0.2.2:18181/check
@@ -59,7 +62,7 @@ replace('-e class dev.personalvpn.client.BypassTest','-e suite "$SUITE" -e class
 # Renewal exercises six additional real 30 s intervals on each protocol.
 replace('timeout 780 ', 'timeout 1350 ' if os.environ.get("SUITE")=="renewal" else 'timeout 1000 ')
 replace('source "$lab/boot.sh"', '''source "$lab/boot.sh"
-if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
+if [[ "$SUITE" == dual || "$SUITE" == renewal || "$SUITE" == handover ]]; then
     # Only this disposable Android emulator. Model a Wi-Fi-only private login
     # while the public control, mock DNS and tunnel work on both networks.
     adb root
@@ -67,11 +70,11 @@ if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
     test "$(adb shell id -u)" = 0
     adb shell ip link show wlan0
 fi''')
-replace('adb shell pm grant', '''if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
+replace('adb shell pm grant', '''if [[ "$SUITE" == dual || "$SUITE" == renewal || "$SUITE" == handover ]]; then
     vpnuid=$(adb shell pm list packages -U dev.personalvpn.client | sed -n 's/^package:dev.personalvpn.client uid://p')
     [[ "$vpnuid" =~ ^[0-9]+$ ]]
     adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 10.203.40.5 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
-    if [[ "$SUITE" == renewal ]]; then
+    if [[ "$SUITE" == renewal || "$SUITE" == handover ]]; then
         adb shell "iptables -I OUTPUT 1 -p tcp --dport 80 -d 198.51.100.6 -m owner --uid-owner $vpnuid ! -o wlan0 -j REJECT --reject-with tcp-reset"
     fi
 fi

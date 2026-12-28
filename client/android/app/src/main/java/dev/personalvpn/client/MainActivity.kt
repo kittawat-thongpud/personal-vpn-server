@@ -531,6 +531,8 @@ private fun singleLineName(name: String) = name.replace(lineBreaks, " ")
         if (snapshot.rows.isEmpty()) Text("No active routing plan.")
         else {
             Text("VPN link · ${snapshot.link}\nPrivate Bypass · ${snapshot.privateLink}\nLast private socket · ${snapshot.lastBinding}")
+            Text("Wi-Fi · "+snapshot.wifi.replace('_',' ')+" / Mobile · "+snapshot.mobile.replace('_',' '))
+            Text("Link DNS · "+snapshot.linkDns)
             Text("Applied rules. Block and TunnelOnly take priority. Android chooses the network for excluded apps.",
                 style=MaterialTheme.typography.bodySmall)
             for (rule in snapshot.rows) {

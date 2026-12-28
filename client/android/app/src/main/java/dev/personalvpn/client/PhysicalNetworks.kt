@@ -69,7 +69,10 @@ internal class PhysicalNetworks(private val retiring:(Network)->Unit = {},
             val path = physicalBinding(entry.network.toString(),links.interfaceName)
             PhysicalNetwork(entry.network, caps, links, NetworkChoice(entry.network.toString(), path,
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)))
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                links.hasDefaultRoute && links.addresses.isNotEmpty(),
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)))
         })
     }
 }

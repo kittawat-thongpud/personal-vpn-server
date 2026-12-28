@@ -50,51 +50,88 @@ class RecoveryTest {
         val failures = HealthFailures()
         assertFalse(failures.failed()); failures.success(); assertFalse(failures.failed()); assertTrue(failures.failed())
     }
-    @Test fun prepareOnlyNewRoutedWifiAndHonorCooldown() {
-        val mobile=NetworkChoice("m","m/data",false,false,false,true)
-        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
-        assertTrue(preferNewWifi(mobile,wifi,false,true,false))
-        assertFalse(preferNewWifi(mobile.copy(validated=true),wifi,false,true,false))
-        assertFalse(preferNewWifi(mobile,wifi,true,true,false))
-        assertFalse(preferNewWifi(mobile,wifi,false,false,false))
-        assertFalse(preferNewWifi(mobile,wifi,false,true,true))
-        assertFalse(preferNewWifi(mobile,wifi.copy(suspended=true),false,true,false))
-        assertFalse(preferNewWifi(wifi,mobile,false,true,false))
-        val selector=UnderlaySelector()
-        selector.verified(mobile)
-        assertEquals(wifi,selector.select(listOf(mobile,wifi),mobile,3,retainCurrent=false).choice)
-        selector.failed(wifi,4)
-        assertEquals(mobile,selector.select(listOf(mobile,wifi),mobile,5,retainCurrent=false).choice)
+    private val cell=NetworkChoice("m","m/data",true,false,false,true)
+    private val ready=NetworkChoice("w","w/wifi",true,false,true,false)
+    private val waiting=ready.copy(validated=false)
+    private fun UnderlaySelector.update(prev:NetworkChoice,now:Long,vararg links:NetworkChoice) =
+        select(links.toList(),prev,now,returnFromCellular=true)
+
+    @Test fun portalBeforeOrAfterMobileVerificationReturnsOnTheSameWifi() {
+        for (before in listOf(false,true)) {
+            val selector=UnderlaySelector()
+            if (!before) selector.verified(cell)
+            val initial=selector.update(cell,1526,cell,waiting)
+            assertEquals(cell,initial.choice)
+            assertEquals(if(before) "retain_pending" else "retain_verified",initial.reason)
+            selector.verified(cell)
+            assertEquals(cell,selector.update(cell,4422,cell,waiting.copy(portal=true)).choice)
+            assertEquals(cell,selector.update(cell,190000,cell,ready.copy(portal=true)).choice)
+            val restored=selector.update(cell,194250,cell,ready)
+            assertEquals(ready,restored.choice)
+            assertEquals("wifi_ready",restored.reason)
+            selector.verified(ready)
+            assertEquals("retain_verified",selector.update(ready,195000,cell,ready).reason)
+        }
     }
-    @Test fun wifiRoutesCanPrecedePortalClassificationAndLogin() {
-        val mobile=NetworkChoice("m","m/data",false,false,false,true)
-        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
-        val selector=UnderlaySelector()
-        selector.verified(mobile)
-        assertFalse(selector.offerWifi(mobile,wifi,false,true,false))
-        assertFalse(selector.offerWifi(mobile,wifi,true,true,true))
-        assertEquals(mobile,selector.select(listOf(mobile,wifi),mobile,10).choice)
-        val ready=wifi.copy(validated=true)
-        assertTrue(selector.offerWifi(mobile,ready,true,true,false))
-        assertFalse(selector.offerWifi(mobile,ready,true,true,false))
-        assertEquals(ready,selector.select(listOf(mobile,ready),mobile,20,retainCurrent=false).choice)
-        assertEquals(wifi,selector.select(listOf(wifi),mobile,30).choice)
+    @Test fun routeAndValidationCanArriveInEitherOrderWithoutDroppingTheLiveRadio() {
+        for (mobile in listOf(cell,cell.copy(validated=false))) {
+            val selector=UnderlaySelector()
+            selector.verified(mobile)
+            for (incomplete in listOf(ready.copy(routed=false),ready.copy(suspended=true),
+                ready.copy(portal=true),waiting,waiting.copy(portal=true))) {
+                assertEquals(mobile,selector.update(mobile,1,mobile,incomplete).choice)
+            }
+            assertEquals(ready,selector.update(mobile,2,mobile,ready).choice)
+            assertEquals(ready,selector.update(ready,3,ready,mobile).choice)
+            assertEquals(waiting,selector.update(mobile,4,waiting).choice)
+        }
     }
     @Test fun verifiedCellularSurvivesUnvalidatedWifiUntilReadyOrLinkLoss() {
-        val mobile=NetworkChoice("m","m/data",false,false,false,true)
-        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
+        val mobile=cell.copy(validated=false)
         val selector=UnderlaySelector()
         selector.verified(mobile)
         for(i in 0..5) {
-            val switch=selector.offerWifi(mobile,wifi,i>0,true,false)
-            assertFalse(switch)
-            val result=selector.select(listOf(mobile,wifi),mobile,i*30000L,!switch)
+            val result=selector.update(mobile,i*30000L,mobile,waiting)
             assertEquals(mobile,result.choice)
             assertEquals("retain_verified",result.reason)
         }
         selector.failed(mobile,160000)
-        assertEquals(wifi,selector.select(listOf(mobile,wifi),mobile,160001).choice)
-        assertEquals(wifi,selector.select(listOf(wifi),mobile,160002).choice)
+        assertEquals(waiting,selector.update(mobile,160001,mobile,waiting).choice)
+        assertEquals(waiting,selector.update(mobile,160002,waiting).choice)
+    }
+    @Test fun cooldownSchedulesOneReturnAndRechecksCurrentReadiness() {
+        val selector=UnderlaySelector()
+        selector.verified(ready)
+        selector.failed(ready,10)
+        val fallback=selector.update(ready,10,cell,ready)
+        assertEquals(cell,fallback.choice)
+        assertEquals(30010L,fallback.reconsiderAt)
+        selector.verified(cell)
+        assertEquals(cell,selector.update(cell,30009,cell,ready).choice)
+        assertNull(selector.update(cell,30009,cell,waiting).reconsiderAt)
+        assertEquals(30010L,selector.update(cell,30009,cell,ready).reconsiderAt)
+        assertEquals(ready,selector.update(cell,30010,cell,ready).choice)
+        selector.failed(ready,31000)
+        assertNull(selector.update(ready,31000,cell,ready).reconsiderAt)
+        assertEquals(cell,selector.update(cell,61001,cell,ready).choice)
+        assertEquals(cell,selector.update(cell,62000,waiting,cell).choice)
+        assertEquals(ready,selector.update(cell,63000,cell,ready).choice)
+    }
+    @Test fun ambiguousRadiosDelayReturnWithoutLosingTheReadyCandidate() {
+        val selector=UnderlaySelector()
+        val other=cell.copy(id="ethernet",path="lan",cellular=false)
+        selector.verified(cell)
+        assertEquals(cell,selector.update(cell,1,cell,ready,other).choice)
+        assertEquals(cell,selector.update(cell,2,cell,ready,ready.copy(id="second",path="other")).choice)
+        assertEquals(ready,selector.update(cell,3,cell,ready).choice)
+        assertEquals(other,selector.update(other,4,ready,other).choice)
+        assertEquals(cell,selector.select(listOf(cell,ready),cell,5).choice)
+    }
+    @Test fun validationFluctuationsDoNotMoveAnActiveWifiToMobile() {
+        val selector=UnderlaySelector()
+        selector.verified(ready)
+        assertEquals(waiting,selector.update(ready,1,waiting,cell).choice)
+        assertEquals("retain_verified",selector.update(waiting,2,ready,cell).reason)
     }
     @Test fun healthyAndPendingPathsSurviveValidationOscillation() {
         val wifi = NetworkChoice("wifi", "wifi/path", true, false, true, false)

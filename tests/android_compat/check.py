@@ -9,9 +9,10 @@ import sys
 version, suite, root = sys.argv[1:]
 root = Path(root)
 legacy = version == "0.9.8"
-candidate = version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6")
-assert version in ("0.9.8","1.0.3","phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6")
+candidate = version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7")
+assert version in ("0.9.8","1.0.3","phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7")
 cases = {
+    "handover": ["start","pending","pending-guard","returned","returned-guard"],
     "regional": ["v6-off","default-parent","default-mini","siteonly","siteonlyguarded","fallback",
                  "fallbackguarded","site-start","site-ordinary","site-guard","site-restored","v6-policy",
                  "v6-guard","v6-exclude","exclude-guard","shared-parent","shared-mini","conflict-mini","released"]
@@ -22,7 +23,7 @@ cases = {
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
     "renewal": ["pair-cell","pair-both"] + [signal+"-"+case for signal in ("portal","offline") for case in ("login","guard","event")] + ["retry-login"]
-               + (["late-login","late-guard"] if version=="1.0.6" else []),
+               + (["late-login","late-guard"] if version in ("1.0.6","1.0.7") else []),
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -78,6 +79,38 @@ for proto in ("hy","re"):
         mini=case.endswith("mini") or case=="v6-exclude"
         require(item["process"]==item["package"]+(":mini" if mini else ""),"process mismatch")
         record.update(captured=item["captured"],uid=item["uid"],packages=item["members"],process=item["process"])
+        if suite=="handover":
+            initial=subset[proto+"-start"]
+            returning=case.startswith("returned")
+            guard=case.endswith("-guard")
+            require(item["captured"] and item["status"]=="Connected" and item["handle"]==initial["handle"],
+                    "lost TUN or changed its network handle")
+            require(net["mobile"]==initial["snapshot"]["mobile"]!="null","mobile changed or went away")
+            require(item["linkDns"]==item["underlay"],"link DNS metadata")
+            if case!="start":
+                stage="validated" if returning else "portal"
+                require(net["wlan"]==subset[proto+"-pending"]["snapshot"]["wlan"]!="null","Wi-Fi changed")
+                require(net["validated"]==returning and net["portal"]!=returning,"OS Wi-Fi state")
+                require(item["wifiState"]==stage and "wifi_state="+stage in item["safeRadio"],"safe radio evidence")
+                require(item["bound"]==item["privateLink"]=="wlan0","Wi-Fi login binding")
+                if returning:
+                    require(item["wifiReady"] and item["underlay"]=="wlan0","no automatic return")
+                else:
+                    require(item["underlay"]==initial["underlay"]!="wlan0","early migration")
+            for kind in ("private","public"):
+                actual=sides("login",key+"-"+kind)
+                status=item[kind+"Ip"]
+                if guard:
+                    require(actual=={"tunnel"} and "403" in status,"TunnelOnly leak "+kind)
+                elif case=="start":
+                    require(not actual and "200" not in status,"mobile negative control")
+                else:
+                    require(actual=={"physical"} and "200" in status,"missing Bypass "+kind)
+            require(sides("A",key)=={"tunnel"} and item["a"]=="198.18.0.1","DNS crossed routes")
+            require(sides("edge",key+"-outside")=={"tunnel"} and
+                    item["outside"]==f"200,tunnel,tunnel,{key}-outside","HTTPS crossed routes")
+            require(sides("udp",key)=={"tunnel"} and item["udp"]=="tunnel-"+key,"UDP crossed routes")
+            continue
         if suite=="renewal":
             require(item["captured"] and (net["wlan"]=="null")==(case=="pair-cell") and
                     (net["mobile"]!="null")==case.startswith("pair-"),"capture or radio count")
@@ -105,7 +138,7 @@ for proto in ("hy","re"):
             require(sides("login",proto+"-cal-wifi")=={"physical"} and not sides("login",proto+"-cal-mobile"),
                     "Wi-Fi-only calibration")
             require(item["captured"] and item["status"]=="Connected","capture or state")
-            if version=="1.0.6" and label in ("both","guard") and not net["validated"]:
+            if version in ("1.0.6","1.0.7") and label in ("both","guard") and not net["validated"]:
                 previous=subset[proto+"-"+scenario+"-cell"]
                 require(item["underlay"]==previous["underlay"] and item["handle"]==previous["handle"],
                         "unvalidated Wi-Fi replaced the verified mobile transport or TUN")

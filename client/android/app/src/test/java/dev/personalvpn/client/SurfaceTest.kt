@@ -16,6 +16,16 @@ class SurfaceTest {
             "generation=42; transport=wifi; validated=false; change=handover; trigger=validation_returned; ssid=example; address=192.0.2.1").safe()
         assertEquals("generation=42 transport=wifi validated=false change=handover trigger=validation_returned",safe.detail)
     }
+    @Test fun privateAndVpnRadiosRemainDistinctInSafeExport() {
+        val expected="generation=20 transport=cellular private_transport=wifi link_dns=cellular " +
+            "wifi_state=portal mobile_state=validated reason=wifi_cooldown"
+        val event=BackendEvent(1,1,"INFO","network.radios",
+            "$expected ssid=private wlan0 10.0.0.2 private_transport=secret reason=example")
+        assertEquals(expected,event.safe().detail)
+        assertEquals("network.radios",event.safe().code)
+        assertEquals("policy.owner_unresolved",event.copy(code="policy.owner_unresolved").safe().code)
+        assertEquals("event",event.copy(code="policy.private").safe().code)
+    }
     @Test fun contrastInBothThemes() {
         for(key in VpnState.values()) for(light in listOf(true,false)) {
             val colors=powerAppearance(TunnelState(key.name),light)

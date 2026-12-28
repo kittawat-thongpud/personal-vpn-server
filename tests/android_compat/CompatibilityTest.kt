@@ -59,6 +59,7 @@ class CompatibilityTest {
     private fun write(row:JSONObject) {
         val reported=Repository.logs.value.lastOrNull{it.code=="network.changed" || it.code=="network.selection"}
         // INSPECTOR
+        // RADIO PROOF
         row.put("version",args.getString("refversion")).put("protocol",proto).put("status",current.status)
             .put("mode",mode).put("reported",reported?.detail.orEmpty())
             .put("ownerMiss",Repository.logs.value.count{it.code=="policy.owner_unresolved"})
@@ -281,6 +282,41 @@ class CompatibilityTest {
             disconnect()
         }
     }
+    // Both radios stay on. Only the disposable AP changes its response.
+    // The service must observe Android validation and move the existing
+    // capture without Reconnect, a data toggle or a second association.
+    private fun handover() {
+        cycle("unvalidated")
+        sh("svc data enable")
+        requireState("mobile available",50){cell!=null}
+        sh("svc wifi disable")
+        requireState("mobile alone",45){wifi==null && cell!=null}
+        apply("numeric",hard)
+        val vpn=checkNotNull(cm.activeNetwork)
+        val mobile=checkNotNull(cell)
+        probe("start")
+        control("set/portal")
+        joinWifi()
+        requireState("Wi-Fi sign-in while mobile is active",50) {
+            wifi!=null && portal && cell==mobile && current.status=="Connected"
+        }
+        val initial=checkNotNull(wifi)
+        probe("pending")
+        probe("pending-guard",shared)
+        val seq=Repository.logs.value.last().sequence
+        control("set/open")
+        cm.reportNetworkConnectivity(initial,true)
+        requireState("validated return to original Wi-Fi",65) {
+            wifi==initial && cell==mobile && valid && !portal && cm.activeNetwork==vpn &&
+                current.status=="Connected" && Repository.logs.value.any {
+                    it.sequence>seq && it.code=="network.changed" && "transport=wifi;" in it.detail
+                } && Repository.logs.value.any { it.sequence>seq && it.code=="health.verified" }
+        }
+        probe("returned")
+        probe("returned-guard",shared)
+        check(wifi==initial && cell==mobile && cm.activeNetwork==vpn)
+        disconnect()
+    }
     private fun iplogin() {
         for (state in listOf("unvalidated","portal")) {
             cycle(state)
@@ -354,7 +390,7 @@ class CompatibilityTest {
             signal("Unknown",true)
             requireState("policy retained during retry",50){ Repository.logs.value.any {
                 it.sequence>retrySeq && it.code=="recovery.direct_retained" } }
-            if (args.getString("refversion") in setOf("1.0.5","1.0.6")) {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7")) {
                 val events=Repository.logs.value.filter { it.sequence>retrySeq }
                 val policy=events.first { it.code=="recovery.direct_retained" }
                 check("attempt=1 policy=live" in policy.detail &&
@@ -364,9 +400,9 @@ class CompatibilityTest {
                 println("First retry retained sign-in for "+proto+" "+policy.detail)
             }
             probe("retry-login")
-            if (args.getString("refversion") in setOf("1.0.5","1.0.6")) {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7")) {
                 // Simulate a grant arriving *after* the fresh stream has failed.
-                requireState("paused sign-in retry",if(args.getString("refversion")=="1.0.6") 40 else 15) {
+                requireState("paused sign-in retry",if(args.getString("refversion") in setOf("1.0.6","1.0.7")) 40 else 15) {
                     Repository.logs.value.any { it.sequence>retrySeq && it.code=="recovery.direct_retained" &&
                         "attempt=2 policy=paused" in it.detail }
                 }
@@ -381,7 +417,7 @@ class CompatibilityTest {
                 }.joinToString { it.code }
             }
             println("Same core and TUN after late Wi-Fi renewal: "+proto)
-            if (args.getString("refversion")=="1.0.6") {
+            if (args.getString("refversion") in setOf("1.0.6","1.0.7")) {
                 // A separate, longer outage must also survive transport
                 // replacement without releasing the original OS capture.
                 val lateSeq=Repository.logs.value.last().sequence
@@ -459,6 +495,7 @@ class CompatibilityTest {
                     "renewal" -> renewal()
                     "iplogin" -> iplogin()
                     "dual" -> dual()
+                    "handover" -> handover()
                     else -> error("Unrecognized suite")
                 }
             }

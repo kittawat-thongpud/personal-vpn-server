@@ -51,8 +51,11 @@ private val stagePattern=Regex("""(?:^|[,{\s])"?(dns|dial|tls|ttfb|body)"?\s*:\s
 internal fun stageTimes(text:String):Map<String,Long> =
     stagePattern.findAll(text).associate { it.groupValues[1] to it.groupValues[2].toLong() }
 
-private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|endpoint_dns|generation|transport|validated|change)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
+private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|endpoint_dns|generation|transport|validated|change|wifi_state|mobile_state|private_transport|link_dns)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
 private val safeValues=setOf("wifi","cellular","other","true","false","lost","available","handover","suspended",
+    "no_route","portal","validated","unvalidated","absent","multiple","bind_failed","no_link","stale_link",
+    "initial","retain_pending","retain_verified","underlay_lost","underlay_suspended","no_underlay",
+    "path_changed","health_alternative","preferred","failed_paths_cooldown","wifi_cooldown","wifi_ready",
     "resumed","resolvers","path","timer","generation_changed","validation_returned","physical_update","health_threshold",
     "outbound","capture","endpoint_dns","skipped","dns","dial","tls","ttfb","body","none","connectivity_unknown",
     "policy_direct","os_excluded","explicit_user","physical_path","captive_portal","timeout","authentication","certificate_pin",
@@ -64,6 +67,6 @@ internal fun BackendEvent.safe():BackendEvent {
     }.toMutableList()
     val times=stageTimes(detail)
     if(times.isNotEmpty()) fields.add("stages_ms="+times.entries.joinToString(",","{","}") { it.key+":"+it.value })
-    val event=code.takeIf { it.matches(Regex("""(state|health|core|capture|backend|recovery|network|vpn|diagnose|inspector)\.[a-z_]{1,48}""")) } ?: "event"
+    val event=code.takeIf { it in setOf("policy.owner_unresolved","policy.shared_uid","policy.bypass") || it.matches(Regex("""(state|health|core|capture|backend|recovery|network|vpn|diagnose|inspector)\.[a-z_]{1,48}""")) } ?: "event"
     return copy(level=level.takeIf { it in setOf("INFO","WARN","ERROR") } ?: "INFO",code=event,detail=fields.joinToString(" "))
 }
