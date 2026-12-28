@@ -56,7 +56,8 @@ adb shell svc wifi enable''')
 replace('adb shell appops set', '''adb install -r "$client/probeAlias/build/outputs/apk/debug/probeAlias-debug.apk"
 adb shell appops set''')
 replace('-e class dev.personalvpn.client.BypassTest','-e suite "$SUITE" -e class dev.personalvpn.client.CompatibilityTest')
-replace('timeout 780 ', 'timeout 1000 ')
+# Renewal exercises six additional real 30 s intervals on each protocol.
+replace('timeout 780 ', 'timeout 1350 ' if os.environ.get("SUITE")=="renewal" else 'timeout 1000 ')
 replace('source "$lab/boot.sh"', '''source "$lab/boot.sh"
 if [[ "$SUITE" == dual || "$SUITE" == renewal ]]; then
     # Only this disposable Android emulator. Model a Wi-Fi-only private login

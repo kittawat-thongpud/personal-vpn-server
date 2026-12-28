@@ -238,8 +238,9 @@ mkdir -p "$project/app/build/emulator"
 adb reverse tcp:18446 tcp:18445
 instrument_status=0
 # Preserve the full original 570 s suite allowance and separately budget
-# 420 s for F1-F6 real timers, gateway faults and one-shot diagnosis.
-timeout "$((570+420))" "$adb_binary" shell am instrument -w -r -e fixture "$fixture" dev.personalvpn.client.test/androidx.test.runner.AndroidJUnitRunner | tee "$project/app/build/emulator/result.txt" || instrument_status=$?
+# 420 s for F1-F6 real timers, gateway faults and one-shot diagnosis,
+# plus 120 s for the live stream and paused retries before transport rebuild.
+timeout "$((570+420+120))" "$adb_binary" shell am instrument -w -r -e fixture "$fixture" dev.personalvpn.client.test/androidx.test.runner.AndroidJUnitRunner | tee "$project/app/build/emulator/result.txt" || instrument_status=$?
 # The test-only recovery progress is written to Android's System.out log.
 # Preserve it in the job log even when optional report storage is unavailable.
 adb logcat -d -s System.out:I AndroidRuntime:E '*:S' | tail -n 120

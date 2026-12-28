@@ -12,4 +12,6 @@ After a monitor failure, fresh tunnel receive activity within the 15-second wind
 
 A transient network failure starts a 30-minute window with retries every 30 seconds. If the sign-in page grants access silently, the next protected check can resume the session on the same Wi-Fi. A new validation event can wake it sooner. Automatic attempts stop when the window expires. Use Retry or wait for connectivity to return. Cancel keeps the session paused even if the network changes.
 
-The login policy stays available through retries. Inspector exports include the network generation, transport, validation and wake trigger. No Wi-Fi name or device address is required.
+The login policy stays active during retry waits. If the transport has to be rebuilt, TUN stays in place while the core restarts. Inspector exports include the network generation, transport, validation and wake trigger. No Wi-Fi name or device address is required.
+
+When mobile data already carries a verified VPN, adding Wi-Fi that still needs validation keeps that connection alive. Eligible private login requests can reach Wi-Fi separately. The VPN can move when Android validates Wi-Fi, the mobile link disappears, or the active path fails its checks. Mobile data may continue to be used if Wi-Fi remains unvalidated.

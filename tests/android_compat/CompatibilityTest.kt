@@ -381,6 +381,27 @@ class CompatibilityTest {
                 }.joinToString { it.code }
             }
             println("Same core and TUN after late Wi-Fi renewal: "+proto)
+            if (args.getString("refversion")=="1.0.6") {
+                // A separate, longer outage must also survive transport
+                // replacement without releasing the original OS capture.
+                val lateSeq=Repository.logs.value.last().sequence
+                signal("Unknown",true)
+                requireState("same-link login beyond previous retry limit",205) {
+                    current.status=="Reconnecting" && Repository.logs.value.any {
+                        it.sequence>lateSeq && it.code=="recovery.direct_retained" &&
+                            "attempt=6 policy=paused" in it.detail }
+                }
+                probe("late-login")
+                probe("late-guard",shared)
+                signal(null,false)
+                requireState("silent grant after six slots",40){current.status=="Connected"}
+                val events=Repository.logs.value.filter { it.sequence>lateSeq }
+                check(events.any { it.code=="recovery.transport_restart" })
+                check(events.count { it.code=="recovery.wake" && "trigger=timer" in it.detail }==6)
+                check(cm.activeNetwork==vpn && wifi==n && events.none {
+                    it.code in setOf("state.paused","capture.released","network.changed") })
+                println("Six timer slots, TUN retained, login and guard checked: "+proto)
+            }
         } finally { signal(null,false); disconnect() }
     }
     private fun captive() {

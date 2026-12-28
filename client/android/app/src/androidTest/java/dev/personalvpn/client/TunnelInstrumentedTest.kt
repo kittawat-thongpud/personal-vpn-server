@@ -712,7 +712,9 @@ class TunnelInstrumentedTest {
                         it.code.startsWith("network.") || it.code.startsWith("core.") || it.code.startsWith("health.") || it.code=="backend.retry"
                     }.joinToString { it.code+" "+it.detail })
                     assertEquals("First complete health failure retains core", stopped, Repository.logs.value.count { it.code == "core.stopped" })
-                    waitFor("Consecutive failure restarts transport", 30) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
+                    // First live stream, an optional sign-in check and a bounded
+                    // paused-policy recheck must precede full transport replacement.
+                    waitFor("Consecutive failure restarts transport", 3*PeregrineSpec.RECOVERY_INTERVAL_MS/1000+10) { Repository.logs.value.count { it.code == "core.stopped" } > stopped }
                     assertTrue("P5 bounded fresh stream first",Repository.logs.value.any {
                         it.sequence>marker && it.code=="recovery.fresh_stream"
                     })
@@ -817,7 +819,11 @@ class TunnelInstrumentedTest {
             Repository.instrumentedUnderlay=null
             Repository.instrumentedHealthFailure=0
         }
+        val radio=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         try {
+            // An alternative radio can cause an immediate handover instead of
+            // a timer wake. F4 measures the single, unchanged Wi-Fi case.
+            establishWifiBaseline(radio)
             // Feed the production monitor OS observations in isolation. A
             // second test also removes both real emulator radios for F1.
             for((signal,expected) in listOf(Underlay.Offline to "WaitingForInternet", Underlay.Portal to "CaptivePortal")) {
@@ -862,7 +868,9 @@ class TunnelInstrumentedTest {
             assertEquals(1,history.count { it.code=="health.degraded" })
             val attempts=history.filter { it.code=="recovery.attempt" }
             assertEquals((1..6).toList(),attempts.map { it.detail.substringAfter("attempt=").substringBefore(" ").toInt() })
-            assertEquals(5,history.count { it.code=="recovery.wake" && it.detail.contains("trigger=timer") })
+            val wakes=history.filter { it.code=="recovery.wake" }
+            assertFalse(history.any { it.code=="network.changed" })
+            assertEquals(wakes.toString(),5,wakes.count { it.detail.contains("trigger=timer") })
             assertFalse(history.any { it.code=="state.paused" })
             assertEquals(initial,captureName())
             waitFor("F4 timed retry scheduled",5) { Repository.state.value.status=="Reconnecting" }
@@ -880,6 +888,7 @@ class TunnelInstrumentedTest {
             Repository.instrumentedUnderlay=null
             Repository.instrumentedHealthFailure=0
             if(Repository.state.value.active) stop()
+            radio.executeShellCommand("svc data enable")
             Repository.save(old)
         }
     }

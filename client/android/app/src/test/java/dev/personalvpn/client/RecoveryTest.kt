@@ -80,6 +80,22 @@ class RecoveryTest {
         assertEquals(ready,selector.select(listOf(mobile,ready),mobile,20,retainCurrent=false).choice)
         assertEquals(wifi,selector.select(listOf(wifi),mobile,30).choice)
     }
+    @Test fun verifiedCellularSurvivesUnvalidatedWifiUntilReadyOrLinkLoss() {
+        val mobile=NetworkChoice("m","m/data",false,false,false,true)
+        val wifi=NetworkChoice("w","w/wifi",false,false,true,false)
+        val selector=UnderlaySelector()
+        selector.verified(mobile)
+        for(i in 0..5) {
+            val switch=selector.offerWifi(mobile,wifi,i>0,true,false)
+            assertFalse(switch)
+            val result=selector.select(listOf(mobile,wifi),mobile,i*30000L,!switch)
+            assertEquals(mobile,result.choice)
+            assertEquals("retain_verified",result.reason)
+        }
+        selector.failed(mobile,160000)
+        assertEquals(wifi,selector.select(listOf(mobile,wifi),mobile,160001).choice)
+        assertEquals(wifi,selector.select(listOf(wifi),mobile,160002).choice)
+    }
     @Test fun healthyAndPendingPathsSurviveValidationOscillation() {
         val wifi = NetworkChoice("wifi", "wifi/path", true, false, true, false)
         val mobile = NetworkChoice("mobile", "mobile/path", true, false, false, true)

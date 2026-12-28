@@ -21,7 +21,8 @@ cases = {
                 for label in ("off","normal","site","lockedsite","guard","block","unmatched","app","released")],
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
-    "renewal": ["pair-cell","pair-both"] + [signal+"-"+case for signal in ("portal","offline") for case in ("login","guard","event")] + ["retry-login"],
+    "renewal": ["pair-cell","pair-both"] + [signal+"-"+case for signal in ("portal","offline") for case in ("login","guard","event")] + ["retry-login"]
+               + (["late-login","late-guard"] if version=="1.0.6" else []),
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -84,6 +85,9 @@ for proto in ("hy","re"):
                 require(net["portal"] and item["bound"]=="wlan0","missing Wi-Fi portal binding")
                 require(item["status"]=="Connected" and item["underlay"]==subset[proto+"-pair-cell"]["underlay"],
                         "replaced working mobile VPN before Wi-Fi sign-in")
+            if case.startswith("late-"):
+                require(item["status"]=="Reconnecting" and item["handle"]==subset[proto+"-retry-login"]["handle"],
+                        "lost recovery or TUN after fifth slot")
             if case.startswith(("portal-","offline-")):
                 require(item["status"]==("CaptivePortal" if case.startswith("portal") else "WaitingForInternet"),"wrong wait state")
             for kind in ("private","public"):
@@ -101,6 +105,10 @@ for proto in ("hy","re"):
             require(sides("login",proto+"-cal-wifi")=={"physical"} and not sides("login",proto+"-cal-mobile"),
                     "Wi-Fi-only calibration")
             require(item["captured"] and item["status"]=="Connected","capture or state")
+            if version=="1.0.6" and label in ("both","guard") and not net["validated"]:
+                previous=subset[proto+"-"+scenario+"-cell"]
+                require(item["underlay"]==previous["underlay"] and item["handle"]==previous["handle"],
+                        "unvalidated Wi-Fi replaced the verified mobile transport or TUN")
             require((net["wlan"]!="null")==(label!="cell") and
                     (net["mobile"]!="null")==(label!="wifi"),"radio count")
             require(not net["portal"],"unexpected portal")

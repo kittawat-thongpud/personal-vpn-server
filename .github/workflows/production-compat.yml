@@ -135,7 +135,7 @@ jobs:
       matrix:
         version:
           - ${{ github.ref_name == 'codex/smart-recovery-106' && '1.0.6' || '1.0.5' }}
-        suite: [portal, iplogin, dual, renewal, mobility]
+        suite: [portal, iplogin, dual, renewal, mobility, regional]
     env:
       REFVERSION: ${{ matrix.version }}
       SUITE: ${{ matrix.suite }}

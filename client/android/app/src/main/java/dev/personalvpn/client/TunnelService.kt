@@ -617,16 +617,12 @@ class TunnelService : VpnService() {
                     } else if (retainedRetryGeneration == latest.generation) {
                         retainedRetryGeneration=null
                         recovery.discardTransport()
-                        if (preserveBypass && core?.running()==true) {
-                            // Keep the policy engine and the login path alive.
-                            core?.networkChanged()
-                            Repository.log("INFO","recovery.transport_refresh","generation=${latest.generation} attempt=$attempt")
-                        } else {
-                            Repository.log("WARN","recovery.transport_restart","generation=${latest.generation} attempt=$attempt capture=retained")
-                            resumeRequired=false
-                            closeCore()
-                            appliedPath=null
-                        }
+                        // Rebuild a persistently broken transport at the slot boundary.
+                        // A same-interface monitor update alone need not reset QUIC.
+                        Repository.log("WARN","recovery.transport_restart","generation=${latest.generation} attempt=$attempt capture=retained")
+                        resumeRequired=false
+                        closeCore()
+                        appliedPath=null
                     } else {
                         retainedRetryGeneration=latest.generation
                     }
@@ -866,14 +862,10 @@ class TunnelService : VpnService() {
                         it.links.addresses.isNotEmpty() && !it.choice.suspended }
                     val usable=new.links.hasDefaultRoute && new.links.addresses.isNotEmpty()
                     val portal=new.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                    // Avoid delaying ordinary handovers on networks where OS
-                    // validation is unavailable. Only the split IP login path
-                    // needs a second link before portal classification.
-                    val splitLogin=activeConfig?.sites?.let { policy ->
-                        policy.mode!=Action.Disabled && policy.rules.any { it.kind=="IP" && it.action==Action.Bypass }
-                    }==true
-                    if(splitLogin) underlaySelector.offerWifi(previous,new.choice,routed,usable,portal)
-                    else preferNewWifi(previous,new.choice,routed,usable,portal)
+                    // Login sockets can use Wi-Fi independently of the VPN uplink
+                    // for App Bypass as well as explicit Site Bypass. Route arrival
+                    // alone is not evidence that a verified transport should move.
+                    underlaySelector.offerWifi(previous,new.choice,routed,usable,portal)
                 }
             } else null
             val switching=newlyReady!=null && physicalNetworks.all {
