@@ -8,9 +8,9 @@ import release_policy
 class ReleaseBoundary(unittest.TestCase):
     def test_release_candidate_upgrade_order(self):
         versions = ["1.0.3", "1.0.4-dev.90", "1.0.4-rc.1", "1.0.4-rc.9", "1.0.4",
-                    "1.0.5-rc.1", "1.0.5", "1.0.6"]
+                    "1.0.5-rc.1", "1.0.5", "1.0.6", "1.0.7-rc.1", "1.0.7"]
         self.assertEqual([publish.version_code(v) for v in versions],
-                         [1000300, 1000390, 1000391, 1000399, 1000400, 1000491, 1000500, 1000600])
+                         [1000300, 1000390, 1000391, 1000399, 1000400, 1000491, 1000500, 1000600, 1000691, 1000700])
         for v in ("1.0.3-rc.1", "1.0.4-rc.0", "1.0.4-rc.01", "1.0.4-rc.10", "1.0.4-dev.91"):
             with self.assertRaises(ValueError):
                 publish.version_code(v)

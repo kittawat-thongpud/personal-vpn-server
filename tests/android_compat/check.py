@@ -9,8 +9,8 @@ import sys
 version, suite, root = sys.argv[1:]
 root = Path(root)
 legacy = version == "0.9.8"
-candidate = version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7")
-assert version in ("0.9.8","1.0.3","phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7")
+candidate = version in ("phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7","1.0.7-rc.1")
+assert version in ("0.9.8","1.0.3","phase3","1.0.4","1.0.5-rc.1","1.0.5","1.0.6","1.0.7","1.0.7-rc.1")
 cases = {
     "handover": ["start","pending","pending-guard","returned","returned-guard"],
     "regional": ["v6-off","default-parent","default-mini","siteonly","siteonlyguarded","fallback",
@@ -23,7 +23,7 @@ cases = {
     "dual": [mode+"-"+condition for mode in ("numeric","default")
              for condition in ("cell","both","guard","wifi")],
     "renewal": ["pair-cell","pair-both"] + [signal+"-"+case for signal in ("portal","offline") for case in ("login","guard","event")] + ["retry-login"]
-               + (["late-login","late-guard"] if version in ("1.0.6","1.0.7") else []),
+               + (["late-login","late-guard"] if version in ("1.0.6","1.0.7","1.0.7-rc.1") else []),
     "portal": ["portal-off","portal-bypass","portal-guard","portal-event","granted","granted-guard"]
 }[suite]
 events = defaultdict(list)
@@ -138,7 +138,7 @@ for proto in ("hy","re"):
             require(sides("login",proto+"-cal-wifi")=={"physical"} and not sides("login",proto+"-cal-mobile"),
                     "Wi-Fi-only calibration")
             require(item["captured"] and item["status"]=="Connected","capture or state")
-            if version in ("1.0.6","1.0.7") and label in ("both","guard") and not net["validated"]:
+            if version in ("1.0.6","1.0.7","1.0.7-rc.1") and label in ("both","guard") and not net["validated"]:
                 previous=subset[proto+"-"+scenario+"-cell"]
                 require(item["underlay"]==previous["underlay"] and item["handle"]==previous["handle"],
                         "unvalidated Wi-Fi replaced the verified mobile transport or TUN")

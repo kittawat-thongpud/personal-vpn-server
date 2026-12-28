@@ -1,4 +1,4 @@
-## Android 1.0.7 · Peregrine
+## Android 1.0.7-rc.1 · Peregrine
 
 - When Wi-Fi login finishes, the VPN can return from mobile data without disconnecting first. The client checks Wi-Fi readiness even when mobile verification and sign-in overlap.
 - Inspector shows Wi-Fi and mobile status separately, along with the connection used for private sign-in and the source of link DNS settings.

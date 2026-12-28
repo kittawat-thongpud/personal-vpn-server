@@ -64,7 +64,7 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
 case "${CLIENT_VERSION:-}" in
-  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*|1.0.4|1.0.4-dev.*|1.0.4-rc.*|1.0.5|1.0.5-rc.[1-9]|1.0.6|1.0.7)
+  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*|1.0.4|1.0.4-dev.*|1.0.4-rc.*|1.0.5|1.0.5-rc.[1-9]|1.0.6|1.0.7|1.0.7-rc.1)
     baseline_version=0.9.8
     baseline_sha256=3b14c0859ea637ad681ae83b57749d91c51f1abee23325cc4d9725b4b3c63bb4
     target_version_code=$(PYTHONPATH="$project/../release" python3 -c 'import publish,sys;print(publish.version_code(sys.argv[1]))' "$CLIENT_VERSION")
@@ -205,7 +205,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     verify_upgrade 1.0.5-rc.1
     adb uninstall "$package"
   fi
-  if [[ $CLIENT_VERSION == 1.0.[67] ]]; then
+  if [[ $CLIENT_VERSION == 1.0.[67] || $CLIENT_VERSION == 1.0.7-rc.1 ]]; then
     # Exercise a second upgrade path without skipping the direct stable-to-stable test.
     previous=PersonalVPN-Android-1.0.5.apk
     gh release download client-v1.0.5 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
@@ -223,7 +223,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     verify_upgrade 1.0.5
     adb uninstall "$package"
   fi
-  if [[ $CLIENT_VERSION == 1.0.7 ]]; then
+  if [[ $CLIENT_VERSION == 1.0.7 || $CLIENT_VERSION == 1.0.7-rc.1 ]]; then
     # Exercise a second upgrade path without skipping the direct stable-to-stable test.
     previous=PersonalVPN-Android-1.0.6.apk
     gh release download client-v1.0.6 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
