@@ -1,3 +1,10 @@
+## Client 1.0.6 · Peregrine
+
+- Android and Windows retry a lost VPN connection every 30 seconds for up to 30 minutes. Signing in again on the same Wi-Fi can restore the VPN without switching networks.
+- Cancel still pauses automatic retries. After the time limit, use Retry or wait for the network to recover.
+- TunnelOnly protection and configured Bypass routes stay active during recovery. Inspector now shows network changes and what triggered a retry.
+- Update over 1.0.5 with the signed Android APK or the Windows x64 or x86 installer. Existing profiles and server settings continue to work.
+
 ## Client 1.0.5 · Peregrine
 
 - Windows and Android can recover a verified session when new protected traffic arrives after a failed health check. Bypass traffic cannot clear that warning.

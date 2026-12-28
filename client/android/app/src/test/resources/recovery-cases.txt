@@ -68,3 +68,9 @@ F8 30001 probe 1 Offline EndpointDial WaitingForInternet 0 60001 no
 F8 1800001 expire 1 Offline - Paused 0 - no
 F8 1800010 retry 1 Unknown - Verifying 0 - yes
 F8 1800011 probe 1 Unknown - Connected 0 - yes
+F9 0 start 1 Validated - Verifying 0 - yes
+F9 1000 probe 1 Validated ProbeUnavailable Degraded 0 3000 no
+F9 3000 probe 1 Validated ProbeUnavailable Reconnecting 1 31000 no
+F9 8000 start 2 NoLink - WaitingForNetwork 1 - no
+F9 2000000 start 3 Validated - Verifying 0 - yes
+F9 2000500 probe 3 Validated - Connected 0 - yes

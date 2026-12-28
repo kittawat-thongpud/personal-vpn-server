@@ -39,7 +39,9 @@ internal class RecoveryDecision(private val clock:()->Long) {
     }
     fun start(next:Long,link:Underlay,user:Boolean=false):Decision {
         if(!user && (next<=epoch || current.state==VpnState.ActionRequired || current.reason==ReasonCode.UserCancelled)) return current
-        if(user || current.reason==ReasonCode.RetryExhausted) reset()
+        // A link may have been absent, with no timer running at the deadline.
+        if(user || current.reason==ReasonCode.RetryExhausted ||
+            (current.state==VpnState.WaitingForNetwork && link!=Underlay.NoLink && expired())) reset()
         epoch=next; confirmed=false; lastRx=null
         return path(link)
     }

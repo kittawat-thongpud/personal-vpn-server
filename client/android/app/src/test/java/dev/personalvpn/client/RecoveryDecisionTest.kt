@@ -126,7 +126,7 @@ class RecoveryDecisionTest {
                 assertEquals(line,v[9]=="yes",fsm.shouldProbe(fsm.epoch))
             }
         }
-        assertEquals(8,cases.size)
+        assertEquals(9,cases.size)
         cases.forEach { println("PASS $it") }
     }
 }

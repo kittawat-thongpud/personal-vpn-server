@@ -39,7 +39,9 @@ internal sealed class RecoveryDecision(Func<long> clock)
     internal Decision Start(long epoch,Underlay link,bool user=false)
     {
         if(!user && (epoch<=Epoch || Current.State==VpnState.ActionRequired || Current.Reason==ReasonCode.UserCancelled)) return Current;
-        if(user || Current.Reason==ReasonCode.RetryExhausted) Reset();
+        // A link may have been absent, with no timer running at the deadline.
+        if(user || Current.Reason==ReasonCode.RetryExhausted ||
+           (Current.State==VpnState.WaitingForNetwork && link!=Underlay.NoLink && Expired)) Reset();
         Epoch=epoch; confirmed=false; lastRx=null;
         return Link(link);
     }
@@ -103,6 +105,6 @@ internal sealed class RecoveryDecision(Func<long> clock)
         }
         if(soft<SOFT_VERIFY_ROUNDS) { soft++; return Set(VpnState.Degraded,failure,BACKOFF_BASE_MS); }
         retries++;
-        return Schedule(VpnState.Reconnecting,failure);
+        return Schedule(VpnState.Reconnecting,failure.Value);
     }
 }

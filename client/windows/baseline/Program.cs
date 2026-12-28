@@ -61,7 +61,7 @@ foreach (string name in args)
             if(d.State.ToString()!=v[6] || d.Retry!=int.Parse(v[7]) || (d.Due?.ToString()??"-")!=v[8]
                || fsm.ShouldProbe(fsm.Epoch)!=(v[9]=="yes")) throw new Exception(line+" produced "+d);
         }
-        if(cases.Count!=8) throw new Exception("Missing recovery vectors");
+        if(cases.Count!=9) throw new Exception("Missing recovery vectors");
         foreach(var signal in new[]{Underlay.Unknown,Underlay.Validated})
         {
             now=0;
