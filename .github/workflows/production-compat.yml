@@ -29,7 +29,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   native:
-    runs-on: ${{ github.ref_name == 'codex/client-v1.0.7-rc.2' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -76,7 +76,7 @@ jobs:
           key: android-go-${{ runner.os }}-${{ hashFiles('core/singbox/**', 'spec/generated/go/**', 'client/android/native/**', 'client/android/build-native.sh') }}
   build:
     needs: native
-    runs-on: ${{ github.ref_name == 'codex/client-v1.0.7-rc.2' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       matrix:
@@ -129,7 +129,7 @@ jobs:
 
   android14:
     needs: build
-    runs-on: ${{ github.ref_name == 'codex/client-v1.0.7-rc.2' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 28
     strategy:
       fail-fast: false
