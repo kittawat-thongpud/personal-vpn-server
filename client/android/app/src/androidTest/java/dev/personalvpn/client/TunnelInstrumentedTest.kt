@@ -28,7 +28,7 @@ import kotlinx.coroutines.withTimeout
 @RunWith(AndroidJUnit4::class)
 class TunnelInstrumentedTest {
     @Before fun enableFixtureDiagnostics() { Repository.instrumentedDiagnostics = true; Repository.instrumentedCertificate = fixture().getString("ca") }
-    @After fun disableFixtureDiagnostics() { Repository.instrumentedCancelPhase=""; Repository.instrumentedBackgroundReview=null;Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false;Repository.instrumentedHealthFailure = 0; Repository.instrumentedDiagnostics = false; Repository.instrumentedCertificate = null }
+    @After fun disableFixtureDiagnostics() { Repository.instrumentedCaptureDelay=false; Repository.instrumentedCancelPhase=""; Repository.instrumentedBackgroundReview=null;Repository.instrumentedConnectHold=false;Repository.instrumentedSlowHealth=false;Repository.instrumentedHealthFailure = 0; Repository.instrumentedDiagnostics = false; Repository.instrumentedCertificate = null }
     private fun fixture() = JSONObject(String(java.util.Base64.getDecoder().decode(InstrumentationRegistry.getArguments().getString("fixture")!!)))
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private fun launchHome(): ActivityScenario<MainActivity> {
@@ -663,13 +663,27 @@ class TunnelInstrumentedTest {
                 Repository.save(config)
                 val coldStart = protocol == "Hysteria 2"
                 val healthEvents = Repository.logs.value.size
+                val previousEvent=Repository.logs.value.lastOrNull()?.sequence ?: 0L
+                Repository.instrumentedCaptureDelay=true
                 if (coldStart) Repository.instrumentedHealthFailure = 2
                 TunnelService.command(context, if (Repository.state.value.active) TunnelService.RECONNECT else TunnelService.CONNECT)
                 if (coldStart) {
                     waitFor("Initial HTTPS failure degrades the session") { Repository.state.value.status == "Degraded" }
                     Repository.instrumentedHealthFailure = 0
                 }
-                waitFor("Authenticated and captured HTTPS: $protocol") { Repository.state.value.status == "Connected" && Repository.state.value.detail == protocol }
+                try {
+                    waitFor("Authenticated and captured HTTPS: $protocol") {
+                        Repository.state.value.status == "Connected" && Repository.state.value.detail == protocol &&
+                            Repository.logs.value.any { it.sequence>previousEvent && it.code=="health.verified" }
+                    }
+                    val capture=Repository.logs.value.last { it.sequence>previousEvent && it.code=="health.trace" &&
+                        "probe_scope=capture " in it.detail }
+                    val elapsed=stageTimes(capture.detail)["tls"] ?: error("Missing captured TLS stage")
+                    assertTrue("The controlled delayed handshake must finish over TUN: "+capture.safe().detail,
+                        elapsed > PeregrineSpec.PROBE_STAGE_TIMEOUT_MS && elapsed < PeregrineSpec.HEALTH_TIMEOUT_MS &&
+                        "http_status=200" in capture.detail && "failed_stage=none" in capture.detail)
+                    println("Captured TLS after 5s verified: $protocol "+capture.safe().detail)
+                } finally { Repository.instrumentedCaptureDelay=false }
                 if (coldStart) {
                     val events = Repository.logs.value.drop(healthEvents)
                     val degraded = events.indexOfFirst { it.code == "state.degraded" }

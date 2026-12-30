@@ -1,3 +1,9 @@
+## Android 1.0.7-rc.2 · Peregrine
+
+- After a failed Wi-Fi return, Android checks that network through the selected VPN protocol while keeping a verified mobile connection available. Checks back off to once every five minutes.
+- Slow Wi-Fi has more time to finish the HTTPS check through TUN. The full request still has a nine-second deadline. Inspector exports identify the protocol and next Wi-Fi check.
+- Keep the same profiles and Bypass / Tunnel Only rules. A successful trial still requires verification through TUN after the switch. No server update is needed.
+
 ## Android 1.0.7-rc.1 · Peregrine
 
 - When Wi-Fi login finishes, the VPN can return from mobile data without disconnecting first. The client checks Wi-Fi readiness even when mobile verification and sign-in overlap.

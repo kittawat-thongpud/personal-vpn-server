@@ -325,6 +325,7 @@ class CompatibilityTest {
         probe("returned")
         probe("returned-guard",shared)
         check(wifi==initial && cell==mobile && cm.activeNetwork==vpn)
+        // REJECTED WIFI
         disconnect()
     }
     private fun iplogin() {
@@ -400,7 +401,7 @@ class CompatibilityTest {
             signal("Unknown",true)
             requireState("policy retained during retry",50){ Repository.logs.value.any {
                 it.sequence>retrySeq && it.code=="recovery.direct_retained" } }
-            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7","1.0.7-rc.1")) {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7","1.0.7-rc.1","1.0.7-rc.2")) {
                 val events=Repository.logs.value.filter { it.sequence>retrySeq }
                 val policy=events.first { it.code=="recovery.direct_retained" }
                 check("attempt=1 policy=live" in policy.detail &&
@@ -410,9 +411,9 @@ class CompatibilityTest {
                 println("First retry retained sign-in for "+proto+" "+policy.detail)
             }
             probe("retry-login")
-            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7","1.0.7-rc.1")) {
+            if (args.getString("refversion") in setOf("1.0.5","1.0.6","1.0.7","1.0.7-rc.1","1.0.7-rc.2")) {
                 // Simulate a grant arriving *after* the fresh stream has failed.
-                requireState("paused sign-in retry",if(args.getString("refversion") in setOf("1.0.6","1.0.7","1.0.7-rc.1")) 40 else 15) {
+                requireState("paused sign-in retry",if(args.getString("refversion") in setOf("1.0.6","1.0.7","1.0.7-rc.1","1.0.7-rc.2")) 40 else 15) {
                     Repository.logs.value.any { it.sequence>retrySeq && it.code=="recovery.direct_retained" &&
                         "attempt=2 policy=paused" in it.detail }
                 }
@@ -427,7 +428,7 @@ class CompatibilityTest {
                 }.joinToString { it.code }
             }
             println("Same core and TUN after late Wi-Fi renewal: "+proto)
-            if (args.getString("refversion") in setOf("1.0.6","1.0.7","1.0.7-rc.1")) {
+            if (args.getString("refversion") in setOf("1.0.6","1.0.7","1.0.7-rc.1","1.0.7-rc.2")) {
                 // A separate, longer outage must also survive transport
                 // replacement without releasing the original OS capture.
                 val lateSeq=Repository.logs.value.last().sequence

@@ -84,7 +84,7 @@ internal fun chooseNetwork(values: List<NetworkChoice>, current: String?): Netwo
     values.sortedWith(compareByDescending<NetworkChoice> { it.score }.thenByDescending { it.id == current }.thenBy { it.id }).firstOrNull()
 
 internal data class NetworkSelection(val choice: NetworkChoice?, val reason: String,
-    val reconsiderAt: Long? = null)
+    val reconsiderAt: Long? = null, val checkWifi: NetworkChoice? = null)
 
 // Validation of the current path never tears down a working VPN. When on
 // cellular, evaluate the complete Wi-Fi snapshot on every callback. Route,
@@ -92,34 +92,41 @@ internal data class NetworkSelection(val choice: NetworkChoice?, val reason: Str
 internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) {
     private var verifiedPath: String? = null
     private val failedUntil = mutableMapOf<String, Long>()
-    // At most one automatic return to a rejected Wi-Fi per readiness period.
-    // A second failure must not alternate the radios every 30 seconds.
-    private val rejectedWifi = mutableSetOf<String>()
-    private val retriedWifi = mutableSetOf<String>()
+    // A bad candidate must not strand a healthy cellular session on mobile,
+    // nor interrupt it every 30s. Keep this separate from active outage retry.
+    private data class Penalty(val failures: Int, val due: Long)
+    private val wifiPenalty = mutableMapOf<String,Penalty>()
 
     fun reset() {
         verifiedPath = null
         failedUntil.clear()
-        rejectedWifi.clear()
-        retriedWifi.clear()
+        wifiPenalty.clear()
     }
 
     fun verified(choice: NetworkChoice) {
         verifiedPath = choice.generationKey
         failedUntil.remove(choice.generationKey)
+        wifiPenalty.remove(choice.generationKey)
+    }
+
+    fun wifiCheckFailed(choice: NetworkChoice, now: Long) {
+        require(choice.wifi)
+        val key = choice.generationKey
+        val failures = minOf(4, (wifiPenalty[key]?.failures ?: 0) + 1)
+        val multiplier = when(failures) { 1 -> 1; 2 -> 2; 3 -> 4; else -> 10 }
+        wifiPenalty[key] = Penalty(failures, now + failedPathCooldownMs * multiplier)
     }
 
     fun failed(choice: NetworkChoice, now: Long) {
         if (verifiedPath == choice.generationKey) verifiedPath = null
-        if (choice.wifi) rejectedWifi.add(choice.generationKey)
+        if (choice.wifi) wifiCheckFailed(choice, now)
         failedUntil[choice.generationKey] = now + failedPathCooldownMs
     }
 
     fun select(values: List<NetworkChoice>, previous: NetworkChoice?, now: Long, retainCurrent: Boolean = true,
-               returnFromCellular: Boolean = false): NetworkSelection {
+               returnFromCellular: Boolean = false, checkedWifi: NetworkChoice? = null): NetworkSelection {
         val present = values.map { it.generationKey }.toSet()
-        rejectedWifi.retainAll(present)
-        retriedWifi.retainAll(values.filter { it.readyWifi }.map { it.generationKey }.toSet())
+        wifiPenalty.keys.retainAll(present)
         failedUntil.entries.removeAll { it.value <= now || it.key !in present }
         val current = values.firstOrNull { it.id == previous?.id }
         val usable = values.filterNot { it.suspended }
@@ -127,13 +134,14 @@ internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) 
         // cooldown. Never override a missing, suspended or rejected primary.
         val wifi = usable.singleOrNull { it.wifi }?.takeIf { it.readyWifi }
         val canReturn = returnFromCellular && wifi != null && current != null && current.cellular && !current.wifi &&
-            usable.all { it.id == current.id || it.id == wifi.id } && wifi.generationKey !in retriedWifi
-        val deadline = wifi?.let { failedUntil[it.generationKey] }
+            usable.all { it.id == current.id || it.id == wifi.id }
+        val deadline = wifi?.let { wifiPenalty[it.generationKey]?.due }
         if (retainCurrent && current != null && !current.suspended && current.generationKey == previous?.generationKey &&
             current.generationKey !in failedUntil) {
             if (canReturn) {
-                if (deadline != null) return NetworkSelection(current, "wifi_cooldown", deadline)
-                if (wifi.generationKey in rejectedWifi) retriedWifi.add(wifi.generationKey)
+                if (deadline != null && deadline > now) return NetworkSelection(current, "wifi_cooldown", deadline)
+                if (deadline != null && verifiedPath == current.generationKey && checkedWifi != wifi)
+                    return NetworkSelection(current, "wifi_check", checkWifi = wifi)
                 return NetworkSelection(wifi, "wifi_ready")
             }
             return NetworkSelection(current, if (verifiedPath == current.generationKey) "retain_verified" else "retain_pending")
@@ -158,7 +166,7 @@ internal class UnderlaySelector(private val failedPathCooldownMs: Long = 30000) 
         // A health rejection can select mobile in this same call. No
         // further callbacks are guaranteed before the penalty expires.
         val retry = if (returnFromCellular && selected != null && selected.cellular && !selected.wifi &&
-            wifi != null && wifi.generationKey !in retriedWifi && usable.size == 2) deadline else null
+            wifi != null && usable.size == 2) deadline?.takeIf { it > now } else null
         return NetworkSelection(selected, reason, retry)
     }
 }

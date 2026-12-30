@@ -117,7 +117,7 @@ class RecoveryTest {
         assertEquals(waiting,selector.update(mobile,160001,mobile,waiting).choice)
         assertEquals(waiting,selector.update(mobile,160002,waiting).choice)
     }
-    @Test fun cooldownSchedulesOneReturnAndRechecksCurrentReadiness() {
+    @Test fun repeatedFailureRechecksWithoutSwitchingOffWorkingMobile() {
         val selector=UnderlaySelector()
         selector.verified(ready)
         selector.failed(ready,10)
@@ -128,12 +128,67 @@ class RecoveryTest {
         assertEquals(cell,selector.update(cell,30009,cell,ready).choice)
         assertNull(selector.update(cell,30009,cell,waiting).reconsiderAt)
         assertEquals(30010L,selector.update(cell,30009,cell,ready).reconsiderAt)
-        assertEquals(ready,selector.update(cell,30010,cell,ready).choice)
+        val links=listOf(cell,ready)
+        val trial=selector.update(cell,30010,cell,ready)
+        assertEquals(cell,trial.choice)
+        assertEquals(ready,trial.checkWifi)
+        assertEquals(ready,selector.select(links,cell,30050,true,true,ready).choice)
+        // Even after an outbound succeeds, TUN verification can still fail.
         selector.failed(ready,31000)
-        assertNull(selector.update(ready,31000,cell,ready).reconsiderAt)
+        assertEquals(91000L,selector.update(ready,31000,cell,ready).reconsiderAt)
+        selector.verified(cell)
         assertEquals(cell,selector.update(cell,61001,cell,ready).choice)
         assertEquals(cell,selector.update(cell,62000,waiting,cell).choice)
-        assertEquals(ready,selector.update(cell,63000,cell,ready).choice)
+        assertEquals(91000L,selector.update(cell,63000,cell,ready).reconsiderAt)
+        var due=91000L
+        for (next in listOf(120000L,300000L,300000L,300000L)) {
+            assertNull(selector.update(cell,due-1,cell,ready).checkWifi)
+            val expired=selector.update(cell,due,cell,ready)
+            assertEquals(cell,expired.choice)
+            assertEquals(ready,expired.checkWifi)
+            selector.wifiCheckFailed(ready,due)
+            assertEquals(due+next,selector.update(cell,due,cell,ready).reconsiderAt)
+            due+=next
+        }
+        assertEquals(ready,selector.select(links,cell,due,true,true,ready).choice)
+        selector.verified(ready)
+        selector.failed(ready,due+1)
+        assertEquals(due+30001,selector.update(ready,due+1,cell,ready).reconsiderAt)
+    }
+    @Test fun candidateGrantIsNotPortableAndNoMobileLossIsDelayed() {
+        val selector=UnderlaySelector()
+        selector.failed(ready,0)
+        selector.verified(cell)
+        val links=listOf(cell,ready)
+        val stale=ready.copy(path="old")
+        assertEquals(cell,selector.select(links,cell,35000,true,true,stale).choice)
+        for (bad in listOf(waiting,ready.copy(portal=true),ready.copy(routed=false),ready.copy(suspended=true))) {
+            val invalid=selector.select(listOf(cell,bad),cell,35001,true,true,ready)
+            assertEquals(cell,invalid.choice)
+            assertNull(invalid.checkWifi)
+        }
+        assertNull(selector.select(links,cell,35002,true,false,ready).checkWifi)
+        assertEquals(cell,selector.select(links,cell,35002,true,false,ready).choice)
+        assertNull(selector.update(cell,35003,cell,ready,ready.copy(id="z",path="z")).checkWifi)
+        selector.wifiCheckFailed(ready,35100)
+        assertEquals(ready,selector.update(cell,35101,ready).choice)
+        selector.reset()
+        assertEquals(ready,selector.update(cell,35102,cell,ready).choice)
+    }
+    @Test fun lateWakeDoesNotReplayMissedTrialsOrScanOnMobileAlone() {
+        val selector=UnderlaySelector()
+        selector.failed(ready,0)
+        selector.verified(cell)
+        val afterSleep=selector.update(cell,900000,cell,ready)
+        assertEquals(ready,afterSleep.checkWifi)
+        selector.wifiCheckFailed(ready,900000)
+        assertEquals(960000L,selector.update(cell,900001,cell,ready).reconsiderAt)
+        repeat(30) {
+            val only=selector.update(cell,930000L+it*30000L,cell)
+            assertEquals(cell,only.choice)
+            assertNull(only.checkWifi)
+            assertNull(only.reconsiderAt)
+        }
     }
     @Test fun ambiguousRadiosDelayReturnWithoutLosingTheReadyCandidate() {
         val selector=UnderlaySelector()

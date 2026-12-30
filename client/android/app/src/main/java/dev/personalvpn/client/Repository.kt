@@ -72,6 +72,8 @@ object Repository {
     @Volatile internal var instrumentedCancelPhase = ""
     @Volatile internal var instrumentedConnectHold = false
     @Volatile internal var instrumentedRejectHandover = false
+    @Volatile internal var instrumentedWifiReject = false
+    @Volatile internal var instrumentedCaptureDelay = false
     @Volatile internal var instrumentedSlowHealth = false
     @Volatile internal var instrumentedBackgroundReview: BackgroundReview? = null
     lateinit var context: Context; private lateinit var store: SecureStore

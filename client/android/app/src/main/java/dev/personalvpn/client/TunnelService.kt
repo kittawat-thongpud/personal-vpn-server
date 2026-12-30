@@ -206,6 +206,92 @@ class TunnelService : VpnService() {
             }
         }
     }
+    // Pending Wi-Fi work is tied to one command, cellular generation and
+    // complete Wi-Fi route snapshot. A second callback cannot start a duplicate.
+    private data class WifiTicket(val command: Long, val generation: Long, val wifi: NetworkChoice, val links: PhysicalLink)
+    private var wifiTicket: WifiTicket? = null
+    private var wifiTrial: Job? = null
+
+    private fun cancelWifiTrial() {
+        wifiTicket = null
+        wifiTrial?.cancel()
+        wifiTrial = null
+    }
+    private fun scheduleWifiTrial(wifi: PhysicalNetwork?, epoch: NetworkEpoch) {
+        val config = activeConfig
+        if (wifi == null || config == null || !desired || pauseRequested || !ownsSession || destroyed) {
+            cancelWifiTrial()
+            return
+        }
+        val ticket = WifiTicket(commandGeneration.get(),epoch.generation,wifi.choice,wifi.links)
+        if (ticket == wifiTicket) return
+        cancelWifiTrial()
+        wifiTicket = ticket
+        wifiTrial = scope.launch {
+            val passed = try { checkWifiPath(config,wifi) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { false }
+            synchronized(control) {
+                if (!isActive || wifiTicket != ticket || !desired || destroyed || !ownsSession || pauseRequested ||
+                    ticket.command != commandGeneration.get() || ticket.generation != networkEpoch.generation) return@synchronized
+                wifiTicket = null
+                wifiTrial = null
+                val current = physicalNetworks.singleOrNull { it.network == wifi.network }
+                if (current == null || current.choice != ticket.wifi || current.links != ticket.links) {
+                    selectUnderlay()
+                    return@synchronized
+                }
+                Repository.log(if (passed) "INFO" else "WARN", "network.wifi_check",
+                    "generation=${ticket.generation} protocol=${config.protocolCode()} reason="+if (passed) "passed" else "failed")
+                if (!passed) underlaySelector.wifiCheckFailed(wifi.choice,SystemClock.elapsedRealtime())
+                selectUnderlay(checkedWifi = if (passed) wifi.choice else null)
+            }
+        }
+    }
+
+    private fun Config.protocolCode() = if (protocol == "REALITY") "reality" else "hysteria2"
+
+    // Never bind the process or move the user's TUN for this trial. Only the
+    // numeric VPS transport is protected and bound to the candidate Network.
+    // HTTPS is sent via the same authenticated outbound as the main session.
+    private suspend fun checkWifiPath(config:Config,wifi:PhysicalNetwork):Boolean {
+        val profile=config.selectedProfile()
+        val ip=InetAddresses.parseNumericAddress(profile.endpoint(config.protocol)).hostAddress!!
+        val trialConfig=JSONObject().put("log",JSONObject().put("disabled",true))
+            .put("outbounds",JSONArray().put(EngineConfig.outbound(profile,config.protocol,ip)))
+            .put("route",JSONObject().put("auto_detect_interface",true).put("final","tunnel"))
+        val bound=java.util.concurrent.atomic.AtomicBoolean()
+        val binder=object : Platform by platform {
+            override fun openTun(mtu:Int):Int = error("A candidate cannot own capture")
+            override fun defaultInterface()=interfaceSnapshot(wifi)
+            override fun protect(fd:Int) {
+                check(desired && !destroyed && !pauseRequested && ownsSession)
+                bindProtected(fd,wifi.network)
+                bound.set(true)
+            }
+        }
+        val trial=Personalvpn.startCandidate(trialConfig.toString(),binder)
+        try {
+            for(target in healthTargets(wifi=true)) {
+                currentCoroutineContext().ensureActive()
+                val passed=try {
+                    supervisorScope {
+                        val request=async(Dispatchers.IO) {
+                            trial.verifyAt(target.address,Repository.instrumentedCertificate.orEmpty())
+                        }
+                        try { InetAddresses.parseNumericAddress(request.await()); bound.get() }
+                        finally { if (!request.isCompleted) trial.cancelPending() }
+                    }
+                } catch(cancel:CancellationException) { throw cancel }
+                catch (_:Exception) { false }
+                if (passed) return true
+            }
+            return false
+        } finally {
+            if (!trial.closeWithin(PeregrineSpec.CORE_CLOSE_MS)) Repository.log("WARN","network.wifi_close_timeout","")
+        }
+    }
+
     private var networkRecoveryStarted = 0L
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -293,6 +379,7 @@ class TunnelService : VpnService() {
             networkRecoveryStarted = 0L
             selectUnderlay(physicalNetworks)
         }
+        Repository.log("INFO","backend.connect","protocol=${config.protocolCode()} generation=${networkEpoch.generation}")
         update("Connecting",true,true,"Preparing VPN connection")
         worker = scope.launch { lifecycle.withLock {
             if(command!=commandGeneration.get() || !ownsSession || !desired) return@withLock
@@ -702,11 +789,17 @@ class TunnelService : VpnService() {
         } finally { withContext(NonCancellable) { finishWorker(command) } }
     }
     private data class HealthTarget(val label: String, val address: String)
-    private fun healthTargets(): List<HealthTarget> = if (Repository.instrumentedCertificate != null) listOf(
-        HealthTarget("primary", "https://fixture.local:18445/" + if (Repository.instrumentedSlowHealth) "slow" else if (Repository.instrumentedHealthFailure > 0) "fail" else "ip"),
-        HealthTarget("secondary", "https://fixture.local:18445/" + if (Repository.instrumentedSlowHealth) "slow" else if (Repository.instrumentedHealthFailure > 1) "fail" else "ip")
-    ) else SplitDns.PROBE_NAMES.mapIndexed { index, host ->
-        HealthTarget(if (index==0) "primary" else "secondary", "https://$host/")
+    private fun healthTargets(wifi:Boolean): List<HealthTarget> {
+        if (BuildConfig.DEBUG && Repository.instrumentedCertificate != null) {
+            val fail = if (wifi && Repository.instrumentedWifiReject) 2 else Repository.instrumentedHealthFailure
+            return listOf("primary","secondary").mapIndexed { index,label ->
+                val path=if (Repository.instrumentedSlowHealth) "slow" else if (fail>index) "fail" else "ip"
+                HealthTarget(label,"https://fixture.local:18445/$path")
+            }
+        }
+        return SplitDns.PROBE_NAMES.mapIndexed { index, host ->
+            HealthTarget(if (index==0) "primary" else "secondary", "https://$host/")
+        }
     }
     private class RetryHealth(val decision:Decision,val observation:NetworkEpoch,cause:Exception):IOException("VPN health failure",cause)
     private fun requireCapture(epoch:NetworkEpoch,command:Long):Network {
@@ -773,7 +866,7 @@ class TunnelService : VpnService() {
             var lastFailure: Exception = IOException("HTTPS health failed")
             var failure = ReasonCode.ProbeUnavailable
             var evidence:String?=null
-            for (target in healthTargets()) {
+            for (target in healthTargets(epoch.physical?.choice?.wifi == true)) {
                 checkEpoch(epoch)
                 evidence=null
                 val probeStarted = SystemClock.elapsedRealtime()
@@ -791,9 +884,11 @@ class TunnelService : VpnService() {
                     // A rapid stop/start can leave an old VPN network visible
                     // after establish. A local FD alone is not proof of routing.
                     val vpn=requireCapture(epoch,command)
+                    val captureTarget = if (BuildConfig.DEBUG && Repository.instrumentedCaptureDelay &&
+                        Repository.instrumentedCertificate!=null) "https://fixture.local:18448/ip" else target.address
                     val captured = if (report) measurePhase(epoch, attempt, "captured_https") {
-                        probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(target.address, certificate) }
-                    } else probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(target.address, certificate) }
+                        probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(captureTarget, certificate) }
+                    } else probe(current,epoch,"capture",{ evidence=it }) { current.verifyCapturedAt(captureTarget, certificate) }
                     checkEpoch(epoch)
                     if(requireCapture(epoch,command)!=vpn) throw IOException("Capture changed")
                     phase = "exit_comparison"
@@ -899,13 +994,13 @@ class TunnelService : VpnService() {
                     ?: if(trace.optInt("http_status")==200) "none" else "connectivity_unknown"
                 reportStage(BackendFailures.stage(phase,failed,trace.optInt("http_status")))
                 Repository.log("INFO","health.trace","probe_scope=$phase generation="+epoch.generation+
-                    " endpoint_dns=skipped stages_ms=$observed failed_stage=$failed http_status="+trace.optInt("http_status"))
+                    " protocol="+activeConfig?.protocolCode()+" endpoint_dns=skipped stages_ms=$observed failed_stage=$failed http_status="+trace.optInt("http_status"))
             }
         }
     }
     private fun cancelPending() {
         cancelDiagnosis()
-        synchronized(control) { cycle?.cancel(StaleNetwork()) }
+        synchronized(control) { cancelWifiTrial(); cycle?.cancel(StaleNetwork()) }
         core?.cancelPending()
         wake.trySend(Unit)
     }
@@ -919,7 +1014,7 @@ class TunnelService : VpnService() {
         }) selectUnderlay(failedEpoch=previous)
     }
     private fun selectUnderlay(values: List<PhysicalNetwork>? = null, failedEpoch: NetworkEpoch? = null,
-                               timer: Boolean = false) {
+                               timer: Boolean = false, checkedWifi: NetworkChoice? = null) {
         synchronized(control) {
             if (destroyed) return
             if (values != null) physicalNetworks = values
@@ -930,7 +1025,7 @@ class TunnelService : VpnService() {
             if (failedEpoch != null) previous?.let { underlaySelector.failed(it, now) }
             val active = desired && !pauseRequested && ownsSession
             val selection = underlaySelector.select(physicalNetworks.map { it.choice }, previous, now,
-                retainCurrent = desired, returnFromCellular = active)
+                retainCurrent = desired, returnFromCellular = active, checkedWifi = checkedWifi)
             scheduleWifiCheck(selection.reconsiderAt)
             val choice = selection.choice
             val selected = physicalNetworks.firstOrNull { it.choice == choice }
@@ -960,17 +1055,19 @@ class TunnelService : VpnService() {
             networkEpoch = epoch
             if (desired && ownsSession) updateRadios(epoch)
             if (changed && desired && networkRecoveryStarted == 0L) networkRecoveryStarted = now
-            val logKey = "${choice?.generationKey}/${selection.reason}"
+            val logKey = "${choice?.generationKey}/${selection.reason}/${selection.reconsiderAt}"
             val reportSelection = logKey != selectionLogKey
             selectionLogKey = logKey
             val transport = choice?.transport ?: "none"
             val trigger = when {
+                checkedWifi != null -> "wifi_check"
                 timer -> "timer"
                 failedEpoch != null -> "health_threshold"
                 else -> "physical_update"
             }
             if (reportSelection && desired) Repository.log("INFO", "network.selection",
-                "generation=${epoch.generation}; reason=${selection.reason}; trigger=$trigger; transport=$transport; usable=$candidates; validated=${choice?.validated == true}")
+                "generation=${epoch.generation}; reason=${selection.reason}; trigger=$trigger; transport=$transport; usable=$candidates; validated=${choice?.validated == true}" +
+                    (selection.reconsiderAt?.let { " retry_ms="+(it-now).coerceAtLeast(0) } ?: ""))
             // Health rejection and CM callbacks may race. Commit the metadata,
             // log and cancellation with this generation, before a newer cycle
             // can publish itself under the same lock.
@@ -992,6 +1089,7 @@ class TunnelService : VpnService() {
                     "generation=${epoch.generation}; validated=${choice.validated}; same physical path.")
                 wake.trySend(Unit)
             }
+            scheduleWifiTrial(selection.checkWifi?.let { check -> physicalNetworks.singleOrNull { it.choice==check } }, epoch)
         }
     }
     private fun applyUnderlying(epoch: NetworkEpoch) {
@@ -1145,8 +1243,10 @@ class TunnelService : VpnService() {
         return checkNotNull(tun) { "Capture must precede the core" }.fd
     }
     private fun protectSocket(fd: Int) {
+        bindProtected(fd, networkEpoch.physical?.network ?: error("Underlying network unavailable"))
+    }
+    private fun bindProtected(fd:Int, underlying:Network) {
         check(super.protect(fd)) { "Socket protection failed" }
-        val underlying = networkEpoch.physical?.network ?: error("Underlying network unavailable")
         ParcelFileDescriptor.fromFd(fd).use { underlying.bindSocket(it.fileDescriptor) }
     }
     private fun owner(protocol: Int, source: String, sourcePort: Int, destination: String, destinationPort: Int): String {
@@ -1157,8 +1257,9 @@ class TunnelService : VpnService() {
         if (appRulesEnabled) ownerNotices.next(owner, SystemClock.elapsedRealtime())?.let { (code, detail) -> Repository.log(if (owner.unresolved) "WARN" else "INFO", code, detail) }
         return JSONObject().put("uid", owner.uid).put("packages", JSONArray(owner.packages)).toString()
     }
-    private fun defaultInterface(): String {
-        val physical = networkEpoch.physical; val name = physical?.links?.interfaceName.orEmpty()
+    private fun defaultInterface() = interfaceSnapshot(networkEpoch.physical)
+    private fun interfaceSnapshot(physical:PhysicalNetwork?): String {
+        val name = physical?.links?.interfaceName.orEmpty()
         return JSONObject().put("name", name).put("index", runCatching { NetworkInterface.getByName(name)?.index ?: -1 }.getOrDefault(-1)).put("expensive", physical?.choice?.metered ?: false).toString()
     }
     private fun interfaces(): String {

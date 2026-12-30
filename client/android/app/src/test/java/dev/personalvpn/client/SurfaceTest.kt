@@ -5,6 +5,11 @@ import org.junit.Test
 import androidx.compose.ui.graphics.luminance
 
 class SurfaceTest {
+    @Test fun wifiTrialExportIsAllowlisted() {
+        val fields="protocol=hysteria2 generation=4 reason=wifi_check retry_ms=60000 target=primary"
+        val safe=BackendEvent(1,0,"INFO","network.selection","$fields protocol=secret ssid=private key=private").safe()
+        assertEquals(fields,safe.detail)
+    }
     @Test fun exportRemovesIdentitiesAndRetainsMeasurements() {
         val line=BackendEvent(42,0,"WARN","health.trace","id=abc 192.0.2.1 test.example 2001:db8::1 C:/Users/private trigger=explicit_user bypass_mode=policy_direct failed_stage=ttfb elapsed_ms=301 stages_ms={\"tls\":4,\"ttfb\":297}")
         val safe=line.safe()

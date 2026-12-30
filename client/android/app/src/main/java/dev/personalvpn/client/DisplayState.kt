@@ -51,11 +51,11 @@ private val stagePattern=Regex("""(?:^|[,{\s])"?(dns|dial|tls|ttfb|body)"?\s*:\s
 internal fun stageTimes(text:String):Map<String,Long> =
     stagePattern.findAll(text).associate { it.groupValues[1] to it.groupValues[2].toLong() }
 
-private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|endpoint_dns|generation|transport|validated|change|wifi_state|mobile_state|private_transport|link_dns)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
+private val fieldPattern=Regex("""(?:^|[;\s])(probe_scope|failed_stage|http_status|reason|elapsed_ms|duration_ms|bypass_mode|trigger|attempt|stage|phase|scope|protocol|retry_ms|target|endpoint_dns|generation|transport|validated|change|wifi_state|mobile_state|private_transport|link_dns)=([a-zA-Z0-9_]+)(?=$|[,;\s])""")
 private val safeValues=setOf("wifi","cellular","other","true","false","lost","available","handover","suspended",
     "no_route","portal","validated","unvalidated","absent","multiple","bind_failed","no_link","stale_link",
     "initial","retain_pending","retain_verified","underlay_lost","underlay_suspended","no_underlay",
-    "path_changed","health_alternative","preferred","failed_paths_cooldown","wifi_cooldown","wifi_ready",
+    "path_changed","health_alternative","preferred","failed_paths_cooldown","wifi_cooldown","wifi_ready","wifi_check","hysteria2","reality","primary","secondary","candidate","passed","failed",
     "resumed","resolvers","path","timer","generation_changed","validation_returned","physical_update","health_threshold",
     "outbound","capture","endpoint_dns","skipped","dns","dial","tls","ttfb","body","none","connectivity_unknown",
     "policy_direct","os_excluded","explicit_user","physical_path","captive_portal","timeout","authentication","certificate_pin",
@@ -63,7 +63,7 @@ private val safeValues=setOf("wifi","cellular","other","true","false","lost","av
 internal fun BackendEvent.safe():BackendEvent {
     val fields=fieldPattern.findAll(detail).mapNotNull { match ->
         val (k,v)=match.destructured
-        if(v in safeValues || (k in setOf("http_status","elapsed_ms","duration_ms","attempt","generation") && (v.toIntOrNull() ?: -1) in 0..PeregrineSpec.RECOVERY_WINDOW_MS)) "$k=$v" else null
+        if(v in safeValues || (k in setOf("http_status","elapsed_ms","duration_ms","attempt","generation","retry_ms") && (v.toIntOrNull() ?: -1) in 0..PeregrineSpec.RECOVERY_WINDOW_MS)) "$k=$v" else null
     }.toMutableList()
     val times=stageTimes(detail)
     if(times.isNotEmpty()) fields.add("stages_ms="+times.entries.joinToString(",","{","}") { it.key+":"+it.value })

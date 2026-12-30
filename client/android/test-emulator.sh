@@ -64,7 +64,7 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 baseline_version=
 case "${CLIENT_VERSION:-}" in
-  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*|1.0.4|1.0.4-dev.*|1.0.4-rc.*|1.0.5|1.0.5-rc.[1-9]|1.0.6|1.0.7|1.0.7-rc.1)
+  1.0.0|1.0.0-dev.*|1.0.1|1.0.1-dev.*|1.0.2|1.0.2-dev.*|1.0.3|1.0.3-dev.*|1.0.4|1.0.4-dev.*|1.0.4-rc.*|1.0.5|1.0.5-rc.[1-9]|1.0.6|1.0.7|1.0.7-rc.[12])
     baseline_version=0.9.8
     baseline_sha256=3b14c0859ea637ad681ae83b57749d91c51f1abee23325cc4d9725b4b3c63bb4
     target_version_code=$(PYTHONPATH="$project/../release" python3 -c 'import publish,sys;print(publish.version_code(sys.argv[1]))' "$CLIENT_VERSION")
@@ -205,7 +205,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     verify_upgrade 1.0.5-rc.1
     adb uninstall "$package"
   fi
-  if [[ $CLIENT_VERSION == 1.0.[67] || $CLIENT_VERSION == 1.0.7-rc.1 ]]; then
+  if [[ $CLIENT_VERSION == 1.0.[67] || $CLIENT_VERSION == 1.0.7-rc.[12] ]]; then
     # Exercise a second upgrade path without skipping the direct stable-to-stable test.
     previous=PersonalVPN-Android-1.0.5.apk
     gh release download client-v1.0.5 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
@@ -223,7 +223,7 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     verify_upgrade 1.0.5
     adb uninstall "$package"
   fi
-  if [[ $CLIENT_VERSION == 1.0.7 || $CLIENT_VERSION == 1.0.7-rc.1 ]]; then
+  if [[ $CLIENT_VERSION == 1.0.7 || $CLIENT_VERSION == 1.0.7-rc.[12] ]]; then
     # Exercise a second upgrade path without skipping the direct stable-to-stable test.
     previous=PersonalVPN-Android-1.0.6.apk
     gh release download client-v1.0.6 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
@@ -239,6 +239,24 @@ if [[ "$api" == 34 && -n "$baseline_version" ]]; then
     python3 "$project/../../scripts/ci/android-upgrade.py" verify
     adb shell am force-stop "$package"
     verify_upgrade 1.0.6
+    adb uninstall "$package"
+  fi
+  if [[ $CLIENT_VERSION == 1.0.7-rc.2 ]]; then
+    # Actual upgrade from the signed campus pilot on the same device.
+    previous=PersonalVPN-Android-1.0.7-rc.1.apk
+    gh release download client-v1.0.7-rc.1 --repo "$GITHUB_REPOSITORY" --pattern "$previous" --dir "$RUNNER_TEMP"
+    printf '%s  %s\n' e77ffaefea735f34dc51e9751805d4ca3593b37dc7ddb465a225ccfe305aa64c "$RUNNER_TEMP/$previous" | sha256sum -c -
+    adb install "$baseline"
+    adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+    python3 "$project/../../scripts/ci/android-upgrade.py" seed
+    adb install -r "$RUNNER_TEMP/$previous"
+    adb shell dumpsys package "$package" | grep -F 'versionCode=1000691 '
+    installed_before="$(adb shell dumpsys package "$package" | awk '/firstInstallTime=/{print; exit}')"
+    test -n "$installed_before"
+    adb shell am start -W -n "$package/.MainActivity" -a dev.personalvpn.TEST_HOME | grep -F 'Status: ok'
+    python3 "$project/../../scripts/ci/android-upgrade.py" verify
+    adb shell am force-stop "$package"
+    verify_upgrade 1.0.7-rc.1
     adb uninstall "$package"
   fi
 fi
