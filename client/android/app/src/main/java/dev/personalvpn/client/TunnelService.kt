@@ -186,6 +186,9 @@ class TunnelService : VpnService() {
     private var selectionLogKey = ""
     private var wifiTimer: Job? = null
     private var wifiDue: Long? = null
+    // Also fence automatic work after exhaustion or a terminal profile error.
+    // These states do not necessarily set the user's pauseRequested flag.
+    private var wifiChecksHeld = false
     // Called with control held. A timer re-reads the latest complete
     // snapshot. It must never resurrect a paused or superseded command.
     private fun scheduleWifiCheck(due: Long?) {
@@ -228,6 +231,7 @@ class TunnelService : VpnService() {
         cancelWifiTrial()
         wifiTicket = ticket
         wifiTrial = scope.launch {
+            val started = SystemClock.elapsedRealtime()
             val passed = try { checkWifiPath(config,wifi) }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { false }
@@ -242,7 +246,7 @@ class TunnelService : VpnService() {
                     return@synchronized
                 }
                 Repository.log(if (passed) "INFO" else "WARN", "network.wifi_check",
-                    "generation=${ticket.generation} protocol=${config.protocolCode()} reason="+if (passed) "passed" else "failed")
+                    "generation=${ticket.generation} protocol=${config.protocolCode()} elapsed_ms=${SystemClock.elapsedRealtime()-started} reason="+if (passed) "passed" else "failed")
                 if (!passed) underlaySelector.wifiCheckFailed(wifi.choice,SystemClock.elapsedRealtime())
                 selectUnderlay(checkedWifi = if (passed) wifi.choice else null)
             }
@@ -372,6 +376,7 @@ class TunnelService : VpnService() {
         activeConfig = config
         desired = true; pauseRequested = false; cancelPending(); worker?.cancel()
         synchronized(control) {
+            wifiChecksHeld = false
             scheduleWifiCheck(null)
             underlaySelector.reset()
             selectionLogKey = ""
@@ -1023,7 +1028,7 @@ class TunnelService : VpnService() {
             val previous = before.physical?.choice
             val now = SystemClock.elapsedRealtime()
             if (failedEpoch != null) previous?.let { underlaySelector.failed(it, now) }
-            val active = desired && !pauseRequested && ownsSession
+            val active = desired && !pauseRequested && ownsSession && !wifiChecksHeld
             val selection = underlaySelector.select(physicalNetworks.map { it.choice }, previous, now,
                 retainCurrent = desired, returnFromCellular = active, checkedWifi = checkedWifi)
             scheduleWifiCheck(selection.reconsiderAt)
@@ -1141,6 +1146,15 @@ class TunnelService : VpnService() {
     }
     private fun update(status: String, active: Boolean, busy: Boolean, detail: String = "", retryAt:Long=0) {
         if (!ownsSession) return
+        synchronized(control) {
+            if (status == "Paused" || status == "ActionRequired") {
+                wifiChecksHeld = true
+                scheduleWifiCheck(null)
+                cancelWifiTrial()
+            } else if (status == "Connecting" || status == "Reconnecting" || status == "Verifying") {
+                wifiChecksHeld = false
+            }
+        }
         if (status != Repository.state.value.status) Repository.log("INFO", "state.${status.lowercase().replace(' ', '_')}", detail)
         mutateState { it.copy(status = status, retryAt=retryAt, active = active, busy = busy, detail = detail, exitIp = if (status == "Connected") it.exitIp else "—", uploadRate = if (active) it.uploadRate else 0, downloadRate = if (active) it.downloadRate else 0) }
         Surfaces.refresh(this)
