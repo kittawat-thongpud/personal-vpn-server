@@ -79,8 +79,17 @@ func main() {
   default:w.WriteHeader(204)
   }
  })}
- go target.ServeTLS(targetListener,"","")
  defer target.Close()
+ // Only the second (OS-captured) probe uses this port. Complete TCP
+ // immediately, withhold the TLS server flight beyond the old 5 s budget.
+ delayedListener,err:=net.Listen("tcp","198.18.0.1:18448");if err!=nil{panic(err)}
+ delayed:=&http.Server{TLSConfig:target.TLSConfig.Clone(),Handler:target.Handler}
+ delayed.TLSConfig.GetConfigForClient=func(hello *tls.ClientHelloInfo)(*tls.Config,error) {
+  select {case <-time.After(5600*time.Millisecond):return nil,nil;case <-hello.Context().Done():return nil,hello.Context().Err()}
+ }
+ go target.ServeTLS(targetListener,"","")
+ go delayed.ServeTLS(delayedListener,"","")
+ defer delayed.Close()
  reality,_:=ecdh.X25519().GenerateKey(rand.Reader)
  uuid:="10000000-0000-4000-8000-000000000001";authBytes:=make([]byte,24);rand.Read(authBytes);auth:=base64.RawURLEncoding.EncodeToString(authBytes)
  config:=map[string]any{"log":map[string]any{"level":"debug","timestamp":true},"inbounds":[]any{
@@ -99,6 +108,7 @@ func main() {
  // address restrictions must not silently blackhole these CI-only targets.
  xrayConfig["outbounds"]=[]any{map[string]any{"protocol":"freedom","settings":map[string]any{"finalRules":[]any{
   map[string]any{"action":"allow","network":"tcp","ip":[]string{"198.18.0.1/32"},"port":18445},
+  map[string]any{"action":"allow","network":"tcp","ip":[]string{"198.18.0.1/32"},"port":18448},
   map[string]any{"action":"allow","network":"udp","ip":[]string{"198.18.0.1/32"},"port":15353},
   map[string]any{"action":"allow","network":"udp","ip":[]string{"198.18.0.1/32"},"port":19000},
  }}}}

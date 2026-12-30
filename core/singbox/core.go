@@ -34,6 +34,15 @@ func StartMode(root, config string, platform Platform, paused bool) (*Core,error
  if err != nil { return nil,err }
  return &Core{instance:instance,platform:p,closeDone:make(chan struct{})},nil
 }
+// StartCandidate isolates the trial from the live core and its cancellation,
+// trace, protected payload counters and TUN descriptor.
+func StartCandidate(config string, platform Platform) (*Core,error) {
+ if platform==nil { return nil,errors.New("candidate needs a socket binder") }
+ p:=&mobilePlatform{callback:platform}
+ instance,err:=libbox.PersonalCandidate(config,p)
+ if err!=nil { return nil,err }
+ return &Core{instance:instance,platform:p,closeDone:make(chan struct{})},nil
+}
 // Running reports lifetime ownership, never network reachability. CloseWithin
 // fences the instance before waiting for native shutdown.
 func (c *Core) Running() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.instance!=nil }

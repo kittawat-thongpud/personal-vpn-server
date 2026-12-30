@@ -13,6 +13,7 @@ import (
  "net/http"
  "net/url"
  "os"
+ "runtime"
  "strings"
  "sync"
  "sync/atomic"
@@ -40,6 +41,16 @@ func PersonalStartMode(root, config string, platform PlatformInterface, paused b
  // Deliberately do not call Setup(): it redirects stderr to an unbounded crash
  // file. Configs remain in memory and backend events are bounded by the app.
  sBasePath = root; sWorkingPath = root; sTempPath = root; sUserID = os.Getuid(); sGroupID = os.Getgid()
+ return startPersonalInstance(config, platform, paused, false)
+}
+
+// A Wi-Fi trial has its own socket binder and no listener, TUN, direct
+// outbound or global setup. It must never write the live instance's paths.
+func PersonalCandidate(config string, platform PlatformInterface) (*PersonalInstance, error) {
+ if platform==nil { return nil,os.ErrInvalid }
+ return startPersonalInstance(config,platform,false,true)
+}
+func startPersonalInstance(config string, platform PlatformInterface, paused, candidate bool) (*PersonalInstance,error) {
  ctx, cancel := context.WithCancel(baseContext(platform))
  if platform != nil {
  power := powerreport.NewManager()
@@ -48,6 +59,10 @@ func PersonalStartMode(root, config string, platform PlatformInterface, paused b
  }
  options, err := parseConfig(ctx, config)
  if err != nil { cancel(); return nil, err }
+ if candidate && (len(options.Inbounds)!=0 || len(options.Outbounds)!=1 || options.Outbounds[0].Tag!="tunnel" ||
+     (options.Outbounds[0].Type!="vless" && options.Outbounds[0].Type!="hysteria2")) {
+  cancel(); return nil,os.ErrInvalid
+ }
  // Keep the TUN, local DNS and policy_direct path live when connection work
  // is cancelled. No Clash API, listener or user-selectable direct fallback.
  for i:=range options.Outbounds {
@@ -119,7 +134,7 @@ func (c *PersonalInstance) VerifyAt(address, certificate string) (string, error)
 func (c *PersonalInstance) VerifyAtContext(parent context.Context,address, certificate string) (string, error) {
  outbound, ok := c.box.Outbound().Outbound("tunnel")
  if !ok { return "",os.ErrInvalid }
- return c.verifyHTTP(parent,address,certificate,func(ctx context.Context, network, address string) (net.Conn,error) { return outbound.DialContext(ctx, network, M.ParseSocksaddr(address)) })
+ return c.verifyHTTP(parent,address,certificate,false,func(ctx context.Context, network, address string) (net.Conn,error) { return outbound.DialContext(ctx, network, M.ParseSocksaddr(address)) })
 }
 // Plain OS sockets deliberately have no platform Protect()/outbound detour.
 // Both DNS and HTTPS must cross Android's retained TUN, independently of VerifyAt.
@@ -127,9 +142,9 @@ func (c *PersonalInstance) VerifyCapturedAt(address, certificate string) (string
  return c.VerifyCapturedAtContext(context.Background(),address,certificate)
 }
 func (c *PersonalInstance) VerifyCapturedAtContext(parent context.Context,address, certificate string) (string,error) {
- return c.verifyHTTP(parent,address,certificate,capturedDial)
+ return c.verifyHTTP(parent,address,certificate,true,capturedDial)
 }
-func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificate string, dial func(context.Context,string,string)(net.Conn,error)) (string, error) {
+func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificate string, captured bool, dial func(context.Context,string,string)(net.Conn,error)) (string, error) {
  parsed, err := url.Parse(address)
  if err != nil || parsed.Scheme != "https" || parsed.Hostname()=="" || parsed.User!=nil { return "", os.ErrInvalid }
  ctx,done:=c.probeContext(parent);defer done()
@@ -138,7 +153,12 @@ func (c *PersonalInstance) verifyHTTP(parent context.Context,address, certificat
  trace := newProbeTrace()
  defer func(){ data:=trace.snapshot(); c.lastTrace.Store(&data) }()
  ctx = trace.attach(ctx)
- transport := &http.Transport{DialContext:trace.dial(dial),TLSHandshakeTimeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond,ResponseHeaderTimeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond}
+ // Android TUN can accept local TCP before its upstream dial finishes.
+ // Let captured TLS use the remainder of the existing per-request deadline.
+ // Outbound, DNS, dial and response headers retain the normal stage limits.
+ tlsBudget:=time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond
+ if captured && runtime.GOOS=="android" { tlsBudget=time.Duration(spec.HEALTH_TIMEOUT_MS)*time.Millisecond }
+ transport := &http.Transport{DialContext:trace.dial(dial),TLSHandshakeTimeout:tlsBudget,ResponseHeaderTimeout:time.Duration(spec.PROBE_STAGE_TIMEOUT_MS)*time.Millisecond}
  if certificate != "" {
   roots := x509.NewCertPool()
   if !roots.AppendCertsFromPEM([]byte(certificate)) { return "", os.ErrInvalid }
